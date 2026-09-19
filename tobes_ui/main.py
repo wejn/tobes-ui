@@ -25,6 +25,7 @@ from tobes_ui.spectrometer import ExposureMode, Spectrometer
 import tobes_ui.spectrometers
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.wavelength_calibration import WavelengthCalibrationGUI
+from tobes_ui.new_plot import PlotGUI
 
 # pylint: disable=broad-exception-caught
 
@@ -36,6 +37,7 @@ class ToolMode(Enum):
     """ToolMode in which to operate"""
     PLOT = "Plot spectrum"
     WLC = "Wavelength Calibration"
+    PLOT_NEW = "Plot spectrum (new)"
 
     def __init__(self, desc: str):
         self.desc = desc
@@ -339,6 +341,16 @@ def main():
                 sys.exit(2)
             root = tk.Tk()
             WavelengthCalibrationGUI(root, meter)
+            root.mainloop()
+        case ToolMode.PLOT_NEW:
+            root = tk.Tk()
+            PlotGUI(root,
+                    spectrometer=meter,
+                    initial_data=data,
+                    graph_type=GraphType.LINE if argv.quick_graph else argv.graph_type,
+                    refresh_type=refresh,
+                    file_template=argv.file_template,
+                    history_size=argv.history_size)
             root.mainloop()
         case _:
             print(f"Unsupported mode: {argv.mode}")
