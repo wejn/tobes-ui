@@ -9,6 +9,9 @@ oo:
 wlc:
 	python3 -m tobes_ui.main oo: -m wlc
 
+np:
+	python3 -m tobes_ui.main oo: -e auto -q -m plot_new
+
 help:
 	@COLUMNS=94 python3 -m tobes_ui.main -h
 
