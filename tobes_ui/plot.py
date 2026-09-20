@@ -268,27 +268,33 @@ class RefreshableSpectralPlot:
         """Determines whether refresh is enabled"""
         return self.running and self.refresh_type in [RefreshType.ONESHOT, RefreshType.CONTINUOUS]
 
-    def _refresh_cb(self, data):
+    def _refresh_cb(self, data, usable):
         """Refresh callback that receives new spectral data, returns if further refreshes wanted"""
         if self._should_refresh():
-            now_str = str(datetime.now()).split(' ')[1]
-            match data.status:
-                case ExposureStatus.NORMAL:
-                    self.update_queue.put(data)
-                    self.data_refresh_issue = None
-                    if self.refresh_type == RefreshType.ONESHOT:
-                        self.refresh_type = RefreshType.NONE
+            if usable:
+                # Always display
+                self.update_queue.put(data)
+                self.data_refresh_issue = None
+                if self.refresh_type == RefreshType.ONESHOT:
+                    self.refresh_type = RefreshType.NONE
+            else:
+                now_str = str(datetime.now()).split(' ')[1]
+                match data.status:
+                    case ExposureStatus.NORMAL:
+                        LOGGER.debug("not usable, but exposure NORMAL, shouldn't happen")
+                        self.data_refresh_issue = ('Normal exposure, but not usable\n' +
+                                                   f'Exp. time: {data.time:.01f}\n({now_str})')
 
-                case ExposureStatus.UNDER:
-                    self.data_refresh_issue = ('Under-exposed\n' +
-                                               f'Exp. time: {data.time:.01f}\n({now_str})')
+                    case ExposureStatus.UNDER:
+                        self.data_refresh_issue = ('Under-exposed\n' +
+                                                   f'Exp. time: {data.time:.01f}\n({now_str})')
 
-                case ExposureStatus.OVER:
-                    self.data_refresh_issue = ('Over-exposed\n' +
-                                               f'Exp. time: {data.time:.01f}\n({now_str})')
+                    case ExposureStatus.OVER:
+                        self.data_refresh_issue = ('Over-exposed\n' +
+                                                   f'Exp. time: {data.time:.01f}\n({now_str})')
 
-                case _:
-                    self.data_refresh_issue = f'Error:\n{data.status}\n({now_str})'
+                    case _:
+                        self.data_refresh_issue = f'Error:\n{data.status}\n({now_str})'
 
         return self._should_refresh()
 

@@ -6,6 +6,7 @@ from datetime import datetime
 from enum import Enum
 import pprint
 import struct
+from typing import Callable
 
 from serial import Serial
 
@@ -219,7 +220,7 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
                 exposure_mode=self.exposure_mode,
                 time=self.exposure_time)
 
-    def stream_data(self, where_to):
+    def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
         """Stream spectral data to the where_to callback, until told to stop"""
         LOGGER.debug("enter")
         spec_range = self.wavelength_range
@@ -268,7 +269,7 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
             )
 
             if where_to:
-                cont = where_to(spectrum)
+                cont = where_to(spectrum, last_ok)
                 LOGGER.debug("callback says: %s", "continue" if cont else "stop")
                 if not cont:
                     break

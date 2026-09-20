@@ -51,14 +51,14 @@ class PlotGUI(CommonGUI):
     def _setup_ui(self):
         pass # FIXME
 
-    def _process_spectrum(self, spectrum):
+    def _process_spectrum(self, spectrum, usable):
         """Processes captured spectrum"""
         #if 'integration_control' in self._ui_elements:
         #    self._ui_elements.integration_control.integration_time = spectrum.time
         #spectrum.spd = {1: 1}  # Optimization to save some time, because we don't use `spd`
         #self._spectrum = self._spectrum_agg.add(spectrum)
         #self._update_plot(spectrum=True)
-        print(f'Got spectrum with status: {spectrum.status}')  # FIXME: ehm...
+        print(f'Got spectrum with status: {spectrum.status}, usable: {usable}')  # FIXME: ehm...
 
     def _on_capture_stop(self):
         """Event that runs when capture ist stopped in refresh loop."""

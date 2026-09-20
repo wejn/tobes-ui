@@ -21,7 +21,7 @@ class RefreshType(Enum):
     """Defines active refresh"""
     DISABLED = 1
     NONE = 2
-    ONESHOT = 3
+    ONESHOT = 3  # one usable
     CONTINUOUS = 4
 
     def __str__(self):

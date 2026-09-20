@@ -10,6 +10,7 @@ from pathlib import Path
 import pprint
 import struct
 import time
+from typing import Callable
 
 import numpy as np
 from scipy.interpolate import interp1d
@@ -142,14 +143,14 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
                 exposure_mode=self.exposure_mode,
                 time=self.exposure_time)
 
-    def stream_data(self, where_to):
+    def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
         """Stream spectral data to the where_to callback, until told to stop"""
         while True:
             spectrum=copy.deepcopy(self._data)
             spectrum.ts=datetime.now()
 
             if where_to:
-                cont = where_to(spectrum)
+                cont = where_to(spectrum, True)
                 LOGGER.debug("callback says: %s", "continue" if cont else "stop")
                 if not cont:
                     break

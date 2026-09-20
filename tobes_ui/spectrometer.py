@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 import json
+from typing import Callable
 
 import colour
 import numpy as np
@@ -192,7 +193,7 @@ class Spectrometer(ABC):
         """Set device exposure time in microseconds"""
 
     @abstractmethod
-    def stream_data(self, where_to):
+    def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
         """Stream spectral data to the where_to callback, until told to stop"""
 
     @abstractmethod

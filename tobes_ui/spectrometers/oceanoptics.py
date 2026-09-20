@@ -8,6 +8,7 @@ from itertools import takewhile
 import pprint
 import struct
 import time
+from typing import Callable
 
 import numpy as np
 from scipy.interpolate import interp1d
@@ -393,7 +394,7 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
                      int(best_time), total_meas, time_taken/1e6)
         return int(best_time), *best_data
 
-    def stream_data(self, where_to):
+    def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
         """Stream spectral data to the where_to callback, until told to stop"""
         if not self._spectrometer:
             raise ValueError("Not active")
@@ -482,7 +483,7 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
             )
 
             if where_to:
-                cont = where_to(spectrum)
+                cont = where_to(spectrum, True)
                 LOGGER.debug("callback says: %s", "continue" if cont else "stop")
                 if not cont:
                     break

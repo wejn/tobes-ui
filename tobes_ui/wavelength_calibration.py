@@ -391,7 +391,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
                 LOGGER.debug("unhandled state: %s", self._refresh_type)
                 self._update_status(f'unhandled capture state: {self._refresh_type}')
 
-    def _process_spectrum(self, spectrum):
+    def _process_spectrum(self, spectrum, _usable):
         """Processes captured spectrum"""
         if 'integration_control' in self._ui_elements:
             self._ui_elements.integration_control.integration_time = spectrum.time

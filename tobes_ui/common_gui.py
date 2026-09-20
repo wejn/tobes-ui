@@ -44,7 +44,7 @@ class CommonGUI:  # pylint: disable=too-few-public-methods
         # Use self._root, insert addressable elements into self._ui_elements
 
     @abstractmethod
-    def _process_spectrum(self, spectrum):
+    def _process_spectrum(self, spectrum, usable):
         """Processes captured spectrum, runs in main thread"""
         # Use this to process retrieved spectrum, in any way you see fit
 
@@ -100,13 +100,13 @@ class CommonGUI:  # pylint: disable=too-few-public-methods
                     time.sleep(0.1)
 
                 case RefreshType.ONESHOT | RefreshType.CONTINUOUS:
-                    def handle_spectrum(value):
+                    def handle_spectrum(value, usable):
                         #LOGGER.debug("Got spectrum data with %s status and %.2f integration",
                         #             value.status, value.time)
-                        # FIXME: test if it is "good"...
-                        self._push_event(lambda: self._process_spectrum(value))
-                        if self._refresh_type in [RefreshType.NONE, RefreshType.ONESHOT]:
+                        self._push_event(lambda: self._process_spectrum(value, usable))
+                        if usable and self._refresh_type == RefreshType.ONESHOT:
                             self._refresh_type = RefreshType.NONE
+                        if self._refresh_type == RefreshType.NONE:
                             self._push_event(lambda: self._update_status('Capture stopped.'))
                             self._push_event(self._on_capture_stop)
                         return self._refresh_type == RefreshType.CONTINUOUS
