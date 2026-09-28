@@ -54,6 +54,11 @@ class CommonGUI:  # pylint: disable=too-few-public-methods
         # Useful if you only want to post-process something when the spectra
         # stops changing.
 
+    @property
+    def refresh_type(self) -> RefreshType:
+        """Current refresh type."""
+        return self._refresh_type
+
     def _process_event_queue(self):
         while not self._event_queue.empty():
             event = self._event_queue.get_nowait()

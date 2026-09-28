@@ -13,6 +13,7 @@ import pprint
 import signal
 import sys
 import tkinter as tk
+from tkinter import ttk
 
 import matplotlib
 from matplotlib.backend_tools import default_toolbar_tools
@@ -344,6 +345,11 @@ def main():
             root.mainloop()
         case ToolMode.PLOT_NEW:
             root = tk.Tk()
+
+            # FIXME: I hate you, ttk
+            style = ttk.Style(root)
+            style.configure('Flat.TButton', relief="flat", borderwidth=0)
+
             PlotGUI(root,
                     spectrometer=meter,
                     initial_data=data,
