@@ -349,6 +349,12 @@ def main():
             # FIXME: I hate you, ttk
             style = ttk.Style(root)
             style.configure('Flat.TButton', relief="flat", borderwidth=0)
+            style.configure('Flat.TCheckbutton', relief="flat", padding=3)
+            style.map("Flat.TCheckbutton", relief=[
+                ("!selected", "flat"),
+                ("selected", "sunken"),
+            ])
+            style.layout('Flat.TCheckbutton', style.layout('TButton'))
 
             PlotGUI(root,
                     spectrometer=meter,

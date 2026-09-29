@@ -7,6 +7,7 @@ from tkinter import ttk
 
 from tobes_ui.calibration.common import ToolTip
 from tobes_ui.logger import LOGGER
+from tobes_ui.types import RefreshType
 
 def _load_icon(name):
     """Load icon as a PhotoImage. Returns None on failure."""
@@ -48,16 +49,60 @@ class Button(ttk.Button):
 
     @property
     def on_change(self):
-        "Getter for on_change."""
+        """Getter for on_change."""
         return self._on_change
 
     @on_change.setter
     def on_change(self, proc):
-        "Setter for on_change."""
+        """Setter for on_change."""
+        self._on_change = proc
+
+
+class ToggleButton(ttk.Checkbutton):
+    """Image-labeled toggle button with tooltip, key shortcuts, and on_change function."""
+
+    def __init__(self, parent, icon_name, tooltip, key_shortcuts=[], on_change=None, default_value=False):
+        img = _load_icon(icon_name)
+        if img:
+            self._image_holder = img  # prevent GC
+
+        self._var = tk.BooleanVar(value=default_value)
+
+        super().__init__(parent, image=img, variable=self._var, command=self._command, style='Flat.TCheckbutton', takefocus=False, width=3)
+        ToolTip(self, text=tooltip)
+
+        tl = parent.winfo_toplevel()
+        for key in key_shortcuts:
+            tl.bind(key, lambda _e: self.toggle())
+
+        self._on_change = on_change
+
+    def toggle(self):
+        self._var.set(not self._var.get())
+        self._command()
+
+    def set_state(self, state):
+        """Set state, do not call on_change."""
+        self._var.set(state)
+
+    def _command(self):
+        if self._on_change:
+            self._on_change(self._var.get())
+
+    @property
+    def on_change(self):
+        """Getter for on_change."""
+        return self._on_change
+
+    @on_change.setter
+    def on_change(self, proc):
+        """Setter for on_change."""
         self._on_change = proc
 
 
 class NameButton(Button):
+    """Name this spectra button"""
+
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='name',
@@ -68,6 +113,8 @@ class NameButton(Button):
 
 
 class PlotSaveButton(Button):
+    """Save plot data (png) button"""
+
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='plot_save',
@@ -78,6 +125,8 @@ class PlotSaveButton(Button):
 
 
 class RawSaveButton(Button):
+    """Save raw spectra (json)"""
+
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='raw_save',
@@ -88,6 +137,8 @@ class RawSaveButton(Button):
 
 
 class PowerButton(Button):
+    """Quit the app button"""
+
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='power',
@@ -101,3 +152,76 @@ class PowerButton(Button):
             self._plot_window.action_quit()
         else:
             LOGGER.debug("no-op (no window)")
+
+
+class CaptureOptionsButton(Button):
+    """Show me capture options button"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='capture_opts',
+                         tooltip='Capture options\n(keys: ?, ?)',  # FIXME
+                         key_shortcuts=[],  # FIXME
+                         on_change=lambda: print("CaptureOptions button"))  # FIXME
+        self._plot_window = plot_window
+
+
+class OneShotButton(Button):
+    """One good capture button"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='oneshot',
+                         tooltip='One good acquisition\n(keys: 1, O)',
+                         key_shortcuts=['1', 'o', 'O'],
+                         on_change=self._action)
+        self._plot_window = plot_window
+
+    def _action(self):
+        if self._plot_window:
+            self._plot_window.action_set_refresh(RefreshType.ONESHOT)
+        else:
+            LOGGER.debug("no-op (no window)")
+
+
+class RefreshToggleButton(ToggleButton):
+    """Continuous capture (refresh) toggle"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='refresh',
+                         tooltip='Keep refreshing data\n(key: R)',
+                         key_shortcuts=['r', 'R'],
+                         on_change=self._action)
+        self._plot_window = plot_window
+
+    def _action(self, value):
+        if self._plot_window:
+            self._plot_window.action_set_refresh(
+                    RefreshType.CONTINUOUS if value else RefreshType.NONE)
+        else:
+            LOGGER.debug("no-op (no window)")
+
+
+class RemoveButton(Button):
+    """Remove the current spectrum data"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='remove',
+                         tooltip='Remove the current spectrum data\n(key: delete, X)',
+                         key_shortcuts=['<Delete>', 'x', 'X'],
+                         on_change=lambda: print("Delete current spectrum"))  # FIXME
+        self._plot_window = plot_window
+
+
+class ClearButton(Button):
+    """Clear all spectrum data"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='clear',
+                         tooltip='Clear all spectrum data\n(key: -)',
+                         key_shortcuts=['-', '_'],
+                         on_change=lambda: print("Clear all spectra"))  # FIXME
+        self._plot_window = plot_window

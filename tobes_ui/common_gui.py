@@ -76,6 +76,14 @@ class CommonGUI:  # pylint: disable=too-few-public-methods
             raise ValueError(f"Event {event} is not callable")
 
     def _set_refresh_type(self, rt):
+        if rt == self._refresh_type:
+            LOGGER.debug("already at %s", rt)
+            return
+
+        if self._refresh_type == RefreshType.DISABLED:
+            LOGGER.debug("disabled→%s is not happening", rt)
+            return
+
         match rt:
             case RefreshType.CONTINUOUS:
                 self._update_status('Starting capture...')

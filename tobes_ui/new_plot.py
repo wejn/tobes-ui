@@ -30,7 +30,18 @@ from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
 from tobes_ui.strong_lines_container import StrongLinesContainer
 from tobes_ui.types import GraphType, RefreshType
-from tobes_ui.buttons import (Separator, NameButton, PlotSaveButton, RawSaveButton, PowerButton)
+from tobes_ui.buttons import (
+        CaptureOptionsButton,
+        ClearButton,
+        NameButton,
+        OneShotButton,
+        PlotSaveButton,
+        PowerButton,
+        RawSaveButton,
+        RefreshToggleButton,
+        RemoveButton,
+        Separator,
+)
 
 
 class PlotGUI(CommonGUI):
@@ -47,7 +58,11 @@ class PlotGUI(CommonGUI):
         # FIXME: file_template, history_size
         # FIXME: more here.
 
-        self._set_refresh_type(refresh_type if spectrometer else RefreshType.DISABLED)
+        if 'refresh_toggle_button' in self._ui_elements:
+            self._ui_elements.refresh_toggle_button.set_state(
+                    refresh_type == RefreshType.CONTINUOUS)
+        self._set_refresh_type(
+                refresh_type if spectrometer else RefreshType.DISABLED)
 
     def _setup_ui(self):
         self._root.grid_rowconfigure(0, weight=0)
@@ -70,12 +85,19 @@ class PlotGUI(CommonGUI):
     def _setup_icon_frame(self, parent):
         frame = tk.Frame(parent)
 
+        capture_group = []
+        if self.refresh_type != RefreshType.DISABLED:
+            capture_group = [
+                    CaptureOptionsButton,
+                    ('refresh_toggle_button', RefreshToggleButton),
+                    OneShotButton,
+            ]
         tool_groups = [
                 [NameButton, PlotSaveButton, RawSaveButton],
-                # FIXME: check buttons
-                #(['capture_options', 'refresh', 'oneshot'] if self.refresh_type != RefreshType.DISABLED else []) + ['remove', 'clear'],
+                # FIXME: history button here
+                capture_group + [RemoveButton, ClearButton],
                 #['graph_selector', 'graph_options'],
-                [PowerButton],
+                [PowerButton],  # FIXME: there should probably be gap between rest and this last grp
         ]
 
         col = 0
@@ -87,7 +109,15 @@ class PlotGUI(CommonGUI):
                 col += 1
 
             for ti, tool in enumerate(group):
+                ui_element = None
+                if isinstance(tool, tuple):
+                    ui_element, tool = tool
+
                 t = tool(frame, plot_window=self)
+
+                if ui_element:
+                    self._ui_elements[ui_element] = t
+
                 t.grid(row=0, column=col, padx=1, pady=1)
                 col += 1
 
@@ -160,6 +190,13 @@ class PlotGUI(CommonGUI):
         LOGGER.debug("Quitting...")
         self._update_status('Quitting...')
         self._on_close()
+
+    def action_set_refresh(self, value : RefreshType):
+        """Set refresh to value."""
+        if 'refresh_toggle_button' in self._ui_elements:
+            self._ui_elements.refresh_toggle_button.set_state(
+                    value == RefreshType.CONTINUOUS)
+        self._set_refresh_type(value)
 
 
 if __name__ == "__main__":
