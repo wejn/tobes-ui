@@ -62,4 +62,8 @@ if __name__ == "__main__":
         create_text_icon("❌", font, 24, "icons/remove.png", 0, 0, 'darkred')
         create_text_icon("❌", font, 48, "icons/remove_large.png", 0, 0, 'darkred')
 
+        font = '/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf'
+        create_text_icon("co", font, 24, "icons/capture_opts.png", 0, -0.1, 'purple')
+        create_text_icon("co", font, 48, "icons/capture_opts_large.png", 0, -0.1, 'purple')
+
     main()
