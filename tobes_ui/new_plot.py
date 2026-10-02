@@ -160,9 +160,6 @@ class PlotGUI(CommonGUI):
         ToolTip(self._ui_elements.history_label,
                 text=lambda: 'Acquisition history: ' + self._ui_elements.history_label.cget('text'), above=True)
 
-        # FIXME: more elements (acq status, integration time, history)
-
-
         return frame
 
     def _process_spectrum(self, spectrum, usable):
