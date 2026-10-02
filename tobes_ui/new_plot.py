@@ -30,7 +30,7 @@ from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
 from tobes_ui.strong_lines_container import StrongLinesContainer
 from tobes_ui.types import GraphType, RefreshType
-from tobes_ui.buttons import (
+from tobes_ui.toolbar import (
         CaptureOptionsButton,
         ClearButton,
         NameButton,

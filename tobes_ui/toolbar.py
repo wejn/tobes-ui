@@ -1,4 +1,4 @@
-"""Native buttons for the UI"""
+"""Native tk toolbar elements for the UI"""
 
 import os
 
@@ -225,3 +225,6 @@ class ClearButton(Button):
                          key_shortcuts=['-', '_'],
                          on_change=lambda: print("Clear all spectra"))  # FIXME
         self._plot_window = plot_window
+
+
+
