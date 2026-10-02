@@ -3,6 +3,7 @@
 import tkinter as tk
 from tkinter import ttk
 
+from tobes_ui.calibration.common import ToolTip
 
 # pylint: disable=too-many-instance-attributes
 
@@ -52,6 +53,8 @@ class IconDropdown(ttk.Frame):  # pylint: disable=too-many-ancestors
             command=self.toggle,
         )
         self.button.grid(row=0, column=0, sticky="nsew")
+        if any([i.get('tooltip', None) for i in self._items]):
+            ToolTip(self.button, lambda: self.selected.get('tooltip', '...'))
 
         self.grid_rowconfigure(0, weight=1)
         self.grid_columnconfigure(0, weight=1)
@@ -156,6 +159,10 @@ class IconDropdown(ttk.Frame):  # pylint: disable=too-many-ancestors
             row.grid(row=index, column=0, sticky="ew")
             row.bind("<Enter>", lambda _e, i=index: self._set_active(i))
             self._rows.append(row)
+
+            tt = item.get("tooltip", None)
+            if tt:
+                ToolTip(row, text=tt)
 
         self._paint()
 
