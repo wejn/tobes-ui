@@ -33,6 +33,7 @@ from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.toolbar import (
         CaptureOptionsButton,
         ClearButton,
+        GraphTypeDropdown,
         NameButton,
         OneShotButton,
         PlotSaveButton,
@@ -94,9 +95,9 @@ class PlotGUI(CommonGUI):
             ]
         tool_groups = [
                 [NameButton, PlotSaveButton, RawSaveButton],
-                # FIXME: history button here
+                # FIXME: history button here?
                 capture_group + [RemoveButton, ClearButton],
-                #['graph_selector', 'graph_options'],
+                [GraphTypeDropdown], # FIXME: graph options
                 [PowerButton],  # FIXME: there should probably be gap between rest and this last grp
         ]
 

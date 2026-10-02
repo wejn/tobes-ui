@@ -6,8 +6,9 @@ import tkinter as tk
 from tkinter import ttk
 
 from tobes_ui.calibration.common import ToolTip
+from tobes_ui.icon_dropdown import IconDropdown
 from tobes_ui.logger import LOGGER
-from tobes_ui.types import RefreshType
+from tobes_ui.types import GraphType, RefreshType
 
 def _load_icon(name):
     """Load icon as a PhotoImage. Returns None on failure."""
@@ -227,4 +228,56 @@ class ClearButton(Button):
         self._plot_window = plot_window
 
 
+class GraphTypeDropdown(IconDropdown):
+    """Graph type dropdown"""
 
+    GRAPHS = [
+            {'name': 'Line graph',
+             'icon': lambda: _load_icon('line_graph'),
+             'tooltip': 'Line graph\n(keys: Q, L)',
+             'key_shortcuts': ['Q', 'q', 'L', 'l'],
+             'graph_key': GraphType.LINE,
+            },
+            {'name': 'Spectrum',
+             'icon': lambda: _load_icon('spectrum_graph'),
+             'tooltip': 'Spectrum graph\n(key: C)',
+             'key_shortcuts': ['C', 'c'],
+             'graph_key': GraphType.SPECTRUM,
+            },
+            {'name': 'CIE1931',
+             'icon': lambda: _load_icon('cie1931_graph'),
+             'tooltip': 'CIE1931 locus graph\n(key: 3)',
+             'key_shortcuts': ['3'],
+             'graph_key': GraphType.CIE1931,
+            },
+            {'name': 'CIE1960UCS',
+             'icon': lambda: _load_icon('cie1960ucs_graph'),
+             'tooltip': 'CIE1960UCS locus graph\n(key: 6)',
+             'key_shortcuts': ['6'],
+             'graph_key': GraphType.CIE1960UCS,
+            },
+            {'name': 'CIE1976UCS',
+             'icon': lambda: _load_icon('cie1976ucs_graph'),
+             'tooltip': 'CIE1976UCS locus graph\n(key: 7)',
+             'key_shortcuts': ['7'],
+             'graph_key': GraphType.CIE1976UCS,
+            },
+            {'name': 'TM30',
+             'icon': lambda: _load_icon('tm30_graph'),
+             'tooltip': 'TM30 graph\n(key: T)',
+             'key_shortcuts': ['t', 'T'],
+             'graph_key': GraphType.TM30,
+            },
+            {'name': 'Overlay',
+             'icon': lambda: _load_icon('overlay_graph'),
+             'tooltip': 'Overlay graph\n(key: V)',
+             'key_shortcuts': ['v', 'V'],
+             'graph_key': GraphType.OVERLAY,
+            }
+    ]
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         items=self.GRAPHS,
+                         on_change=lambda g: print(f"Graph: {g['graph_key']!r}"))  # FIXME
+        self._plot_window = plot_window
