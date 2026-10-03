@@ -199,6 +199,7 @@ class IconDropdown(ttk.Frame):  # pylint: disable=too-many-ancestors
             self.STYLE,
             anchor="w",
             padding=(self.PAD_X, self.PAD_Y),
+            relief="flat",
         )
         style.configure(self.ROW_STYLE, relief="flat")
         style.map(

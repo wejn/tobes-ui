@@ -31,9 +31,11 @@ from tobes_ui.spectrometer import ExposureMode, Spectrometer
 from tobes_ui.strong_lines_container import StrongLinesContainer
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.toolbar import (
+        AppOptionsButton,
         CaptureOptionsButton,
         ClearButton,
         GraphTypeDropdown,
+        GraphOptionsButton,
         NameButton,
         OneShotButton,
         PlotSaveButton,
@@ -97,8 +99,8 @@ class PlotGUI(CommonGUI):
                 [NameButton, PlotSaveButton, RawSaveButton],
                 # FIXME: history button here?
                 capture_group + [RemoveButton, ClearButton],
-                [GraphTypeDropdown], # FIXME: graph options
-                [PowerButton],  # FIXME: there should probably be gap between rest and this last grp
+                [GraphTypeDropdown, GraphOptionsButton],
+                [AppOptionsButton, PowerButton],  # FIXME: there should probably be gap between rest and this last grp
         ]
 
         col = 0

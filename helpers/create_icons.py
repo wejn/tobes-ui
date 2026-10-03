@@ -65,5 +65,9 @@ if __name__ == "__main__":
         font = '/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf'
         create_text_icon("co", font, 24, "icons/capture_opts.png", 0, -0.1, 'purple')
         create_text_icon("co", font, 48, "icons/capture_opts_large.png", 0, -0.1, 'purple')
+        create_text_icon("go", font, 24, "icons/graph_opts.png", 0, -0.1, 'darkorange')
+        create_text_icon("go", font, 48, "icons/graph_opts_large.png", 0, -0.1, 'darkorange')
+        create_text_icon("ao", font, 24, "icons/app_opts.png", 0, -0.1, 'navy')
+        create_text_icon("ao", font, 48, "icons/app_opts_large.png", 0, -0.1, 'navy')
 
     main()

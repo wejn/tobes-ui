@@ -281,3 +281,27 @@ class GraphTypeDropdown(IconDropdown):
                          items=self.GRAPHS,
                          on_change=lambda g: print(f"Graph: {g['graph_key']!r}"))  # FIXME
         self._plot_window = plot_window
+
+
+class GraphOptionsButton(Button):
+    """Show me graph options button"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='graph_opts',
+                         tooltip='Graph options\n(keys: ?, ?)',  # FIXME
+                         key_shortcuts=[],  # FIXME
+                         on_change=lambda: print("GraphOptions button"))  # FIXME
+        self._plot_window = plot_window
+
+
+class AppOptionsButton(Button):
+    """Show me application options button"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='app_opts',
+                         tooltip='Application options\n(keys: ?, ?)',  # FIXME
+                         key_shortcuts=[],  # FIXME
+                         on_change=lambda: print("AppOptions button"))  # FIXME
+        self._plot_window = plot_window
