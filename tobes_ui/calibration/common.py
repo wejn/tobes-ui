@@ -18,11 +18,11 @@ class ToolTip:
         self.after_id = None
         self.above = above
 
-        self.widget.bind("<Enter>", self.schedule)
-        self.widget.bind("<Leave>", self.hide_tooltip)
-        self.widget.bind("<ButtonPress>", self.hide_tooltip)
-        self.widget.bind("<Destroy>", self.hide_tooltip)
-        self.widget.bind("<Motion>", self.move)  # update position if mouse moves
+        self.widget.bind("<Enter>", self.schedule, add="+")
+        self.widget.bind("<Leave>", self.hide_tooltip, add="+")
+        self.widget.bind("<ButtonPress>", self.hide_tooltip, add="+")
+        self.widget.bind("<Destroy>", self.hide_tooltip, add="+")
+        self.widget.bind("<Motion>", self.move, add="+")  # update position if mouse moves
 
     def schedule(self, _event=None):
         """Schedule showing the tooltip after a delay."""
