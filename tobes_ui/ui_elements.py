@@ -1,4 +1,4 @@
-"""Native tk toolbar elements for the UI"""
+"""Native Tk UI elements"""
 
 import os
 
@@ -18,6 +18,12 @@ def _load_icon(name):
         return tk.PhotoImage(file=path)
     except Exception:  # pylint: disable=broad-exception-caught
         return None
+
+# ---------------------------------------------------------------------------
+#
+# Generic classes
+#
+# ---------------------------------------------------------------------------
 
 
 class Separator(ttk.Separator):
@@ -101,6 +107,75 @@ class ToggleButton(ttk.Checkbutton):
         self._on_change = proc
 
 
+class CollapsiblePanedWindow(tk.PanedWindow):
+    """Paned window that can collapse (hide) first of its panels."""
+
+    def __init__(self, parent, orient="horizontal"):
+        super().__init__(parent, orient=orient, sashrelief=tk.RAISED)
+        self._collapsible_panel = None
+        self._main_panel = None
+        self._last_pos = {}
+
+    def set_collapsible(self, panel):
+        """Sets collapsible panel. Replaces old if any."""
+        if panel == self._collapsible_panel:
+            return panel  # no-op
+
+        # Remove old, if any (remembering old pos).
+        if self._collapsible_panel:
+            if self._main_panel:
+                self._last_pos[self._collapsible_panel] = self.sash_coord(0)
+            self.forget(self._collapsible_panel)
+            self._collapsible_panel = None
+
+        # If no new panel, gtfo.
+        if not panel:
+            return panel
+
+        # Add the new panel.
+        if self._main_panel:
+            self.add(panel, before=self._main_panel)
+            # Restore last position if it's known
+            old_last_pos = self._last_pos.get(panel, None)
+            if old_last_pos:
+                self.after_idle(lambda: self.sash_place(0, *old_last_pos))
+        else:
+            self.add(panel)
+        self._collapsible_panel = panel
+
+        # Set minsize, if needed (after idletasks)
+        self.after_idle(lambda: self._set_minsize(panel))
+
+        return panel
+
+    def _set_minsize(self, panel):
+        self.update_idletasks()
+        if self["orient"] == "horizontal":
+            self.paneconfigure(panel, minsize=panel.winfo_reqwidth())
+        else:
+            self.paneconfigure(panel, minsize=panel.winfo_reqheight())
+
+    def set_main(self, panel):
+        """Sets main panel. Replaces old if any."""
+        if self._main_panel:
+            self.forget(self._main_panel)
+            self._main_panel = None
+
+        super().add(panel)
+        self._main_panel = panel
+        self.after_idle(lambda: self._set_minsize(panel))
+
+        return panel
+
+
+
+# ---------------------------------------------------------------------------
+#
+# Specific classes
+#
+# ---------------------------------------------------------------------------
+
+
 class NameButton(Button):
     """Name this spectra button"""
 
@@ -155,16 +230,22 @@ class PowerButton(Button):
             LOGGER.debug("no-op (no window)")
 
 
-class CaptureOptionsButton(Button):
-    """Show me capture options button"""
+class CaptureOptionsToggleButton(ToggleButton):
+    """Show me capture options toggle button"""
 
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='capture_opts',
                          tooltip='Capture options\n(keys: ?, ?)',  # FIXME
                          key_shortcuts=[],  # FIXME
-                         on_change=lambda: print("CaptureOptions button"))  # FIXME
+                         on_change=self._action)
         self._plot_window = plot_window
+
+    def _action(self, value):
+        if self._plot_window:
+            self._plot_window.action_show_capture_options_panel(value)
+        else:
+            LOGGER.debug("no-op (no window)")
 
 
 class OneShotButton(Button):
@@ -283,16 +364,22 @@ class GraphTypeDropdown(IconDropdown):
         self._plot_window = plot_window
 
 
-class GraphOptionsButton(Button):
-    """Show me graph options button"""
+class GraphOptionsToggleButton(ToggleButton):
+    """Show me graph options toggle button"""
 
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='graph_opts',
                          tooltip='Graph options\n(keys: ?, ?)',  # FIXME
                          key_shortcuts=[],  # FIXME
-                         on_change=lambda: print("GraphOptions button"))  # FIXME
+                         on_change=self._action)
         self._plot_window = plot_window
+
+    def _action(self, value):
+        if self._plot_window:
+            self._plot_window.action_show_graph_options_panel(value)
+        else:
+            LOGGER.debug("no-op (no window)")
 
 
 class AppOptionsButton(Button):
@@ -305,3 +392,21 @@ class AppOptionsButton(Button):
                          key_shortcuts=[],  # FIXME
                          on_change=lambda: print("AppOptions button"))  # FIXME
         self._plot_window = plot_window
+
+
+class HistoryToggleButton(ToggleButton):
+    """Show history frame toggle"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='history',
+                         tooltip='Show history panel\n(key: ?)',  # FIXME
+                         key_shortcuts=[],  # FIXME
+                         on_change=self._action)
+        self._plot_window = plot_window
+
+    def _action(self, value):
+        if self._plot_window:
+            self._plot_window.action_show_history_panel(value)
+        else:
+            LOGGER.debug("no-op (no window)")

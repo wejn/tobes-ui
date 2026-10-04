@@ -69,5 +69,7 @@ if __name__ == "__main__":
         create_text_icon("go", font, 48, "icons/graph_opts_large.png", 0, -0.1, 'darkorange')
         create_text_icon("ao", font, 24, "icons/app_opts.png", 0, -0.1, 'navy')
         create_text_icon("ao", font, 48, "icons/app_opts_large.png", 0, -0.1, 'navy')
+        create_text_icon("h", font, 24, "icons/history.png", 0, -0.1, 'crimson')
+        create_text_icon("h", font, 48, "icons/history_large.png", 0, -0.1, 'crimson')
 
     main()

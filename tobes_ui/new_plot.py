@@ -30,12 +30,14 @@ from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
 from tobes_ui.strong_lines_container import StrongLinesContainer
 from tobes_ui.types import GraphType, RefreshType
-from tobes_ui.toolbar import (
+from tobes_ui.ui_elements import (
         AppOptionsButton,
-        CaptureOptionsButton,
+        CaptureOptionsToggleButton,
+        CollapsiblePanedWindow,
         ClearButton,
         GraphTypeDropdown,
-        GraphOptionsButton,
+        GraphOptionsToggleButton,
+        HistoryToggleButton,
         NameButton,
         OneShotButton,
         PlotSaveButton,
@@ -91,15 +93,15 @@ class PlotGUI(CommonGUI):
         capture_group = []
         if self.refresh_type != RefreshType.DISABLED:
             capture_group = [
-                    CaptureOptionsButton,
+                    ('capture_options_toggle_button', CaptureOptionsToggleButton),
                     ('refresh_toggle_button', RefreshToggleButton),
                     OneShotButton,
             ]
         tool_groups = [
                 [NameButton, PlotSaveButton, RawSaveButton],
-                # FIXME: history button here?
+                [HistoryToggleButton],
                 capture_group + [RemoveButton, ClearButton],
-                [GraphTypeDropdown, GraphOptionsButton],
+                [GraphTypeDropdown, ('graph_options_toggle_button', GraphOptionsToggleButton)],
                 [AppOptionsButton, PowerButton],
         ]
         # FIXME: CaptureOptionsButton, GraphOptionsButton should be radio toggles instead
@@ -134,11 +136,23 @@ class PlotGUI(CommonGUI):
         return frame
 
     def _setup_main_frame(self, parent):
-        frame = tk.Frame(parent, bg="white")  # FIXME: bg
+        main_frame = CollapsiblePanedWindow(parent, orient="horizontal")
+        main_frame.grid(row=0, column=0, sticky="nsew")
+        self._ui_elements.main_frame = main_frame
 
-        # FIXME: implement
+        self._ui_elements.history_frame = tk.Frame(main_frame, bg="lightblue", width=200)  # FIXME
+        plot_and_opt_frame = CollapsiblePanedWindow(main_frame, orient="vertical")
+        plot_and_opt_frame.grid(row=0, column=0, sticky="nsew")
+        self._ui_elements.plot_and_opt_frame = plot_and_opt_frame
 
-        return frame
+        self._ui_elements.graph_options_frame = tk.Frame(plot_and_opt_frame, bg="lightgreen", height=200)  # FIXME
+        self._ui_elements.capture_options_frame = tk.Frame(plot_and_opt_frame, bg="#ffaaaa", height=180)  # FIXME
+        self._ui_elements.plot_frame = tk.Frame(plot_and_opt_frame, bg="white")
+
+        plot_and_opt_frame.set_main(self._ui_elements.plot_frame)
+        main_frame.set_main(plot_and_opt_frame)
+
+        return main_frame
 
     def _setup_bottom_frame(self, parent):
         frame = tk.Frame(parent)
@@ -190,6 +204,45 @@ class PlotGUI(CommonGUI):
     def _on_capture_stop(self):
         """Event that runs when capture ist stopped in refresh loop."""
         # nothing here (for now?)
+
+    def action_show_history_panel(self, show):
+        """Show/hide history panel."""
+        if 'main_frame' not in self._ui_elements or 'history_frame' not in self._ui_elements:
+            LOGGER.debug("no main frame / history frame")
+            return
+
+        if show:
+            self._ui_elements.main_frame.set_collapsible(self._ui_elements.history_frame)
+        else:
+            self._ui_elements.main_frame.set_collapsible(None)
+
+    def action_show_capture_options_panel(self, show):
+        """Show/hide capture options panel."""
+        if 'plot_and_opt_frame' not in self._ui_elements or 'capture_options_frame' not in self._ui_elements:
+            LOGGER.debug("no plot+opt frame / capture options frame")
+            return
+
+        if show:
+            self._ui_elements.plot_and_opt_frame.set_collapsible(self._ui_elements.capture_options_frame)
+            # Poor man's radio button
+            if 'graph_options_toggle_button' in self._ui_elements:
+                self._ui_elements.graph_options_toggle_button.set_state(False)
+        else:
+            self._ui_elements.plot_and_opt_frame.set_collapsible(None)
+
+    def action_show_graph_options_panel(self, show):
+        """Show/hide graph options panel."""
+        if 'plot_and_opt_frame' not in self._ui_elements or 'graph_options_frame' not in self._ui_elements:
+            LOGGER.debug("no plot+opt frame / graph options frame")
+            return
+
+        if show:
+            self._ui_elements.plot_and_opt_frame.set_collapsible(self._ui_elements.graph_options_frame)
+            # Poor man's radio button
+            if 'capture_options_toggle_button' in self._ui_elements:
+                self._ui_elements.capture_options_toggle_button.set_state(False)
+        else:
+            self._ui_elements.plot_and_opt_frame.set_collapsible(None)
 
     def action_quit(self):
         """Quit button action handler"""
