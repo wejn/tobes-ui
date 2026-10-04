@@ -100,16 +100,23 @@ class PlotGUI(CommonGUI):
                 # FIXME: history button here?
                 capture_group + [RemoveButton, ClearButton],
                 [GraphTypeDropdown, GraphOptionsButton],
-                [AppOptionsButton, PowerButton],  # FIXME: there should probably be gap between rest and this last grp
+                [AppOptionsButton, PowerButton],
         ]
+        # FIXME: CaptureOptionsButton, GraphOptionsButton should be radio toggles instead
 
         col = 0
 
         for gi, group in enumerate(tool_groups):
             if gi != 0:
-                sep = Separator(frame)
-                sep.grid(row=0, column=col, sticky='ns', padx=3, pady=2)
-                col += 1
+                if gi == len(tool_groups)-1:
+                    stretch_sep = tk.Frame(frame)
+                    stretch_sep.grid(row=0, column=col, sticky='nsew')
+                    frame.grid_columnconfigure(col, weight=1)
+                    col += 1
+                else:
+                    sep = Separator(frame)
+                    sep.grid(row=0, column=col, sticky='ns', padx=3, pady=2)
+                    col += 1
 
             for ti, tool in enumerate(group):
                 ui_element = None
@@ -182,7 +189,7 @@ class PlotGUI(CommonGUI):
 
     def _on_capture_stop(self):
         """Event that runs when capture ist stopped in refresh loop."""
-        # FIXME: nothing here
+        # nothing here (for now?)
 
     def action_quit(self):
         """Quit button action handler"""
