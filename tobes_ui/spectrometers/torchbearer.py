@@ -409,6 +409,10 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
         """Return list of configurable properties"""
         return self._properties.properties()
 
+    def property_has(self, name):
+        """Inspect if it has property with given name."""
+        return self._props.has(name)
+
     def property_get(self, name):
         """Get value of property with given name"""
         return self._properties.get(name)

@@ -159,6 +159,10 @@ class PropertyContainer(metaclass=PropertyMeta):
             else:
                 self._values[name] = None
 
+    def has(self, name):
+        """Inspect whether it has the property."""
+        return name in self._declared_properties
+
     def get(self, name):
         """Get the value of the property."""
         if name not in self._declared_properties:

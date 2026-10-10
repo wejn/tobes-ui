@@ -175,6 +175,10 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
         """Return list of configurable properties"""
         return self._props.properties()
 
+    def property_has(self, name):
+        """Inspect if it has property with given name."""
+        return self._props.has(name)
+
     def property_get(self, name):
         """Get value of property with given name"""
         return self._props.get(name)

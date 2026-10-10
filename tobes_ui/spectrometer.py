@@ -265,6 +265,14 @@ class Spectrometer(ABC):
         """
 
     @abstractmethod
+    def property_has(self, name):
+        """Inspect if it has property with given name.
+
+        You MUST use subclass of SpectrometerProperties for your properties,
+        and this method should call has() on its instance.
+        """
+
+    @abstractmethod
     def property_get(self, name):
         """Get value of property with given name.
 
@@ -288,6 +296,12 @@ class Spectrometer(ABC):
         """Set many properties in a single call using name:value hash"""
         for name, value in props.items():
             self.property_set(name, value)
+
+    def property_getdef(self, name, default):
+        """Get value of property with given name, with a default if it doesn't exist."""
+        if self.property_has(name):
+            return self.property_get(name)
+        return default
 
     def constants(self):
         """Return list of spectrometer-related constants with their values. Optional.
