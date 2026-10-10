@@ -27,10 +27,10 @@ def _load_icon(name):
 
 
 class Separator(ttk.Separator):
-    """Tool icon separator."""
+    """Element separator, by default vertical."""
 
-    def __init__(self, parent):
-        super().__init__(parent, orient='vertical')
+    def __init__(self, parent, orient='vertical'):
+        super().__init__(parent, orient=orient)
 
 
 class Button(ttk.Button):

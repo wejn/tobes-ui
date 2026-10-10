@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """New plot window for tobes, learning from wavelength_calibration"""
 
+from datetime import datetime
 import pprint # pylint: disable=unused-import
 import sys
 import tkinter as tk
@@ -15,16 +16,12 @@ import matplotlib.patches as mpatches
 from scipy.signal import find_peaks
 
 from tobes_ui.calibration.common import ToolTip
-from tobes_ui.calibration.strong_lines_control import StrongLinesControl
+from tobes_ui.calibration.capture_control import CaptureControl
 from tobes_ui.calibration.integration_control import IntegrationControl
 from tobes_ui.calibration.sampling_control import SamplingControl
-from tobes_ui.calibration.peak_detection_control import PeakDetectionControl
-from tobes_ui.calibration.reference_match_control import ReferenceMatchControl
-from tobes_ui.calibration.wavelength_editor import WavelengthEditor
-from tobes_ui.calibration.wavelength_save_dialog import WavelengthCalibrationSaveDialog
-from tobes_ui.calibration.x_axis_control import XAxisControl
+from tobes_ui.calibration.smoothing_control import SmoothingControl
 from tobes_ui.calibration.x_axis_zoom_control import XAxisZoomControl
-from tobes_ui.common import AttrDict, SlidingMax, SpectrumAggregator
+from tobes_ui.common import AttrDict, SlidingMax, SpectrumAggregator, SpectrumSmoother, SpectrumAggregatorSmoother
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
@@ -56,6 +53,11 @@ class PlotGUI(CommonGUI):
                  refresh_type=RefreshType.DISABLED, file_template=None, history_size=50):
         if not initial_data:
             initial_data = []
+
+        self._spectrum_agg = SpectrumAggregator(1)
+        self._spectrum_sm = SpectrumSmoother(0, "boxcar")
+        self._spectrum_agg_sm = SpectrumAggregatorSmoother(self._spectrum_agg, self._spectrum_sm)
+        self._spectrum = None  # Spectrum captured by spectrometer (last)
 
         super().__init__(root, spectrometer, "Plot window")
 
@@ -146,13 +148,89 @@ class PlotGUI(CommonGUI):
         self._ui_elements.plot_and_opt_frame = plot_and_opt_frame
 
         self._ui_elements.graph_options_frame = tk.Frame(plot_and_opt_frame, bg="lightgreen", height=200)  # FIXME
-        self._ui_elements.capture_options_frame = tk.Frame(plot_and_opt_frame, bg="#ffaaaa", height=180)  # FIXME
+        self._ui_elements.capture_options_frame = self._setup_capture_options_frame(plot_and_opt_frame)
         self._ui_elements.plot_frame = tk.Frame(plot_and_opt_frame, bg="white")
 
         plot_and_opt_frame.set_main(self._ui_elements.plot_frame)
         main_frame.set_main(plot_and_opt_frame)
 
         return main_frame
+
+    def _setup_capture_options_frame(self, parent):
+        cof_outer = tk.Frame(parent)
+        cof_outer.grid(row=0, column=0, sticky='nsew', padx=5, pady=5)
+        cof_outer.grid_columnconfigure(0, weight=1)
+
+        vsep = Separator(cof_outer, orient="horizontal")
+        vsep.grid(row=0, column=0, sticky='ew')
+
+        cof = tk.Frame(cof_outer)
+        cof.grid(row=1, column=0, sticky='nsew', padx=5, pady=5)
+
+        sm = self._spectrometer
+        if sm.exposure_mode == ExposureMode.MANUAL:
+            initial_ic = sm.exposure_time / 1000
+        else:
+            initial_ic = None
+        controls = {
+            # FIXME: IC should disable min/max if spectrometer doesn't support it
+            'integration_control': IntegrationControl(cof, initial_ic=initial_ic,
+                                                      on_change=self._apply_integration_ctrl),
+            'sampling_control': SamplingControl(cof,
+                                                on_change=self._apply_sampling_ctrl),
+            'smoothing_control': SmoothingControl(cof,
+                                                  on_change=self._apply_smoothing_ctrl),
+        }
+
+        # If the SM has at least one of the properties
+        props = sm.properties()
+        if 'max_fps' in props or 'correct_dark_counts' in props or 'correct_nonlinearity' in props:
+            initial_cc = {
+                    'correct_dark_counts': sm.property_getdef('correct_dark_counts', False),
+                    'correct_nonlinearity': sm.property_getdef('correct_nonlinearity', False),
+                    'max_fps': sm.property_getdef('max_fps', 1000),
+            }
+            controls.update({
+                'capture_control': CaptureControl(cof, initial_data=initial_cc,
+                                                  on_change=self._apply_capture_ctrl),
+            })
+
+        col = 0
+        for _name, control in controls.items():
+            control.grid(column=col, row=0, sticky="news", padx=5, pady=5)
+            control.grid_columnconfigure(col, weight=1)
+            col += 1
+
+        self._ui_elements.update(controls)
+
+        def _cf_on_resize(event):
+            row = 0
+            col = 0
+
+            width = 0
+
+            # TODO: issue with this is that when you start new row, the width can stretch
+            # (because when the cell on the next row is wider, it ends up stretching the
+            # cell in all rows -- preceding and following)
+
+            for _name, control in controls.items():
+                if width + control.winfo_reqwidth() + 10 > event.width:
+                    row += 1
+                    col = 0
+                    width = 0
+                control.grid(column=col, row=row, sticky="news", padx=5, pady=5)
+                control.grid_columnconfigure(col, weight=1)
+                col += 1
+                width += control.winfo_reqwidth() + 10
+
+            # FIXME: changing height doesn't change the sash position (and should)
+
+
+        cof.bind('<Configure>', _cf_on_resize)
+
+        # FIXME
+
+        return cof_outer
 
     def _setup_bottom_frame(self, parent):
         frame = tk.Frame(parent)
@@ -188,18 +266,71 @@ class PlotGUI(CommonGUI):
 
     def _process_spectrum(self, spectrum, usable):
         """Processes captured spectrum"""
-        #if 'integration_control' in self._ui_elements:
-        #    self._ui_elements.integration_control.integration_time = spectrum.time
-        #spectrum.spd = {1: 1}  # Optimization to save some time, because we don't use `spd`
-        #self._spectrum = self._spectrum_agg.add(spectrum)
-        #self._update_plot(spectrum=True)
-        print(f'Got spectrum with status: {spectrum.status}, usable: {usable}')  # FIXME: ehm...
+        if 'integration_control' in self._ui_elements:
+            self._ui_elements.integration_control.integration_time = spectrum.time
+        now_str = str(datetime.now()).split(' ')[1]
+        if not usable:
+            self._update_status(f"[@{now_str}] Got unusable {spectrum.status} spectrum, skip.")
+            return
+        else:
+            self._update_status(f"[@{now_str}] A new {spectrum.status} spectra appears.")
         if 'acquisition_label' in self._ui_elements:
             self._ui_elements.acquisition_label.config(text=spectrum.status)
         if 'integration_label' in self._ui_elements:
             self._ui_elements.integration_label.config(text=f'{spectrum.time} ms')
-        #if 'history_label' in self._ui_elements:
-        #    self._ui_elements.history_label.config(text='...')
+        self._spectrum = self._spectrum_agg_sm.add(spectrum)
+        # FIXME: if auto-snap enabled, add to history here.
+        if 'history_label' in self._ui_elements:
+            self._ui_elements.history_label.config(text='0/0+m')  # FIXME
+        #self._update_plot(spectrum=True)  # FIXME
+
+    def _apply_integration_ctrl(self, data):
+        """Applies integration control data to spectrometer"""
+        LOGGER.debug(data)
+        match data['mode']:
+            case 'auto':
+                self._spectrometer.properties_set_many({
+                    'auto_min_exposure_time': data['min'] * 1000, # input in ms, set in µs
+                    'auto_max_exposure_time': data['max'] * 1000, # input in ms, set in µs
+                    'exposure_mode': ExposureMode.AUTOMATIC,
+                })
+            case 'manual':
+                self._spectrometer.properties_set_many({
+                    'exposure_mode': ExposureMode.MANUAL,
+                    'exposure_time': data['value'] * 1000, # input in ms, set in µs
+                })
+
+    def _apply_capture_ctrl(self, data):
+        """Applies capture control data to spectrometer"""
+        LOGGER.debug(data)
+        props = self._spectrometer.properties()
+        pk = props.keys()
+        updates = {}
+        trash_agg_sm = False
+        for k, v in data.items():
+            if k in pk:
+                if props[k] != v and k != 'max_fps':
+                    trash_agg_sm = True
+                updates[k] = v
+        self._spectrometer.properties_set_many(updates)
+        if trash_agg_sm:
+            self._spectrum_agg_sm.clear()  # trash the aggregator / smoother
+
+    def _apply_sampling_ctrl(self, data):
+        """Applies Sampling Control data"""
+        LOGGER.debug(data)
+        self._spectrum_agg.func = data['mode'] or 'avg'
+        self._spectrum_agg.window_size = data['samples'] or 1
+        self._spectrum = self._spectrum_agg_sm.last()
+        #self._update_plot(spectrum=True) # FIXME
+
+    def _apply_smoothing_ctrl(self, data):
+        """Applies Smoothing Control data"""
+        LOGGER.debug(data)
+        self._spectrum_sm.func = data['mode'] or 'boxcar'
+        self._spectrum_sm.window_size = data['width'] or 0
+        self._spectrum = self._spectrum_agg_sm.last()
+        #self._update_plot(spectrum=True) # FIXME
 
     def _on_capture_stop(self):
         """Event that runs when capture ist stopped in refresh loop."""
