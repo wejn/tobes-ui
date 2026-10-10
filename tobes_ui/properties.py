@@ -2,12 +2,13 @@
 from enum import Enum
 
 class BaseProperty:
-    """Base property class, with validation."""
-    def __init__(self, *, name=None, type_=None, min_value=None, max_value=None):
+    """Base property class, with validation and callback."""
+    def __init__(self, *, name=None, type_=None, min_value=None, max_value=None, on_change=None):
         self.name = name
         self.type = type_
         self.min_value = min_value
         self.max_value = max_value
+        self.on_change = on_change
 
     def __set_name__(self, owner, name):
         self.name = name
@@ -19,7 +20,11 @@ class BaseProperty:
 
     def __set__(self, instance, value):
         validated = self.validate(value)
+        old_val = instance._values.get(self.name)
         instance._values[self.name] = validated
+        if callable(self.on_change):
+            if old_val != validated:
+                self.on_change(validated)
 
     def validate(self, value):
         """Validate the attempted set()."""
@@ -38,6 +43,7 @@ class BaseProperty:
             "type": self.type.__name__ if self.type else None,
             "min": self.min_value,
             "max": self.max_value,
+            "on_change": self.on_change is not None,
         }
 
 
