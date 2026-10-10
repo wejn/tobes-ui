@@ -499,7 +499,8 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
             if max_fps > 0:
                 sleepy_time = max(0, 1/max_fps - exp_time/1000000)
                 LOGGER.debug("thanks to max fps %.3f, sleeping for %.3fs", max_fps, sleepy_time)
-                time.sleep(sleepy_time)
+                if sleepy_time > 0:
+                    time.sleep(sleepy_time)
 
         LOGGER.debug("done")
         return self
