@@ -284,7 +284,7 @@ class PlotGUI(CommonGUI):
             self._ui_elements.integration_control.integration_time = spectrum.time
         now_str = str(datetime.now()).split(' ')[1]
         if not usable:
-            self._update_status(f"[@{now_str}] Got unusable {spectrum.status} spectrum, skip.")
+            self._update_status(f"[@{now_str}] Got unusable {spectrum.status} spectrum (exp: {spectrum.time}), skip.")
             return
         self._update_status(f"[@{now_str}] A new {spectrum.status} spectra appears.")
         if 'acquisition_label' in self._ui_elements:
@@ -299,29 +299,31 @@ class PlotGUI(CommonGUI):
 
     def _apply_integration_ctrl(self, data):
         """Applies integration control data to spectrometer"""
+        # FIXME: backport this to wavelength_calibration
         LOGGER.debug(data)
+        props = self._spectrometer.properties()
+        updates = {}
         match data['mode']:
             case 'auto':
-                self._spectrometer.properties_set_many({
-                    'auto_min_exposure_time': data['min'] * 1000, # input in ms, set in µs
-                    'auto_max_exposure_time': data['max'] * 1000, # input in ms, set in µs
-                    'exposure_mode': ExposureMode.AUTOMATIC,
-                })
+                if 'auto_min_exposure_time' in props:
+                    updates['auto_min_exposure_time'] = data['min'] * 1000 # input in ms, set in µs
+                if 'auto_max_exposure_time' in props:
+                    updates['auto_max_exposure_time'] = data['max'] * 1000 # input in ms, set in µs
+                updates['exposure_mode'] = ExposureMode.AUTOMATIC
             case 'manual':
-                self._spectrometer.properties_set_many({
-                    'exposure_mode': ExposureMode.MANUAL,
-                    'exposure_time': data['value'] * 1000, # input in ms, set in µs
-                })
+                updates['exposure_mode'] = ExposureMode.MANUAL
+                updates['exposure_time'] = data['value'] * 1000 # input in ms, set in µs
+
+        self._spectrometer.properties_set_many(updates)
 
     def _apply_capture_ctrl(self, data):
         """Applies capture control data to spectrometer"""
         LOGGER.debug(data)
         props = self._spectrometer.properties()
-        pk = props.keys()
         updates = {}
         trash_agg_sm = False
         for k, v in data.items():
-            if k in pk:
+            if k in props:
                 if props[k] != v and k != 'max_fps':
                     trash_agg_sm = True
                 updates[k] = v
