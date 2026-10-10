@@ -122,11 +122,12 @@ class CommonGUI:  # pylint: disable=too-few-public-methods
                         if self._refresh_type == RefreshType.NONE:
                             self._push_event(lambda: self._update_status('Capture stopped.'))
                             self._push_event(self._on_capture_stop)
-                        return self._refresh_type == RefreshType.CONTINUOUS
+                        return self._refresh_type not in [RefreshType.NONE, RefreshType.DISABLED]
                     self._push_event(lambda: self._update_status('Capture running...'))
                     self._spectrometer.stream_data(handle_spectrum)
 
     def _update_status(self, message):
+        LOGGER.debug(message)
         if 'status_label' in self._ui_elements:
             self._ui_elements.status_label.config(text=message)
         else:
