@@ -21,7 +21,13 @@ from tobes_ui.calibration.integration_control import IntegrationControl
 from tobes_ui.calibration.sampling_control import SamplingControl
 from tobes_ui.calibration.smoothing_control import SmoothingControl
 from tobes_ui.calibration.x_axis_zoom_control import XAxisZoomControl
-from tobes_ui.common import AttrDict, SlidingMax, SpectrumAggregator, SpectrumSmoother, SpectrumAggregatorSmoother
+from tobes_ui.common import (
+        AttrDict,
+        SlidingMax,
+        SpectrumAggregator,
+        SpectrumSmoother,
+        SpectrumAggregatorSmoother,
+)
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
@@ -83,8 +89,8 @@ class PlotGUI(CommonGUI):
         icon_frame.grid(row=0, column=0, sticky="ew")
 
         # Main frame ...
-        main = self._setup_main_frame(self._root)
-        main.grid(row=1, column=0, sticky="nsew")
+        main_frame = self._setup_main_frame(self._root)
+        main_frame.grid(row=1, column=0, sticky="nsew")
 
         bottom_frame = self._setup_bottom_frame(self._root)
         bottom_frame.grid(row=2, column=0, sticky="ew")
@@ -122,7 +128,7 @@ class PlotGUI(CommonGUI):
                     sep.grid(row=0, column=col, sticky='ns', padx=3, pady=2)
                     col += 1
 
-            for ti, tool in enumerate(group):
+            for _ti, tool in enumerate(group):
                 ui_element = None
                 if isinstance(tool, tuple):
                     ui_element, tool = tool
@@ -140,18 +146,21 @@ class PlotGUI(CommonGUI):
     def _setup_main_frame(self, parent):
         main_frame = CollapsiblePanedWindow(parent, orient="horizontal")
         main_frame.grid(row=0, column=0, sticky="nsew")
-        self._ui_elements.main_frame = main_frame
 
-        self._ui_elements.history_frame = tk.Frame(main_frame, bg="lightblue", width=200)  # FIXME
+        uie = self._ui_elements
+
+        uie.main_frame = main_frame
+
+        uie.history_frame = tk.Frame(main_frame, bg="lightblue", width=200)  # FIXME
         plot_and_opt_frame = CollapsiblePanedWindow(main_frame, orient="vertical")
         plot_and_opt_frame.grid(row=0, column=0, sticky="nsew")
-        self._ui_elements.plot_and_opt_frame = plot_and_opt_frame
+        uie.plot_and_opt_frame = plot_and_opt_frame
 
-        self._ui_elements.graph_options_frame = tk.Frame(plot_and_opt_frame, bg="lightgreen", height=200)  # FIXME
-        self._ui_elements.capture_options_frame = self._setup_capture_options_frame(plot_and_opt_frame)
-        self._ui_elements.plot_frame = tk.Frame(plot_and_opt_frame, bg="white")
+        uie.graph_options_frame = tk.Frame(plot_and_opt_frame, bg="lightgreen", height=200)  # FIXME
+        uie.capture_options_frame = self._setup_capture_options_frame(plot_and_opt_frame)
+        uie.plot_frame = tk.Frame(plot_and_opt_frame, bg="white")
 
-        plot_and_opt_frame.set_main(self._ui_elements.plot_frame)
+        plot_and_opt_frame.set_main(uie.plot_frame)
         main_frame.set_main(plot_and_opt_frame)
 
         return main_frame
@@ -237,30 +246,35 @@ class PlotGUI(CommonGUI):
 
         frame.grid_columnconfigure(0, weight=1)
 
-        self._ui_elements.status_label = ttk.Label(frame, text="", justify=tk.LEFT,
+        uie = self._ui_elements
+
+        uie.status_label = ttk.Label(frame, text="", justify=tk.LEFT,
                                                    anchor='nw')
-        self._ui_elements.status_label.grid(row=0, column=0, sticky="nsew", padx=5)
+        uie.status_label.grid(row=0, column=0, sticky="nsew", padx=5)
         self._update_status('Initializing...')
-        ToolTip(self._ui_elements.status_label,
-                text=lambda: 'Status: ' + self._ui_elements.status_label.cget('text'), above=True)
+        ToolTip(uie.status_label,
+                text=lambda: 'Status: ' + uie.status_label.cget('text'), above=True)
 
-        self._ui_elements.acquisition_label = ttk.Label(frame, text="n/a", justify=tk.LEFT,
+        uie.acquisition_label = ttk.Label(frame, text="n/a", justify=tk.LEFT,
                                                           anchor='nw')
-        self._ui_elements.acquisition_label.grid(row=0, column=1, sticky="nsew", padx=5)
-        ToolTip(self._ui_elements.acquisition_label,
-                text=lambda: 'Acquisition status: ' + self._ui_elements.acquisition_label.cget('text'), above=True)
+        uie.acquisition_label.grid(row=0, column=1, sticky="nsew", padx=5)
+        ToolTip(uie.acquisition_label,
+                text=lambda: 'Acquisition status: ' + uie.acquisition_label.cget('text'),
+                above=True)
 
-        self._ui_elements.integration_label = ttk.Label(frame, text="n/a", justify=tk.LEFT,
+        uie.integration_label = ttk.Label(frame, text="n/a", justify=tk.LEFT,
                                                           anchor='nw')
-        self._ui_elements.integration_label.grid(row=0, column=2, sticky="nsew", padx=5)
-        ToolTip(self._ui_elements.integration_label,
-                text=lambda: 'Integration time: ' + self._ui_elements.integration_label.cget('text'), above=True)
+        uie.integration_label.grid(row=0, column=2, sticky="nsew", padx=5)
+        ToolTip(uie.integration_label,
+                text=lambda: 'Integration time: ' + uie.integration_label.cget('text'),
+                above=True)
 
-        self._ui_elements.history_label = ttk.Label(frame, text="0/0", justify=tk.LEFT,
+        uie.history_label = ttk.Label(frame, text="0/0", justify=tk.LEFT,
                                                           anchor='nw')
-        self._ui_elements.history_label.grid(row=0, column=3, sticky="nsew", padx=5)
-        ToolTip(self._ui_elements.history_label,
-                text=lambda: 'Acquisition history: ' + self._ui_elements.history_label.cget('text'), above=True)
+        uie.history_label.grid(row=0, column=3, sticky="nsew", padx=5)
+        ToolTip(uie.history_label,
+                text=lambda: 'Acquisition history: ' + uie.history_label.cget('text'),
+                above=True)
 
         return frame
 
@@ -272,8 +286,7 @@ class PlotGUI(CommonGUI):
         if not usable:
             self._update_status(f"[@{now_str}] Got unusable {spectrum.status} spectrum, skip.")
             return
-        else:
-            self._update_status(f"[@{now_str}] A new {spectrum.status} spectra appears.")
+        self._update_status(f"[@{now_str}] A new {spectrum.status} spectra appears.")
         if 'acquisition_label' in self._ui_elements:
             self._ui_elements.acquisition_label.config(text=spectrum.status)
         if 'integration_label' in self._ui_elements:
@@ -349,12 +362,14 @@ class PlotGUI(CommonGUI):
 
     def action_show_capture_options_panel(self, show):
         """Show/hide capture options panel."""
-        if 'plot_and_opt_frame' not in self._ui_elements or 'capture_options_frame' not in self._ui_elements:
+        if ('plot_and_opt_frame' not in self._ui_elements or
+            'capture_options_frame' not in self._ui_elements):
             LOGGER.debug("no plot+opt frame / capture options frame")
             return
 
         if show:
-            self._ui_elements.plot_and_opt_frame.set_collapsible(self._ui_elements.capture_options_frame)
+            self._ui_elements.plot_and_opt_frame.set_collapsible(
+                    self._ui_elements.capture_options_frame)
             # Poor man's radio button
             if 'graph_options_toggle_button' in self._ui_elements:
                 self._ui_elements.graph_options_toggle_button.set_state(False)
@@ -363,12 +378,14 @@ class PlotGUI(CommonGUI):
 
     def action_show_graph_options_panel(self, show):
         """Show/hide graph options panel."""
-        if 'plot_and_opt_frame' not in self._ui_elements or 'graph_options_frame' not in self._ui_elements:
+        if ('plot_and_opt_frame' not in self._ui_elements or
+            'graph_options_frame' not in self._ui_elements):
             LOGGER.debug("no plot+opt frame / graph options frame")
             return
 
         if show:
-            self._ui_elements.plot_and_opt_frame.set_collapsible(self._ui_elements.graph_options_frame)
+            self._ui_elements.plot_and_opt_frame.set_collapsible(
+                    self._ui_elements.graph_options_frame)
             # Poor man's radio button
             if 'capture_options_toggle_button' in self._ui_elements:
                 self._ui_elements.capture_options_toggle_button.set_state(False)
@@ -390,7 +407,7 @@ class PlotGUI(CommonGUI):
         self._set_refresh_type(value)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__": # pylint: disable=duplicate-code
     def main():
         """Zee main(), like in C"""
         matplotlib.use('TkAgg')
@@ -403,10 +420,6 @@ if __name__ == "__main__":
         except Exception as ex: # pylint: disable=broad-exception-caught
             print("No spectrometer available", ex)
             sys.exit(1)
-
-        if not spectrometer.supports_wavelength_calibration():
-            print("Spectrometer doesn't support WL calibration.")
-            sys.exit(2)
 
         root = tk.Tk()
         PlotGUI(root,

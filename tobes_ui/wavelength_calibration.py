@@ -25,7 +25,13 @@ from tobes_ui.calibration.wavelength_editor import WavelengthEditor
 from tobes_ui.calibration.wavelength_save_dialog import WavelengthCalibrationSaveDialog
 from tobes_ui.calibration.x_axis_control import XAxisControl
 from tobes_ui.calibration.x_axis_zoom_control import XAxisZoomControl
-from tobes_ui.common import AttrDict, SlidingMax, SpectrumAggregator, SpectrumSmoother, SpectrumAggregatorSmoother
+from tobes_ui.common import (
+        AttrDict,
+        SlidingMax,
+        SpectrumAggregator,
+        SpectrumSmoother,
+        SpectrumAggregatorSmoother,
+)
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
@@ -955,7 +961,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
             #LOGGER.debug('redraw: %s', nearest_x)
             canvas.draw_idle()
 
-if __name__ == "__main__":
+if __name__ == "__main__": # pylint: disable=duplicate-code
     def main():
         """Zee main(), like in C"""
         matplotlib.use('TkAgg')
