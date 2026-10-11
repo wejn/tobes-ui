@@ -16,6 +16,7 @@ class IntegrationControl(CalibrationControlPanel):  # pylint: disable=too-many-a
     def _setup_gui(self):
         """Setup GUI elements for the control."""
         self._initialized = False
+        self._suppress_on_change = False
         self._mode = tk.StringVar(value='auto' if self._initial_ic is None else 'manual')
         self._integration_time_var = tk.StringVar(value='n/a')
 
@@ -97,11 +98,19 @@ class IntegrationControl(CalibrationControlPanel):  # pylint: disable=too-many-a
         current_time_str = self._integration_time_var.get()
         if current_time_str.isdigit():
             current_time = int(current_time_str)
-            self._mode.set('manual')
-            self._manual_value_spinbox.set(current_time)
+            try:
+                self._suppress_on_change = True
+                self._mode.set('manual')
+                self._manual_value_spinbox.set(current_time)
+            finally:
+                self._suppress_on_change = False
+                self._change_cb()
+
 
     def _change_cb(self, *_args):
         """Callback for when any control value changes."""
+        if self._suppress_on_change:
+            return
         if not self._initialized:
             self._data = {}
             return
