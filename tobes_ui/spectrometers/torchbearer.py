@@ -2,6 +2,7 @@
 
 # pylint: disable=too-many-instance-attributes
 
+import copy
 from datetime import datetime
 from enum import Enum
 import pprint
@@ -10,9 +11,11 @@ from typing import Callable
 
 from serial import Serial
 
+from tobes_ui.common import AttrDict
 from tobes_ui.logger import SUB_LOGGER
 from tobes_ui.spectrometer import (BasicInfo, ExposureMode, ExposureStatus, Spectrometer,
                                    SpectrometerProperties, Spectrum)
+from tobes_ui.properties import EnumProperty, IntProperty
 
 LOGGER = SUB_LOGGER('torchbearer')
 
@@ -66,6 +69,14 @@ class MessageType(Enum):
     GET_RANGE = 0x0F
     GET_DATA = 0x33
 
+    # Additions
+    GET_SINGLE_DATA = 0x32
+    GET_MAX_EXPOSE_TIME = 0x13
+    SET_MAX_EXPOSE_TIME = 0x14
+    GET_FLICKER_MODE = 0x3A
+    GET_FLICKER_GAIN = 0x38
+    GET_FLICKER_DATA = 0x3C
+
     def __str__(self):
         """Convert to readable string"""
         return str(self.name).lower()
@@ -73,7 +84,8 @@ class MessageType(Enum):
 
 class TorchBearerProperties(SpectrometerProperties):
     """Properties of the TorchBearer spectrometer (tweakable)"""
-    # None at the moment
+    exposure_mode = EnumProperty(ExposureMode)
+    exposure_time = IntProperty(min_value=100, max_value=5000000)
 
 
 class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbearer']):
@@ -82,15 +94,29 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
     def __init__(self, path):
         try:
             self.port = Serial(path, 115200, timeout=0.1)
-            self.buffer = b""
-            self._wavelength_range = None
-            self._exposure_mode = None
-            self._device_id = None
-            self._properties = TorchBearerProperties(
-            )
         except Exception as ex:
             LOGGER.debug("exception", exc_info=True)
             raise ValueError(f"Couldn't open serial: {ex}") from ex
+
+        try:
+            self.buffer = b""
+            self._props = TorchBearerProperties(
+                    exposure_mode=self._fetch_exposure_mode(),
+                    exposure_time=self._fetch_exposure_time(),
+            )
+            TorchBearerProperties.exposure_mode.on_change = self._set_exposure_mode
+            TorchBearerProperties.exposure_time.on_change = self._set_exposure_time
+
+            self._consts = AttrDict()
+            self._consts.wavelength_range = self._fetch_wavelength_range()
+            self._consts.device_id = self._fetch_device_id()
+        except Exception as ex:
+            LOGGER.debug("exception", exc_info=True)
+            raise ValueError(f"Couldn't init torchbearer: {ex}") from ex
+
+    def constants(self):
+        """Return list of spectrometer-related constants with their values"""
+        return copy.deepcopy(self._consts)
 
     def _send_message(self, message_type, data=b""):
         """Send message of given type and payload to the device"""
@@ -127,7 +153,7 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
             self.port.close()
             self.port = None
             self.buffer = b""
-            self._wavelength_range = None
+            self._consts = AttrDict()
         except Exception: # pylint: disable=broad-exception-caught
             LOGGER.debug("exception", exc_info=True)
 
@@ -137,12 +163,34 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
         if not self.port:
             raise ValueError("Already closed")
 
-        if not self._device_id:
-            self._send_message(MessageType.GET_DEVICE_ID, b"\x18")
-            response = self._read_message(MessageType.GET_DEVICE_ID)
-            self._device_id = response['device_id']
+        return self._consts.device_id
 
-        return self._device_id
+    def _fetch_device_id(self):
+        if not self.port:
+            raise ValueError("Already closed")
+
+        self._send_message(MessageType.GET_DEVICE_ID, b"\x18")
+        response = self._read_message(MessageType.GET_DEVICE_ID)
+        LOGGER.debug("response: %s", response)
+        return response['device_id']
+
+    def _fetch_wavelength_range(self) -> range:
+        if not self.port:
+            raise ValueError("Already closed")
+
+        self._send_message(MessageType.GET_RANGE)
+        response = self._read_message(MessageType.GET_RANGE)
+        LOGGER.debug("response: %s", response)
+        return range(response["start_wavelength"], response["end_wavelength"])
+
+    def _fetch_exposure_mode(self):
+        if not self.port:
+            raise ValueError("Already closed")
+
+        self._send_message(MessageType.GET_EXPOSURE_MODE)
+        response = self._read_message(MessageType.GET_EXPOSURE_MODE)
+        LOGGER.debug("response: %s", response)
+        return response['exposure_mode'].to_generic()
 
     @property
     def wavelength_range(self) -> range:
@@ -150,14 +198,7 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
         if not self.port:
             raise ValueError("Already closed")
 
-        if not self._wavelength_range:
-            self._send_message(MessageType.GET_RANGE)
-            response = self._read_message(MessageType.GET_RANGE)
-            self._wavelength_range = range(
-                    response["start_wavelength"],
-                    response["end_wavelength"])
-
-        return self._wavelength_range
+        return self._consts.wavelength_range
 
     @property
     def exposure_mode(self):
@@ -165,12 +206,7 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
         if not self.port:
             raise ValueError("Already closed")
 
-        if not self._exposure_mode:
-            self._send_message(MessageType.GET_EXPOSURE_MODE)
-            response = self._read_message(MessageType.GET_EXPOSURE_MODE)
-            self._exposure_mode = response['exposure_mode']
-
-        return self._exposure_mode.to_generic()
+        return self._props.exposure_mode
 
     @exposure_mode.setter
     def exposure_mode(self, mode: ExposureMode):
@@ -178,13 +214,21 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
         if not self.port:
             raise ValueError("Already closed")
 
+        self._props.exposure_mode = mode
+
+    def _set_exposure_mode(self, mode):
+        """Internal set exposure mode on the device (run the protocol)."""
+        LOGGER.debug("mode: %s", mode)
+        if not self.port:
+            raise ValueError("Already closed")
+
         tbmode = TBExposureMode.from_generic(mode)
 
         self._send_message(MessageType.SET_EXPOSURE_MODE, struct.pack("<B", tbmode.value))
         response = self._read_message(MessageType.SET_EXPOSURE_MODE)
-        if response['success']:
-            self._exposure_mode = tbmode
-        return response['success']
+        LOGGER.debug("response: %s", response)
+        if not response['success']:
+            LOGGER.warn("failed to set exposure mode: %s", response)
 
     @property
     def exposure_time(self):
@@ -192,8 +236,15 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
         if not self.port:
             raise ValueError("Already closed")
 
+        return self._props.exposure_time
+
+    def _fetch_exposure_time(self):
+        if not self.port:
+            raise ValueError("Already closed")
+
         self._send_message(MessageType.GET_EXPOSURE_VALUE)
         response = self._read_message(MessageType.GET_EXPOSURE_VALUE)
+        LOGGER.debug("response: %s", response)
         return response['exposure_time_us']
 
     @exposure_time.setter
@@ -202,10 +253,20 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
         if not self.port:
             raise ValueError("Already closed")
 
+        self._props.exposure_time = exposure_time_us
+
+    def _set_exposure_time(self, exposure_time_us):
+        """Internal set exposure time on the device (run the protocol)."""
+        LOGGER.debug("mode: %s", exposure_time_us)
+        if not self.port:
+            raise ValueError("Already closed")
+
         self._send_message(MessageType.SET_EXPOSURE_VALUE,
                           struct.pack("<I", exposure_time_us))
         response = self._read_message(MessageType.SET_EXPOSURE_VALUE)
-        return response['success']
+        LOGGER.debug("response: %s", response)
+        if not response['success']:
+            LOGGER.warn("failed to set exposure mode: %s", response)
 
     @property
     def basic_info(self) -> BasicInfo:
@@ -215,10 +276,10 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
 
         return BasicInfo(
                 device_type=self.__class__,
-                device_id=self.device_id,
-                wavelength_range=self.wavelength_range,
-                exposure_mode=self.exposure_mode,
-                time=self.exposure_time)
+                device_id=self._consts.device_id,
+                wavelength_range=self._consts.wavelength_range,
+                exposure_mode=self._props.exposure_mode,
+                time=self._props.exposure_time)
 
     def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
         """Stream spectral data to the where_to callback, until told to stop"""
@@ -407,7 +468,7 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
 
     def properties_list(self):
         """Return list of configurable properties"""
-        return self._properties.properties()
+        return self._props.properties()
 
     def property_has(self, name):
         """Inspect if it has property with given name."""
@@ -415,8 +476,8 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
 
     def property_get(self, name):
         """Get value of property with given name"""
-        return self._properties.get(name)
+        return self._props.get(name)
 
     def property_set(self, name, value):
         """Set property of given name to value"""
-        self._properties.set(name, value)
+        self._props.set(name, value)
