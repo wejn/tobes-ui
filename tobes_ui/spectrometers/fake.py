@@ -69,12 +69,15 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
             # auto_min_exposure_time, auto_max_exposure_time not set on purpose
             max_fps=0.5,
         )
-        FakeProperties.exposure_time.min_value = exp_lim[0]
-        FakeProperties.exposure_time.max_value = exp_lim[1]
-        FakeProperties.auto_min_exposure_time.min_value = exp_lim[0]
-        FakeProperties.auto_min_exposure_time.max_value = exp_lim[1]
-        FakeProperties.auto_max_exposure_time.min_value = exp_lim[0]
-        FakeProperties.auto_max_exposure_time.max_value = exp_lim[1]
+        self._props.configure("exposure_time",
+                              min_value = exp_lim[0],
+                              max_value = exp_lim[1])
+        self._props.configure("auto_min_exposure_time",
+                              min_value = exp_lim[0],
+                              max_value = exp_lim[1])
+        self._props.configure("auto_max_exposure_time",
+                              min_value = exp_lim[0],
+                              max_value = exp_lim[1])
 
         LOGGER.debug("Properties list: %s", self.properties_list())
         LOGGER.debug("Properties: %s", self.properties())

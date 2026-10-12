@@ -133,7 +133,7 @@ class TestPropertyContainer(unittest.TestCase):
             cfg.set(name, value)  # should not raise
             self.assertEqual(cfg.get(name), value)
 
-    def test_class_level_override(self):
+    def test_override(self):
         class Config(PropertyContainer):
             temperature = FloatProperty(min_value=-273.15, max_value=1000)
 
@@ -146,9 +146,8 @@ class TestPropertyContainer(unittest.TestCase):
         with self.assertRaises(ValueError):
             cfg.temperature = 2000  # above initial max
 
-        # Change constraints at the class level
-        Config.temperature.min_value = -500
-        Config.temperature.max_value = 500
+        # Change constraints
+        cfg.configure('temperature', min_value = -500, max_value = 500)
 
         # Now previously-invalid values are allowed
         cfg.temperature = -300

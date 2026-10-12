@@ -239,8 +239,8 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
                 self._consts.device_id = self._fetch_device_id()
 
             # Only now: constructing the properties above must not call back.
-            TorchBearerProperties.exposure_mode.on_change = self._set_exposure_mode
-            TorchBearerProperties.exposure_time.on_change = self._set_exposure_time
+            self._props.configure("exposure_mode", on_change = self._set_exposure_mode)
+            self._props.configure("exposure_time", on_change = self._set_exposure_time)
         except Exception as ex:
             LOGGER.debug("exception", exc_info=True)
             self._shutdown()
