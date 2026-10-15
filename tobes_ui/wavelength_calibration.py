@@ -577,8 +577,13 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
             initial_ic = self._spectrometer.property_geto('exposure_time') / 1000
         else:
             initial_ic = None
+        smp = self._spectrometer.properties()
+        disabled_minmax = True
+        if 'auto_max_exposure_time' in smp and 'auto_min_exposure_time' in smp:
+            disabled_minmax = False
         controls = {
             'integration_control': IntegrationControl(controls_frame, initial_ic=initial_ic,
+                                                      disabled_minmax=disabled_minmax,
                                                       on_change=self._apply_integration_ctrl),
             'sampling_control': SamplingControl(controls_frame,
                                                 on_change=self._apply_sampling_ctrl),

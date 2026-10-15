@@ -5,18 +5,21 @@ from tkinter import ttk
 
 from tobes_ui.calibration.common import (CalibrationControlPanel, ClampedSpinbox, ToolTip)
 
+# pylint: disable=too-many-instance-attributes
+
 
 class IntegrationControl(CalibrationControlPanel):  # pylint: disable=too-many-ancestors
     """Integration time control."""
 
-    def __init__(self, parent, initial_ic=None, **kwargs):
+    def __init__(self, parent, initial_ic=None, disabled_minmax=False, **kwargs):
         self._initial_ic = initial_ic
+        self._disabled_minmax = disabled_minmax
+        self._suppress_on_change = False
         super().__init__(parent, text='Integration', **kwargs)
 
     def _setup_gui(self):
         """Setup GUI elements for the control."""
         self._initialized = False
-        self._suppress_on_change = False
         self._mode = tk.StringVar(value='auto' if self._initial_ic is None else 'manual')
         self._integration_time_var = tk.StringVar(value='n/a')
 
@@ -66,10 +69,11 @@ class IntegrationControl(CalibrationControlPanel):  # pylint: disable=too-many-a
         # --- Enable/disable logic ---
         def _toggle_enabled_state(*_args):
             is_auto = self._mode.get() == 'auto'
+            minmax_disabled = self._mode.get() != 'auto' or self._disabled_minmax
             for spinbox_frame in [self._auto_min_spinbox, self._auto_max_spinbox]:
                 for child in spinbox_frame.winfo_children():
                     try:
-                        child.config(state=tk.NORMAL if is_auto else tk.DISABLED)
+                        child.config(state=tk.DISABLED if minmax_disabled else tk.NORMAL)
                     except tk.TclError:
                         pass
             for child in self._manual_value_spinbox.winfo_children():

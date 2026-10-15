@@ -178,12 +178,16 @@ class PlotGUI(CommonGUI):
 
         sm = self._spectrometer
         if sm.property_get('exposure_mode') == ExposureMode.MANUAL:
-            initial_ic = sm.property_get('exposure_time' / 1000)
+            initial_ic = sm.property_get('exposure_time') / 1000
         else:
             initial_ic = None
+        smp = sm.properties()
+        disabled_minmax = True
+        if 'auto_max_exposure_time' in smp and 'auto_min_exposure_time' in smp:
+            disabled_minmax = False
         controls = {
-            # FIXME: IC should disable min/max if spectrometer doesn't support it
             'integration_control': IntegrationControl(cof, initial_ic=initial_ic,
+                                                      disabled_minmax=disabled_minmax,
                                                       on_change=self._apply_integration_ctrl),
             'sampling_control': SamplingControl(cof,
                                                 on_change=self._apply_sampling_ctrl),
@@ -284,7 +288,9 @@ class PlotGUI(CommonGUI):
             self._ui_elements.integration_control.integration_time = spectrum.time
         now_str = str(datetime.now()).split(' ')[1]
         if not usable:
-            self._update_status(f"[@{now_str}] Got unusable {spectrum.status} spectrum (exp: {spectrum.time}), skip.")
+            self._update_status(
+                    f"[@{now_str}] Got unusable {spectrum.status} spectrum (exp: {spectrum.time}),"
+                    " skip.")
             return
         self._update_status(f"[@{now_str}] A new {spectrum.status} spectra appears.")
         if 'acquisition_label' in self._ui_elements:
@@ -409,7 +415,8 @@ class PlotGUI(CommonGUI):
         self._set_refresh_type(value)
 
 
-if __name__ == "__main__": # pylint: disable=duplicate-code
+if __name__ == "__main__":
+    # pylint: disable=duplicate-code
     def main():
         """Zee main(), like in C"""
         matplotlib.use('TkAgg')
