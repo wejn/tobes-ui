@@ -60,7 +60,7 @@ class TestPropertyContainer(unittest.TestCase):
             BasicConfig(temp=20, count=2, enabled=False, name="beta", mode="INVALID")
 
     def test_property_introspection(self):
-        props = BasicConfig.properties()
+        props = BasicConfig.class_properties()
         names = {p["name"] for p in props}
         self.assertSetEqual(
             names, {"temp", "count", "enabled", "name", "mode"}
@@ -99,7 +99,7 @@ class TestPropertyContainer(unittest.TestCase):
             self.assertEqual(cfg.get(name), cfg[name])
 
     def test_metadata_contents(self):
-        meta = BasicConfig.properties()
+        meta = BasicConfig.class_properties()
         names = [m["name"] for m in meta]
         self.assertIn("temp", names)
         temp_meta = next(m for m in meta if m["name"] == "temp")

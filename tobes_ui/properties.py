@@ -267,14 +267,14 @@ class PropertyContainer(metaclass=PropertyMeta):
             config["on_change"] = on_change
 
     @classmethod
-    def properties(cls):
+    def class_properties(cls):
         """Return metadata for the class-level property definitions."""
         return [
             prop.metadata()
             for prop in cls._declared_properties.values()
         ]
 
-    def instance_properties(self):
+    def properties(self):
         """Return metadata for this instance's effective configuration."""
         return [
             prop.metadata(instance=self)
@@ -328,7 +328,7 @@ if __name__ == "__main__":
         print("Invalid assignment caught.")
 
     print("\nInstance metadata:")
-    pprint(cfg.instance_properties())
+    pprint(cfg.properties())
 
     print("\nSubclassing:")
     class SubConfig(Config):
@@ -336,8 +336,8 @@ if __name__ == "__main__":
         test = BoolProperty()
 
     pprint([
-        item for item in SubConfig.properties()
-        if item not in Config.properties()
+        item for item in SubConfig.class_properties()
+        if item not in Config.class_properties()
     ])
 
     print("\nPer-instance configuration:")
@@ -352,5 +352,5 @@ if __name__ == "__main__":
         first.count = 16
     except ValueError as exc:
         print(exc)
-    print(first.instance_properties()[1])
-    print(second.instance_properties()[1])
+    print(first.properties()[1])
+    print(second.properties()[1])
