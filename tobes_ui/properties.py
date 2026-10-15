@@ -13,7 +13,7 @@ class BaseProperty:
         min_value=None,
         max_value=None,
         on_change=None,
-    ):
+    ):  # pylint: disable=too-many-arguments
         self.name = name
         self.type = type_
         self.min_value = min_value
@@ -30,7 +30,7 @@ class BaseProperty:
 
     def _config(self, instance):
         """Return this property's configuration for an instance."""
-        return instance._property_config[self.name]
+        return instance._property_config[self.name]  # pylint: disable=protected-access
 
     def __set__(self, instance, value):
         validated = self.validate(value, instance=instance)
@@ -88,6 +88,13 @@ class IntProperty(BaseProperty):
     def __init__(self, **kwargs):
         super().__init__(type_=int, **kwargs)
 
+    def validate(self, value, *, instance=None):
+        if isinstance(value, bool):
+            raise TypeError(f"'{self.name}' must be of type int")
+        if isinstance(value, str):
+            value = int(value)
+        return super().validate(value, instance=instance)
+
 
 class FloatProperty(BaseProperty):
     """Float property; integer values are converted to float."""
@@ -98,6 +105,8 @@ class FloatProperty(BaseProperty):
     def validate(self, value, *, instance=None):
         if isinstance(value, bool):
             raise TypeError(f"'{self.name}' must be of type float")
+        if isinstance(value, str):
+            value = float(value)
         if isinstance(value, int):
             value = float(value)
         return super().validate(value, instance=instance)
@@ -108,6 +117,14 @@ class BoolProperty(BaseProperty):
 
     def __init__(self, **kwargs):
         super().__init__(type_=bool, **kwargs)
+
+    def validate(self, value, *, instance=None):
+        if isinstance(value, str):
+            if value.strip().lower() in ('true', '1', 'yes', 'on'):
+                value = True
+            elif value.strip().lower() in ('false', '0', 'no', 'off'):
+                value = False
+        return super().validate(value, instance=instance)
 
 
 class StringProperty(BaseProperty):
@@ -142,12 +159,19 @@ class EnumProperty(BaseProperty):
 
     def validate(self, value, *, instance=None):
         if isinstance(value, str):
-            try:
+            matches = [
+                    member
+                    for member in self.enum_type
+                    if member.name.lower().startswith(value.lower())
+                    ]
+            if value in self.enum_type:
                 value = self.enum_type[value]
-            except KeyError as ex:
+            elif len(matches) == 1:
+                value = matches[0]
+            else:
                 raise ValueError(
                     f"'{value}' is not a valid name in {self.enum_type.__name__}"
-                ) from ex
+                )
         elif not isinstance(value, self.enum_type):
             raise TypeError(
                 f"'{self.name}' must be an instance of {self.enum_type.__name__} "
@@ -188,14 +212,15 @@ class PropertyMeta(type):
         return clsobj
 
 
-class PropertyContainer(metaclass=PropertyMeta):
+class PropertyContainer(metaclass=PropertyMeta):  # pylint: disable=no-member
     """Base class for a container of validated, introspectable properties."""
 
     def __init__(self, **kwargs):
         unknown = set(kwargs) - set(self._declared_properties)
         if unknown:
             unknown_names = ", ".join(sorted(unknown))
-            raise AttributeError(f"Unknown propert{'y' if len(unknown) == 1 else 'ies'}: {unknown_names}")
+            raise AttributeError(
+                    f"Unknown propert{'y' if len(unknown) == 1 else 'ies'}: {unknown_names}")
 
         self._values = {}
         self._property_config = {
@@ -239,7 +264,7 @@ class PropertyContainer(metaclass=PropertyMeta):
         clear_min_value=False,
         clear_max_value=False,
         clear_on_change=False,
-    ):
+    ):  # pylint: disable=too-many-arguments
         """Update per-instance limits and/or callback for a property.
 
         Pass only the settings to change. The clear_* flags remove existing

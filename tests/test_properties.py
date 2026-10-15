@@ -1,6 +1,6 @@
 """tobes_ui/properties.py tests."""
 
-# pylint: disable=missing-class-docstring, missing-function-docstring
+# pylint: disable=missing-class-docstring, missing-function-docstring, too-many-public-methods
 
 import unittest
 from enum import Enum
@@ -38,8 +38,38 @@ class TestPropertyContainer(unittest.TestCase):
 
     def test_invalid_type(self):
         cfg = BasicConfig(temp=20, count=1, enabled=True, name="alpha", mode="OFF")
-        with self.assertRaises(TypeError):
+        with self.assertRaises(ValueError):
             cfg["count"] = "not-an-int"
+
+    def test_string_on_as_bool(self):
+        cfg = BasicConfig(temp=20, count="1", enabled="on", name="alpha", mode="OFF")
+        self.assertEqual(cfg.enabled, True)
+
+    def test_string_off_as_bool(self):
+        cfg = BasicConfig(temp=20, count="1", enabled="off", name="alpha", mode="OFF")
+        self.assertEqual(cfg.enabled, False)
+
+    def test_string_as_int(self):
+        cfg = BasicConfig(temp=20, count="1", enabled=True, name="alpha", mode="OFF")
+        self.assertEqual(cfg.count, 1)
+
+    def test_string_as_float(self):
+        cfg = BasicConfig(temp="20.3", count="1", enabled=True, name="alpha", mode="OFF")
+        self.assertEqual(cfg.temp, 20.3)
+
+    def test_string_prefix_as_enum(self):
+        cfg = BasicConfig(temp="20.3", count="1", enabled=True, name="alpha", mode="OF")
+        self.assertEqual(cfg.mode, Mode.OFF)
+
+    def test_non_unique_string_prefix_as_enum(self):
+        cfg = BasicConfig(temp="20.3", count="1", enabled=True, name="alpha", mode="OFF")
+        with self.assertRaises(ValueError):
+            cfg["mode"] = "O"  # O isn't unique
+
+    def test_invalid_string_prefix_as_enum(self):
+        cfg = BasicConfig(temp="20.3", count="1", enabled=True, name="alpha", mode="OFF")
+        with self.assertRaises(ValueError):
+            cfg["mode"] = "X"  # X isn't valid
 
     def test_bounds_validation(self):
         with self.assertRaises(ValueError):
@@ -59,12 +89,35 @@ class TestPropertyContainer(unittest.TestCase):
         with self.assertRaises(ValueError):
             BasicConfig(temp=20, count=2, enabled=False, name="beta", mode="INVALID")
 
-    def test_property_introspection(self):
+    def test_class_property_introspection(self):
         props = BasicConfig.class_properties()
         names = {p["name"] for p in props}
         self.assertSetEqual(
             names, {"temp", "count", "enabled", "name", "mode"}
         )
+
+    def test_instance_property_introspection(self):
+        cfg = BasicConfig(temp=20, count=2, enabled=False, name="beta", mode="ON")
+        names = {p["name"] for p in cfg.properties()}
+        self.assertSetEqual(
+            names, {"temp", "count", "enabled", "name", "mode"}
+        )
+        cfg.configure("temp", min_value=3.4, max_value=99.0)
+        cfg.configure("count", min_value=1, max_value=3)
+
+        # Instance properties
+        props = cfg.properties()
+        mins = {p["min"] for p in props}
+        self.assertSetEqual(mins, {3.4, 1, None})
+        maxs = {p["max"] for p in props}
+        self.assertSetEqual(maxs, {99.0, 3, None})
+
+        # Class properties stay the same
+        cprops = cfg.class_properties()
+        cmins = {p["min"] for p in cprops}
+        self.assertSetEqual(cmins, {0.0, None})
+        cmaxs = {p["max"] for p in cprops}
+        self.assertSetEqual(cmaxs, {100.0, None})
 
     def test_inheritance(self):
         class SubConfig(BasicConfig):
@@ -98,7 +151,7 @@ class TestPropertyContainer(unittest.TestCase):
             self.assertEqual(cfg.get(name), getattr(cfg, name))
             self.assertEqual(cfg.get(name), cfg[name])
 
-    def test_metadata_contents(self):
+    def test_class_metadata_contents(self):
         meta = BasicConfig.class_properties()
         names = [m["name"] for m in meta]
         self.assertIn("temp", names)
@@ -128,7 +181,7 @@ class TestPropertyContainer(unittest.TestCase):
 
     def test_property_round_trip(self):
         cfg = BasicConfig(temp=30.0, count=3, enabled=False, name="beta", mode="ON")
-        for name in BasicConfig._declared_properties: # pylint: disable=protected-access
+        for name in BasicConfig._declared_properties: # pylint: disable=protected-access,no-member
             value = cfg.get(name)
             cfg.set(name, value)  # should not raise
             self.assertEqual(cfg.get(name), value)

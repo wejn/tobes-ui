@@ -81,20 +81,26 @@ def parse_args():
     parser.add_argument(
         '-b', '--backends',
         action='store_true',
-        help="List all spectrometer backends"
+        help="List all spectrometer backends and exit"
+    )
+
+    parser.add_argument(
+        '-p', '--properties',
+        action='store_true',
+        help="List all spectrometer properties and exit"
     )
 
     parser.add_argument(
         '-L', '--loaders',
         action='store_true',
-        help="List all file loaders"
+        help="List all file loaders and exit"
     )
 
     parser.add_argument(
         '-e', '--exposure',
         type=exposure_type,
         default='auto',
-        help="Exposure time in milliseconds (0.1-5000) or 'auto' (default: auto)"
+        help="Exposure time in milliseconds (positive number) or 'auto' (default: auto)"
     )
 
     graph_opts_group = parser.add_mutually_exclusive_group()
@@ -196,6 +202,21 @@ def parse_args():
         help=f'Mode to run in: {", ".join(e.name for e in ToolMode)} (default PLOT)'
     )
 
+    def property_val(raw):
+        try:
+            name, value = raw.split('=', 2)
+            return (name, value)
+        except Exception as ex:
+            raise argparse.ArgumentTypeError(f"Invalid property: '{raw}', need: key=value") from ex
+
+    parser.add_argument(
+        '-x', '--set-property',
+        type=property_val,
+        action="append",
+        default=[],
+        help='Property to set on spectrometer: name=value (can be repeated)'
+    )
+
     return parser.parse_args()
 
 def _init_meter(meter, argv):
@@ -234,7 +255,7 @@ def _init_meter(meter, argv):
     pprint.pprint(basic_info)
 
 
-def main():
+def main():  # pylint: disable=too-many-locals
     """Zee main(), like in C"""
     argv = parse_args()
 
@@ -302,6 +323,34 @@ def main():
         _init_meter(meter, argv)
     else:
         meter = None
+
+    if argv.set_property is not None:
+        if meter is None:
+            print('No spectrometer, no properties to set.')
+            sys.exit(1)
+        give_up = False
+        for name, value in argv.set_property:
+            try:
+                meter.property_set(name, value)
+            except Exception as exc:
+                print(f'Failed to set "{name}": {exc}')
+                give_up = True
+        if give_up:
+            sys.exit(2)
+
+    if argv.properties:
+        if meter is None:
+            print('No spectrometer, no properties.')
+            sys.exit(1)
+        print('Properties:')
+        for prop in meter.properties_list():
+            name = prop.pop('name')
+            print()
+            print(f'- {name} = {meter.property_get(name)}')
+            prop.pop('on_change')
+            print(f'  {prop}')
+        print()
+        sys.exit(0)
 
     data = []
     if argv.data:
