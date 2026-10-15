@@ -30,8 +30,6 @@ LOGGER = SUB_LOGGER('oceanoptics')
 
 class OceanOpticsProperties(SpectrometerProperties):
     """Properties of the OO spectrometer (tweakable)"""
-    exposure_mode = EnumProperty(ExposureMode)
-    exposure_time = IntProperty(min_value=1, max_value=5000000) # needs adj @ runtime
     auto_max_exposure_time = IntProperty(min_value=1, max_value=5000000) # ditto
     auto_min_exposure_time = IntProperty(min_value=1, max_value=5000000) # ditto
     auto_max_iterations = IntProperty(min_value=1, max_value=100) # defaults to 4
@@ -155,14 +153,14 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
             auto_max_threshold=0.9
         )
         self._props.configure("exposure_time",
-                              min_value = exp_lim[0],
-                              max_value = exp_lim[1])
+                              min_value=exp_lim[0],
+                              max_value=exp_lim[1])
         self._props.configure("auto_min_exposure_time",
-                              min_value = exp_lim[0],
-                              max_value = exp_lim[1])
+                              min_value=exp_lim[0],
+                              max_value=exp_lim[1])
         self._props.configure("auto_max_exposure_time",
-                              min_value = exp_lim[0],
-                              max_value = exp_lim[1])
+                              min_value=exp_lim[0],
+                              max_value=exp_lim[1])
 
         LOGGER.debug("Properties list: %s", self.properties_list())
         LOGGER.debug("Properties: %s", self.properties())

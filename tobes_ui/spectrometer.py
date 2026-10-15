@@ -13,7 +13,7 @@ import colour
 import numpy as np
 
 from tobes_ui.logger import LOGGER
-from tobes_ui.properties import PropertyContainer
+from tobes_ui.properties import EnumProperty, IntProperty, PropertyContainer
 
 
 @dataclass
@@ -167,7 +167,8 @@ class CaptureError(SpectrometerError):
 
 class SpectrometerProperties(PropertyContainer):
     """Properties common to all spectrometers."""
-    # None at the moment
+    exposure_mode = EnumProperty(ExposureMode)
+    exposure_time = IntProperty(min_value=1, max_value=5000000) # needs adj @ runtime
 
 
 class Spectrometer(ABC):

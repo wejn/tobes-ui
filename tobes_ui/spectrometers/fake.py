@@ -29,8 +29,6 @@ LOGGER = SUB_LOGGER('fakespectrometer')
 
 class FakeProperties(SpectrometerProperties):
     """Properties of the fake spectrometer (tweakable)"""
-    exposure_mode = EnumProperty(ExposureMode)
-    exposure_time = IntProperty(min_value=1, max_value=5000000) # needs adj @ runtime
     auto_max_exposure_time = IntProperty(min_value=1, max_value=5000000) # ditto
     auto_min_exposure_time = IntProperty(min_value=1, max_value=5000000) # ditto
 
@@ -70,14 +68,14 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
             max_fps=0.5,
         )
         self._props.configure("exposure_time",
-                              min_value = exp_lim[0],
-                              max_value = exp_lim[1])
+                              min_value=exp_lim[0],
+                              max_value=exp_lim[1])
         self._props.configure("auto_min_exposure_time",
-                              min_value = exp_lim[0],
-                              max_value = exp_lim[1])
+                              min_value=exp_lim[0],
+                              max_value=exp_lim[1])
         self._props.configure("auto_max_exposure_time",
-                              min_value = exp_lim[0],
-                              max_value = exp_lim[1])
+                              min_value=exp_lim[0],
+                              max_value=exp_lim[1])
 
         LOGGER.debug("Properties list: %s", self.properties_list())
         LOGGER.debug("Properties: %s", self.properties())

@@ -68,7 +68,8 @@ from serial import Serial
 from tobes_ui.common import AttrDict
 from tobes_ui.logger import SUB_LOGGER
 from tobes_ui.spectrometer import (BasicInfo, CaptureError, ExposureMode, ExposureStatus,
-                                   Spectrometer, SpectrometerProperties, Spectrum)
+                                   Spectrometer, SpectrometerError, SpectrometerProperties,
+                                   Spectrum)
 from tobes_ui.properties import EnumProperty, IntProperty
 
 LOGGER = SUB_LOGGER('torchbearer')
@@ -128,14 +129,13 @@ class MessageType(Enum):
         return str(self.name).lower()
 
 
-class SettingError(ValueError):
+class SettingError(SpectrometerError):
     """The device didn't take (or didn't answer) a setting"""
 
 
 class TorchBearerProperties(SpectrometerProperties):
     """Properties of the TorchBearer spectrometer (tweakable)."""
-    exposure_mode = EnumProperty(ExposureMode)
-    exposure_time = IntProperty(min_value=100, max_value=5000000)
+    # Nothing else (for now).
 
 
 class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbearer']):
@@ -239,8 +239,11 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
                 self._consts.device_id = self._fetch_device_id()
 
             # Only now: constructing the properties above must not call back.
-            self._props.configure("exposure_mode", on_change = self._set_exposure_mode)
-            self._props.configure("exposure_time", on_change = self._set_exposure_time)
+            self._props.configure("exposure_mode", on_change=self._set_exposure_mode)
+            self._props.configure("exposure_time",
+                                  min_value=100,
+                                  max_value=5000000,
+                                  on_change=self._set_exposure_time)
         except Exception as ex:
             LOGGER.debug("exception", exc_info=True)
             self._shutdown()
