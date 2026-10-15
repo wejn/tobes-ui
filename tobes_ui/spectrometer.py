@@ -181,26 +181,6 @@ class Spectrometer(ABC):
     def basic_info(self) -> BasicInfo:
         """Get basic info about the device"""
 
-    @property
-    @abstractmethod
-    def exposure_mode(self):
-        """Get device exposure mode"""
-
-    @exposure_mode.setter
-    @abstractmethod
-    def exposure_mode(self, mode: ExposureMode):
-        """Set device exposure mode"""
-
-    @property
-    @abstractmethod
-    def exposure_time(self):
-        """Get device exposure time in microseconds"""
-
-    @exposure_time.setter
-    @abstractmethod
-    def exposure_time(self, exposure_time_us: int):
-        """Set device exposure time in microseconds"""
-
     @abstractmethod
     def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
         """Stream spectral data to the where_to callback, until told to stop.
@@ -303,6 +283,15 @@ class Spectrometer(ABC):
     def properties(self):
         """Return list of properties with their values"""
         return {item['name']: self.property_get(item['name']) for item in self.properties_list()}
+
+    def property_info(self, name):
+        """Return info about given property.
+
+        Similar to properties() but returns a single one.
+        """
+        return next(
+                (p for p in self.properties_list() if p['name'] == name),
+                None)
 
     def properties_set_many(self, props):
         """Set many properties in a single call using name:value hash"""

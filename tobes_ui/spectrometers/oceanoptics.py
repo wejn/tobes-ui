@@ -216,38 +216,6 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
         return self._consts.wavelength_range
 
     @property
-    def exposure_mode(self):
-        """Get device exposure mode"""
-        if not self._spectrometer:
-            raise ValueError("Not active")
-
-        return self._props.exposure_mode
-
-    @exposure_mode.setter
-    def exposure_mode(self, mode: ExposureMode):
-        """Set device exposure mode"""
-        if not self._spectrometer:
-            raise ValueError("Not active")
-
-        self._props.exposure_mode = mode
-
-    @property
-    def exposure_time(self):
-        """Get device exposure time in microseconds"""
-        if not self._spectrometer:
-            raise ValueError("Not active")
-
-        return self._props.exposure_time
-
-    @exposure_time.setter
-    def exposure_time(self, exposure_time_us: int):
-        """Set device exposure time in microseconds"""
-        if not self._spectrometer:
-            raise ValueError("Not active")
-
-        self._props.exposure_time = exposure_time_us
-
-    @property
     def basic_info(self) -> BasicInfo:
         """Get basic info about the device"""
         if not self._spectrometer:
@@ -257,8 +225,8 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
                 device_type=self.__class__,
                 device_id=self.device_id,
                 wavelength_range=self.wavelength_range,
-                exposure_mode=self.exposure_mode,
-                time=self.exposure_time)
+                exposure_mode=self._props.exposure_mode,
+                time=self._props.exposure_time)
 
     def _set_integration_time(self, integration_time):
         """Set integration time and workaround OO's silliness if needed.
@@ -410,16 +378,16 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
         LOGGER.debug("enter")
         try:
             while True:
-                mode = self.exposure_mode
+                mode = self._props.exposure_mode
                 LOGGER.debug("Getting spectrum...")
                 if mode == ExposureMode.AUTOMATIC:
-                    exp_time, wavelengths, intensities = self._spd_with_auto(self.exposure_time)
-                    if self.exposure_mode == ExposureMode.AUTOMATIC:  # if still in auto...
-                        self.exposure_time = exp_time  # in auto mode, remember the exposure time
+                    exp_time, wavelengths, intensities = self._spd_with_auto(self._props.exposure_time)
+                    if self._props.exposure_mode == ExposureMode.AUTOMATIC:  # if still in auto...
+                        self._props.exposure_time = exp_time  # in auto mode, remember the exposure time
                 else:
-                    self._set_integration_time(self.exposure_time)
+                    self._set_integration_time(self._props.exposure_time)
                     wavelengths, intensities = self._spectrometer.spectrum()
-                    exp_time = self.exposure_time
+                    exp_time = self._props.exposure_time
 
                 # Not correcting DC directly in the call to `spectrum` in `spd_with_auto_exposure`
                 # for two reasons:

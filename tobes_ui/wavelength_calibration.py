@@ -573,8 +573,8 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         controls_frame = ttk.Frame(right_frame)
         controls_frame.grid(row=0, column=0, sticky='nsew', padx=5, pady=5)
 
-        if self._spectrometer.exposure_mode == ExposureMode.MANUAL:
-            initial_ic = self._spectrometer.exposure_time / 1000
+        if self._spectrometer.property_get('exposure_mode') == ExposureMode.MANUAL:
+            initial_ic = self._spectrometer.property_geto('exposure_time') / 1000
         else:
             initial_ic = None
         controls = {

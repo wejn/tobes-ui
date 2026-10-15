@@ -67,12 +67,12 @@ def parse_args():
 
     # Exposure: either 'auto' or number of milliseconds
     def exposure_type(value):
-        err = "Exposure must be 'auto' or a positive number between 0.1 and 5000"
+        err = "Exposure must be 'auto' or a positive number"
         if value == 'auto':
             return value
         try:
             fvalue = float(value)
-            if fvalue < 0.1 or fvalue > 5000: # Minimum value accepted appears to be 0.1 ms
+            if fvalue < 0.001:
                 raise argparse.ArgumentTypeError(err)
             return fvalue
         except ValueError as exc:
@@ -203,27 +203,31 @@ def _init_meter(meter, argv):
     if 'TorchBearer' in str(basic_info.device_type) and not basic_info.device_id.startswith('Y'):
         print(f'Warning: only tested on Y21B*, this is {basic_info.device_id}')
 
-    if argv.exposure == 'auto':
-        if basic_info.exposure_mode != ExposureMode.AUTOMATIC:
-            print('Setting auto mode...')
-            meter.exposure_mode = ExposureMode.AUTOMATIC
+    try:
+        if argv.exposure == 'auto':
+            meter.property_set('exposure_mode', ExposureMode.AUTOMATIC)
         else:
-            print('Spectrometer already in auto mode.')
-    else:
-        if basic_info.exposure_mode != ExposureMode.MANUAL:
-            print('Setting manual mode...')
-            meter.exposure_mode = ExposureMode.MANUAL
-        else:
-            print('Spectrometer already in manual mode.')
-        exposure_time_us = int(argv.exposure * 1000)
-        if basic_info.time != exposure_time_us:
-            print('Setting exposure time...')
-            meter.exposure_time = exposure_time_us
-        else:
-            print(f'Spectrometer already has exposure value of {argv.exposure} ms.')
+            exposure_us = int(argv.exposure * 1000)
+            limits = meter.property_info('exposure_time')
+            if limits:
+                if limits['min'] <= exposure_us <= limits['max']:
+                    pass
+                else:
+                    mi = limits['min'] / 1000
+                    e_ms = exposure_us / 1000
+                    ma = limits['max'] / 1000
+                    raise ValueError(f'exposure_time is out of bounds: {mi} <= [{e_ms}] <= {ma}')
+            meter.properties_set_many({
+                'exposure_mode': ExposureMode.MANUAL,
+                'exposure_time': int(argv.exposure * 1000),
+            })
+    except ValueError as ex:
+        print(f'Error: failed to set properties: {ex}')
+        LOGGER.debug("exception", exc_info=True)
+        sys.exit(1)
 
-    print("Exposure mode:", meter.exposure_mode)
-    print("Exposure time:", meter.exposure_time, 'μs')
+    print("Exposure mode:", meter.property_get('exposure_mode'))
+    print("Exposure time:", meter.property_get('exposure_time'), 'μs')
 
     basic_info = meter.basic_info
     print("Device basic info: ")

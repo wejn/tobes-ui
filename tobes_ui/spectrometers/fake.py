@@ -119,26 +119,6 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
         return self._data.wavelength_range or self._consts.wavelength_range
 
     @property
-    def exposure_mode(self):
-        """Get device exposure mode"""
-        return self._data.exposure
-
-    @exposure_mode.setter
-    def exposure_mode(self, mode: ExposureMode):
-        """Set device exposure mode"""
-        pass  # Can't really be set...
-
-    @property
-    def exposure_time(self):
-        """Get device exposure time in microseconds"""
-        return self._data.time
-
-    @exposure_time.setter
-    def exposure_time(self, exposure_time_us: int):
-        """Set device exposure time in microseconds"""
-        pass  # Can't really be set...
-
-    @property
     def basic_info(self) -> BasicInfo:
         """Get basic info about the device"""
         return BasicInfo(

@@ -249,6 +249,10 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
             self._shutdown()
             raise ValueError(f"Couldn't init torchbearer: {ex}") from ex
 
+        LOGGER.debug('Properties: %s', self.properties())
+        LOGGER.debug("Properties list: %s", self.properties_list())
+        LOGGER.debug('Constants: %s', self.constants())
+
     # ------------------------------------------------------------------ state
 
     def _check_open(self):
@@ -822,7 +826,7 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
 
             spectrum=Spectrum(
                     status=response['exposure_status'].to_generic(),
-                    exposure=self.exposure_mode,
+                    exposure=self._props.exposure_mode,
                     time=response["exposure_time"],
                     spd={
                         spec_range.start + index: value
@@ -883,36 +887,10 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
         self._check_open()
         return self._consts.wavelength_range
 
-    @property
-    def exposure_mode(self):
-        """Get device exposure mode"""
-        self._check_open()
-        return self._props.exposure_mode
-
-    @exposure_mode.setter
-    def exposure_mode(self, mode: ExposureMode):
-        """Set device exposure mode"""
-        self._check_open()
-        with self._set_lock:
-            self._props.exposure_mode = mode
-
     def _set_exposure_mode(self, mode):
         """on_change handler: get exposure mode to the device."""
         LOGGER.debug("mode: %s", mode)
         self._schedule('exposure_mode', mode)
-
-    @property
-    def exposure_time(self):
-        """Get device exposure time in microseconds"""
-        self._check_open()
-        return self._props.exposure_time
-
-    @exposure_time.setter
-    def exposure_time(self, exposure_time_us: int):
-        """Set device exposure time in microseconds"""
-        self._check_open()
-        with self._set_lock:
-            self._props.exposure_time = exposure_time_us
 
     def _set_exposure_time(self, exposure_time_us):
         """on_change handler: get exposure time to the device."""

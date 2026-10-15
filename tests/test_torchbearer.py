@@ -339,8 +339,6 @@ class Streamer:
 def test_init_state(drv, dev):
     assert drv.device_id == "Y2-TEST-0001"
     assert drv.wavelength_range == range(400, 410)
-    assert drv.exposure_time == 10000
-    assert drv.exposure_mode == ExposureMode.MANUAL
     assert dev.dropped == []
     assert {p['name'] for p in drv.properties_list()} == {"exposure_mode", "exposure_time"}
     assert drv.properties() == {"exposure_mode": ExposureMode.MANUAL, "exposure_time": 10000}
@@ -382,7 +380,7 @@ def test_midstream_set_does_not_block_and_is_applied_once(drv, dev):
     s.wait_frames(3)
     base = len(dev.names())
     t0 = time.monotonic()
-    drv.exposure_time = 20000
+    drv.property_set('exposure_time', 20000)
     took = time.monotonic() - t0
     assert took < 0.05, took          # the old behaviour blocked for STOP + quiet + restart
     t_applied = wait_for(lambda: dev.exposure_us == 20000)
@@ -402,8 +400,8 @@ def test_many_changes_midstream_cost_one_pause(drv, dev):
     s.wait_frames(3)
     base = len(dev.names())
     drv.properties_set_many({"exposure_mode": ExposureMode.AUTOMATIC, "exposure_time": 15000})
-    drv.exposure_time = 16000
-    drv.exposure_time = 17000
+    drv.property_set('exposure_time', 16000)
+    drv.property_set('exposure_time', 17000)
     wait_for(lambda: dev.exposure_us == 17000 and dev.mode == 1)
     n = len(s.frames)
     s.wait_frames(n + 3)
@@ -418,10 +416,10 @@ def test_continuous_changes_are_not_starved(drv, dev):
     s = Streamer(drv)
     s.wait_frames(2)
     for i in range(80):                       # a slider being dragged for 1.6 s
-        drv.exposure_time = 10001 + i
+        drv.property_set('exposure_time', 10001 + i)
         time.sleep(0.02)
     assert dev.exposure_us != 10000           # applied before the dragging stopped
-    wait_for(lambda: dev.exposure_us == drv.exposure_time)
+    wait_for(lambda: dev.exposure_us == drv.property_get('exposure_time'))
     n = len(s.frames)
     s.wait_frames(n + 2)
     s.stop()
@@ -431,7 +429,7 @@ def test_continuous_changes_are_not_starved(drv, dev):
 def test_changes_just_before_stream_end_are_flushed(drv, dev):
     s = Streamer(drv)
     s.wait_frames(2)
-    drv.exposure_time = 22000
+    drv.property_set('exposure_time', 22000)
     s.stop()
     assert dev.exposure_us == 22000 and not dev.streaming
     assert dev.names()[-2:] == ["STOP", "SET_EXPOSURE_VALUE"]
@@ -441,7 +439,7 @@ def test_changes_just_before_stream_end_are_flushed(drv, dev):
 def test_stale_frames_dropped_on_change(drv, dev):
     s = Streamer(drv, on_frame=lambda st, sp: time.sleep(0.08))   # slow consumer, queue fills
     s.wait_frames(3)
-    drv.exposure_time = 20000
+    drv.property_set('exposure_time', 20000)
     t_applied = wait_for(lambda: dev.exposure_us == 20000)
     n = len(s.frames)
     s.wait_frames(n + 2)
@@ -465,7 +463,7 @@ def test_property_change_while_idle_is_immediate(drv, dev):
 def test_rejected_set_when_idle_raises(drv, dev):
     dev.reject_sets = True
     with pytest.raises(tb.SettingError, match="exposure_time"):
-        drv.exposure_time = 40000
+        drv.property_set('exposure_time', 40000)
 
 
 def test_rejected_set_midstream_is_logged(drv, dev, caplog):
@@ -473,7 +471,7 @@ def test_rejected_set_midstream_is_logged(drv, dev, caplog):
     s.wait_frames(2)
     dev.reject_sets = True
     with caplog.at_level(logging.WARNING):
-        drv.exposure_time = 40000                 # must not raise
+        drv.property_set('exposure_time', 40000)  # must not raise
         wait_for(lambda: "Failed to set exposure_time" in caplog.text)
     dev.reject_sets = False
     n = len(s.frames)
@@ -486,7 +484,7 @@ def test_mode_change_pauses_even_in_manual_mode(drv, dev, monkeypatch):
     s = Streamer(drv)
     s.wait_frames(2)
     base = len(dev.names())
-    drv.exposure_mode = ExposureMode.AUTOMATIC
+    drv.property_set('exposure_mode', ExposureMode.AUTOMATIC)
     wait_for(lambda: dev.mode == 1)
     n = len(s.frames)
     s.wait_frames(n + 2)
@@ -499,7 +497,7 @@ def test_auto_mode_pauses_for_settings(auto_drv, dev, monkeypatch):
     s = Streamer(auto_drv)
     s.wait_frames(2)
     base = len(dev.names())
-    auto_drv.exposure_time = 20000
+    auto_drv.property_set('exposure_time', 20000)
     wait_for(lambda: dev.exposure_us == 20000)
     n = len(s.frames)
     s.wait_frames(n + 2)
@@ -527,7 +525,7 @@ def test_frame_period_floor_keeps_flush_wait_realistic(dev, monkeypatch):
 def test_mode_change_midstream(drv, dev):
     s = Streamer(drv)
     s.wait_frames(2)
-    drv.exposure_mode = ExposureMode.AUTOMATIC
+    drv.property_set('exposure_mode', ExposureMode.AUTOMATIC)
     wait_for(lambda: dev.mode == 1)
     n = len(s.frames)
     s.wait_frames(n + 2)
@@ -562,7 +560,7 @@ def test_concurrent_setters_leave_device_consistent(drv, dev):
         for t in threads: t.join(30)
         assert not errors, errors
         assert all(not t.is_alive() for t in threads)
-        wait_for(lambda: dev.exposure_us == drv.exposure_time)
+        wait_for(lambda: dev.exposure_us == drv.property_get('exposure_time'))
 
     drv.property_set("exposure_mode", ExposureMode.AUTOMATIC)
     wait_for(lambda: dev.mode == 1)
@@ -579,15 +577,15 @@ def test_two_instances_do_not_share_callbacks(dev, monkeypatch):
     d1 = tb.TorchBearerSpectrometer("fake")
     before = dev.names()
     d2 = tb.TorchBearerSpectrometer("fake2")          # building its properties must not touch dev
-    assert dev.names() == before and d2.exposure_time == 7000
-    d2.exposure_time = 8000
+    assert dev.names() == before and d2.property_get('exposure_time') == 7000
+    d2.property_set('exposure_time', 8000)
     assert dev2.exposure_us == 8000 and dev.exposure_us == 10000
-    d1.exposure_time = 11000
+    d1.property_set('exposure_time', 11000)
     assert dev.exposure_us == 11000 and dev2.exposure_us == 8000
     d1.cleanup()
     dev3 = FakeDevice(); FakeSerial.devices["fake3"] = dev3
     d3 = tb.TorchBearerSpectrometer("fake3")          # reconnecting after cleanup works
-    assert d3.exposure_time == 10000
+    assert d3.property_get('exposure_time') == 10000
     d3.cleanup(); d2.cleanup(); dev2.close(); dev3.close()
 
 
@@ -604,7 +602,7 @@ def test_cleanup_from_other_thread_ends_stream(drv, dev):
     with pytest.raises(ValueError):
         _ = drv.device_id
     with pytest.raises(ValueError):
-        drv.exposure_time = 12345
+        drv.property_set('exposure_time', 12345)
     drv.cleanup()   # idempotent
 
 
@@ -620,7 +618,7 @@ def test_setter_from_callback_does_not_deadlock(drv, dev):
     def on_frame(st, sp):
         if len(st.frames) == 2 and not fired:
             fired.append(1)
-            st.drv.exposure_time = 25000
+            st.drv.property_set('exposure_time', 25000)
 
     s = Streamer(drv, on_frame=on_frame)
     s.wait_frames(2)
@@ -683,7 +681,7 @@ def test_midstream_get_is_answered_and_labelled_spectra_are_data(drv, dev):
 def auto_drv(dev):
     dev.mode = 1
     s = tb.TorchBearerSpectrometer("fake")
-    assert s.exposure_mode == ExposureMode.AUTOMATIC
+    assert s.property_get('exposure_mode') == ExposureMode.AUTOMATIC
     yield s
     s.cleanup()
 
@@ -765,7 +763,7 @@ def test_auto_bad_flush_frame_next_command_is_not_rushed(auto_drv, dev):
     dev.flush_status = 1                      # frames NORMAL, but the flush frame isn't
     s = Streamer(auto_drv)
     s.wait_frames(2)
-    auto_drv.exposure_time = 20000
+    auto_drv.property_set('exposure_time', 20000)
     wait_for(lambda: dev.exposure_us == 20000)
     n = len(s.frames)
     s.wait_frames(n + 2)
@@ -776,7 +774,7 @@ def test_auto_bad_flush_frame_next_command_is_not_rushed(auto_drv, dev):
 def test_ignored_set_is_repeated(drv, dev, monkeypatch):
     monkeypatch.setattr(drv, "_setting_timeout", lambda: 0.3)
     dev.ignore_counts[0x0C] = 1
-    drv.exposure_time = 12000
+    drv.property_set('exposure_time', 12000)
     assert dev.exposure_us == 12000 and dev.ignored == ["SET_EXPOSURE_VALUE"]
 
 
@@ -784,7 +782,7 @@ def test_ignored_set_gives_up(drv, dev, monkeypatch):
     monkeypatch.setattr(drv, "_setting_timeout", lambda: 0.2)
     dev.ignore_counts[0x0C] = 99
     with pytest.raises(tb.SettingError, match="exposure_time"):
-        drv.exposure_time = 12000
+        drv.property_set('exposure_time', 12000)
     assert len(dev.ignored) == 3
 
 

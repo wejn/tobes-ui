@@ -177,8 +177,8 @@ class PlotGUI(CommonGUI):
         cof.grid(row=1, column=0, sticky='nsew', padx=5, pady=5)
 
         sm = self._spectrometer
-        if sm.exposure_mode == ExposureMode.MANUAL:
-            initial_ic = sm.exposure_time / 1000
+        if sm.property_get('exposure_mode') == ExposureMode.MANUAL:
+            initial_ic = sm.property_get('exposure_time' / 1000)
         else:
             initial_ic = None
         controls = {
