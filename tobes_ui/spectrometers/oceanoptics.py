@@ -37,7 +37,7 @@ class OceanOpticsProperties(SpectrometerProperties):
     correct_dark_counts = BoolProperty()
     correct_nonlinearity = BoolProperty()
     max_fps = FloatProperty(min_value=0, max_value=1000) # 0.8 is fine
-    auto_max_threshold = FloatProperty(min_value=0.1, max_value=0.999) # 0.9 is fine
+    auto_max_threshold = FloatProperty(min_value=0.1, max_value=0.999) # 0.8 is fine
 
 
 class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', 'oceanoptics']):
@@ -150,7 +150,7 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
             correct_dark_counts=True,
             correct_nonlinearity=False,
             max_fps=0.8,
-            auto_max_threshold=0.9
+            auto_max_threshold=0.8
         )
         self._props.configure("exposure_time",
                               min_value=exp_lim[0],
