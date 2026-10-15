@@ -67,8 +67,8 @@ from serial import Serial
 
 from tobes_ui.common import AttrDict
 from tobes_ui.logger import SUB_LOGGER
-from tobes_ui.spectrometer import (BasicInfo, ExposureMode, ExposureStatus, Spectrometer,
-                                   SpectrometerProperties, Spectrum)
+from tobes_ui.spectrometer import (BasicInfo, CaptureError, ExposureMode, ExposureStatus,
+                                   Spectrometer, SpectrometerProperties, Spectrum)
 from tobes_ui.properties import EnumProperty, IntProperty
 
 LOGGER = SUB_LOGGER('torchbearer')
@@ -365,7 +365,7 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
         while not self._closing.is_set():
             try:
                 chunk = self.port.read(max(1, self.port.in_waiting))
-            except OSError as ex:
+            except Exception as ex: # pylint: disable=broad-exception-caught
                 if not self._closing.is_set():
                     LOGGER.warning("serial read failed: %s", ex)
                     self._set_failure(ex)
@@ -685,16 +685,21 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
         """Stream spectral data to the where_to callback, until told to stop.
 
         Returns when where_to returns false or the spectrometer is cleaned up.
+
+        Raises CaptureError when something goes wrong.
         """
         LOGGER.debug("enter")
-        spec_range = self.wavelength_range
-        device = self.device_id.split('-')[0]
+        try:
+            spec_range = self.wavelength_range
+            device = self.device_id.split('-')[0]
+        except Exception as ex:
+            raise CaptureError(ex) from ex
 
         with self._cmd_lock:
             self._check_open()
             with self._cond:
                 if self._stream_active:
-                    raise RuntimeError("Already streaming")
+                    raise CaptureError("Already streaming")
                 self._stream_active = True
             try:
                 LOGGER.debug("requesting data")
@@ -706,6 +711,10 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
 
         try:
             self._stream_loop(where_to, spec_range, device)
+        except CaptureError:
+            raise
+        except Exception as ex:
+            raise CaptureError(ex) from ex
         finally:
             with self._cmd_lock:
                 with self._cond:
@@ -717,9 +726,11 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
                         self._stop_device_stream()
                         if leftover:  # changes made just before the stream ended
                             self._write_settings(leftover)
-                    except (ConnectionError, ValueError):
+                    except CaptureError:
                         LOGGER.warning("failed to stop device or apply settings",
                                        exc_info=True)
+                    except Exception:
+                        LOGGER.warning("nested exception", exc_info=True)
 
         LOGGER.debug("done")
         return self

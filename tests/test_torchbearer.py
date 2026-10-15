@@ -39,7 +39,7 @@ try:
     from tobes_ui.spectrometers import torchbearer as tb
 except ImportError:                      # driver lying next to the tests
     import torchbearer as tb
-from tobes_ui.spectrometer import ExposureMode
+from tobes_ui.spectrometer import ExposureMode, CaptureError
 
 MT = tb.MessageType
 AUTO_FRAME_PERIOD_DEFAULT = tb.TorchBearerSpectrometer._AUTO_FRAME_PERIOD
@@ -828,7 +828,7 @@ def test_dead_device_stall_gives_up(drv, dev, monkeypatch):
     dev.mute = True
     s.thread.join(20)
     assert not s.thread.is_alive()
-    assert isinstance(s.error, TimeoutError)
+    assert isinstance(s.error, CaptureError)
 
 
 def test_init_timeout_closes_port(monkeypatch):
@@ -860,13 +860,13 @@ def test_port_failure_mid_stream(drv, dev):
         dev.cond.notify_all()
     s.thread.join(5)
     assert not s.thread.is_alive()
-    assert isinstance(s.error, ConnectionError)
+    assert isinstance(s.error, CaptureError)
 
 
 def test_second_stream_rejected(drv, dev):
     s = Streamer(drv)
     s.wait_frames(1)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(CaptureError):
         drv.stream_data(lambda *_: False)
     s.stop()
 
@@ -888,7 +888,7 @@ def test_slow_consumer_bounded(monkeypatch, dev):
 def test_callback_exception_propagates_and_stops_device(drv, dev):
     def boom(sp, ok):
         raise RuntimeError("boom")
-    with pytest.raises(RuntimeError, match="boom"):
+    with pytest.raises(CaptureError, match="boom"):
         drv.stream_data(boom)
     assert not dev.streaming and dev.names()[-1] == "STOP"
     s = Streamer(drv)          # and it can stream again

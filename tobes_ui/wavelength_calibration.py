@@ -525,6 +525,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
 
     def _on_capture_stop(self):
         """Event that runs when capture ist stopped in refresh loop."""
+        self._ui_elements.capture_button.config(text="Capture")  # Make sure the UI is consistent
         self._detect_peaks()
 
     def _apply_integration_ctrl(self, data):

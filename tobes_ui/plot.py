@@ -31,7 +31,7 @@ import numpy as np
 from .cursors import SingleGraphCursor, OverlayGraphCursor
 from .logger import LOGGER
 from .rainbow import get_rainbow_for_range
-from .spectrometer import ExposureStatus
+from .spectrometer import CaptureError, ExposureStatus
 from .types import GraphType, RefreshType
 from .tools import (
     RefreshTool, OneShotTool, HistoryStartTool, HistoryBackTool, HistoryForwardTool,
@@ -312,11 +312,15 @@ class RefreshableSpectralPlot:
                     # Shouldn't happen
                     self.refresh_type = RefreshType.DISABLED
                     self.dirty = True
-            except Exception:
+            except CaptureError as ex:
+                LOGGER.debug("capture error", exc_info=True)
+                self.data_refresh_issue = f'Capture error:\n{ex}'
+                time.sleep(5)
+            except Exception as ex:
                 LOGGER.debug("exception", exc_info=True)
                 # If we can't get new data, just continue
-                if self.running:
-                    break
+                self.data_refresh_issue = f'Exception:\n{ex}'
+                time.sleep(5)
 
     def make_overlay(self, text, tag=None, ttl=None):
         """Make graph overlay with given tag and time to live"""

@@ -21,8 +21,8 @@ except ImportError as iex:
 from tobes_ui.calibration.common import float_to_string
 from tobes_ui.common import AttrDict
 from tobes_ui.logger import SUB_LOGGER
-from tobes_ui.spectrometer import (BasicInfo, ExposureMode, ExposureStatus, Spectrometer,
-                                   SpectrometerProperties, Spectrum)
+from tobes_ui.spectrometer import (BasicInfo, CaptureError, ExposureMode, ExposureStatus,
+                                   Spectrometer, SpectrometerProperties, Spectrum)
 from tobes_ui.properties import BoolProperty, EnumProperty, FloatProperty, IntProperty
 
 LOGGER = SUB_LOGGER('oceanoptics')
@@ -402,108 +402,116 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
         return int(best_time), *best_data
 
     def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
-        """Stream spectral data to the where_to callback, until told to stop"""
+        """Stream spectral data to the where_to callback, until told to stop
+
+        Raises CaptureError when something goes wrong.
+        """
         if not self._spectrometer:
-            raise ValueError("Not active")
+            raise CaptureError("Not active")
 
         LOGGER.debug("enter")
-        while True:
-            mode = self.exposure_mode
-            LOGGER.debug("Getting spectrum...")
-            if mode == ExposureMode.AUTOMATIC:
-                exp_time, wavelengths, intensities = self._spd_with_auto(self.exposure_time)
-                if self.exposure_mode == ExposureMode.AUTOMATIC:  # if still in auto...
-                    self.exposure_time = exp_time  # in auto mode, remember the exposure time
-            else:
-                self._set_integration_time(self.exposure_time)
-                wavelengths, intensities = self._spectrometer.spectrum()
-                exp_time = self.exposure_time
+        try:
+            while True:
+                mode = self.exposure_mode
+                LOGGER.debug("Getting spectrum...")
+                if mode == ExposureMode.AUTOMATIC:
+                    exp_time, wavelengths, intensities = self._spd_with_auto(self.exposure_time)
+                    if self.exposure_mode == ExposureMode.AUTOMATIC:  # if still in auto...
+                        self.exposure_time = exp_time  # in auto mode, remember the exposure time
+                else:
+                    self._set_integration_time(self.exposure_time)
+                    wavelengths, intensities = self._spectrometer.spectrum()
+                    exp_time = self.exposure_time
 
-            # Not correcting DC directly in the call to `spectrum` in `spd_with_auto_exposure`
-            # for two reasons:
-            # 1. We're using different dark pixels (self._consts.dark_pixels)
-            # 2. With the correction on, detecting over-exposure is impossible
+                # Not correcting DC directly in the call to `spectrum` in `spd_with_auto_exposure`
+                # for two reasons:
+                # 1. We're using different dark pixels (self._consts.dark_pixels)
+                # 2. With the correction on, detecting over-exposure is impossible
 
-            not_used_pixels = intensities[:self._consts.first_pixel]
-            wavelengths = wavelengths[self._consts.first_pixel:]
-            intensities = intensities[self._consts.first_pixel:]
+                not_used_pixels = intensities[:self._consts.first_pixel]
+                wavelengths = wavelengths[self._consts.first_pixel:]
+                intensities = intensities[self._consts.first_pixel:]
 
-            overexp = [k for (k,v) in zip(wavelengths, intensities)
-                       if v == self._consts.max_intensity]
+                overexp = [k for (k,v) in zip(wavelengths, intensities)
+                           if v == self._consts.max_intensity]
 
-            dark_mean = np.mean(not_used_pixels[self._consts.dark_pixels])
-            LOGGER.debug('dark_mean(%d px): %.3f', len(self._consts.dark_pixels), dark_mean)
+                dark_mean = np.mean(not_used_pixels[self._consts.dark_pixels])
+                LOGGER.debug('dark_mean(%d px): %.3f', len(self._consts.dark_pixels), dark_mean)
 
-            # Correcting dark counts and non-linearity
-            match (self._props.correct_dark_counts, self._props.correct_nonlinearity):
-                case (False, False):
-                    pass
-                case (True, False):
-                    intensities = np.maximum(intensities - dark_mean, 0.0)
-                case (False, True):
-                    if self._consts.nonlinearity_coeffs:
-                        new_int = intensities - dark_mean
-                        new_int /= np.polyval(self._consts.nonlinearity_coeffs, new_int)
-                        intensities = new_int + dark_mean
-                case (True, True):
-                    intensities = np.maximum(intensities - dark_mean, 0.0)
-                    if self._consts.nonlinearity_coeffs:
-                        intensities /= np.polyval(self._consts.nonlinearity_coeffs, intensities)
+                # Correcting dark counts and non-linearity
+                match (self._props.correct_dark_counts, self._props.correct_nonlinearity):
+                    case (False, False):
+                        pass
+                    case (True, False):
+                        intensities = np.maximum(intensities - dark_mean, 0.0)
+                    case (False, True):
+                        if self._consts.nonlinearity_coeffs:
+                            new_int = intensities - dark_mean
+                            new_int /= np.polyval(self._consts.nonlinearity_coeffs, new_int)
+                            intensities = new_int + dark_mean
+                    case (True, True):
+                        intensities = np.maximum(intensities - dark_mean, 0.0)
+                        if self._consts.nonlinearity_coeffs:
+                            intensities /= np.polyval(self._consts.nonlinearity_coeffs, intensities)
 
-            # Interpolating to whole numbers
-            w_new = np.arange(np.floor(wavelengths[0]), np.ceil(wavelengths[-1]) + 1)
-            i_new = interp1d(wavelengths, intensities, kind='linear',
-                             fill_value=(intensities[0], intensities[-1]),
-                             bounds_error=False)(w_new)
+                # Interpolating to whole numbers
+                w_new = np.arange(np.floor(wavelengths[0]), np.ceil(wavelengths[-1]) + 1)
+                i_new = interp1d(wavelengths, intensities, kind='linear',
+                                 fill_value=(intensities[0], intensities[-1]),
+                                 bounds_error=False)(w_new)
 
-            match len(overexp):
-                case 0:
-                    LOGGER.debug("Not overexposed, intensities: (%.3f, %.3f).",
-                                 min(i_new), max(i_new))
-                case 1:
-                    LOGGER.debug('Over-exposed at %.3f, intensities: (%.3f, %.3f).',
-                                 overexp[0], min(i_new), max(i_new))
-                case _:
-                    LOGGER.debug('Over-exposed (%.3f, %.3f), intensities: (%.3f, %.3f).',
-                                 min(overexp), max(overexp), min(i_new), max(i_new))
+                match len(overexp):
+                    case 0:
+                        LOGGER.debug("Not overexposed, intensities: (%.3f, %.3f).",
+                                     min(i_new), max(i_new))
+                    case 1:
+                        LOGGER.debug('Over-exposed at %.3f, intensities: (%.3f, %.3f).',
+                                     overexp[0], min(i_new), max(i_new))
+                    case _:
+                        LOGGER.debug('Over-exposed (%.3f, %.3f), intensities: (%.3f, %.3f).',
+                                     min(overexp), max(overexp), min(i_new), max(i_new))
 
-            spectrum=Spectrum(
-                    status=ExposureStatus.OVER if len(overexp)>0 else ExposureStatus.NORMAL,
-                    exposure=mode,
-                    time=exp_time / 1000,  # to ms
-                    spd=dict(zip([int(x) for x in w_new], i_new)),
-                    wavelength_range=self.wavelength_range,
-                    wavelengths_raw=list(wavelengths),
-                    spd_raw=list(intensities),
-                    ts=datetime.now(),
-                    name=None,
-                    device=self.device_id,
-                    y_axis="counts",
-                    meta={
-                        'constants': self.constants(),
-                        'properties': self.properties(),
-                        'capture': {
-                            'dark_mean': dark_mean,
-                            'not_used_pixels': list(not_used_pixels),
-                        },
-                    }
-            )
+                spectrum=Spectrum(
+                        status=ExposureStatus.OVER if len(overexp)>0 else ExposureStatus.NORMAL,
+                        exposure=mode,
+                        time=exp_time / 1000,  # to ms
+                        spd=dict(zip([int(x) for x in w_new], i_new)),
+                        wavelength_range=self.wavelength_range,
+                        wavelengths_raw=list(wavelengths),
+                        spd_raw=list(intensities),
+                        ts=datetime.now(),
+                        name=None,
+                        device=self.device_id,
+                        y_axis="counts",
+                        meta={
+                            'constants': self.constants(),
+                            'properties': self.properties(),
+                            'capture': {
+                                'dark_mean': dark_mean,
+                                'not_used_pixels': list(not_used_pixels),
+                            },
+                        }
+                )
 
-            if where_to:
-                cont = where_to(spectrum, True)
-                LOGGER.debug("callback says: %s", "continue" if cont else "stop")
-                if not cont:
-                    break
-            else:
-                print('Data (no where_to):')
-                pprint.pprint(spectrum)
+                if where_to:
+                    cont = where_to(spectrum, True)
+                    LOGGER.debug("callback says: %s", "continue" if cont else "stop")
+                    if not cont:
+                        break
+                else:
+                    print('Data (no where_to):')
+                    pprint.pprint(spectrum)
 
-            max_fps = self._props.max_fps
-            if max_fps > 0:
-                sleepy_time = max(0, 1/max_fps - exp_time/1000000)
-                LOGGER.debug("thanks to max fps %.3f, sleeping for %.3fs", max_fps, sleepy_time)
-                if sleepy_time > 0:
-                    time.sleep(sleepy_time)
+                max_fps = self._props.max_fps
+                if max_fps > 0:
+                    sleepy_time = max(0, 1/max_fps - exp_time/1000000)
+                    LOGGER.debug("thanks to max fps %.3f, sleeping for %.3fs", max_fps, sleepy_time)
+                    if sleepy_time > 0:
+                        time.sleep(sleepy_time)
+        except CaptureError:
+            raise
+        except Exception as ex:
+            raise CaptureError(ex) from ex
 
         LOGGER.debug("done")
         return self

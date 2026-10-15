@@ -349,7 +349,7 @@ class PlotGUI(CommonGUI):
 
     def _on_capture_stop(self):
         """Event that runs when capture ist stopped in refresh loop."""
-        # nothing here (for now?)
+        self.action_set_refresh(self._refresh_type)  # Make sure the UI is consistent.
 
     def action_show_history_panel(self, show):
         """Show/hide history panel."""

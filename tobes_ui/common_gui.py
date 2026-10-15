@@ -9,6 +9,7 @@ import time
 
 from tobes_ui.common import AttrDict
 from tobes_ui.logger import LOGGER # pylint: disable=unused-import
+from tobes_ui.spectrometer import CaptureError
 from tobes_ui.types import RefreshType
 
 
@@ -124,7 +125,14 @@ class CommonGUI:  # pylint: disable=too-few-public-methods
                             self._push_event(self._on_capture_stop)
                         return self._refresh_type not in [RefreshType.NONE, RefreshType.DISABLED]
                     self._push_event(lambda: self._update_status('Capture running...'))
-                    self._spectrometer.stream_data(handle_spectrum)
+                    try:
+                        self._spectrometer.stream_data(handle_spectrum)
+                    except CaptureError as ex:
+                        LOGGER.debug("exception", exc_info=True)
+                        self._push_event(self._on_capture_stop)
+                        self._push_event(lambda ex=ex: self._update_status(f'Capture error: {ex}'))
+                        if self._refresh_type != RefreshType.DISABLED:
+                            self._refresh_type = RefreshType.NONE
 
     def _update_status(self, message):
         LOGGER.debug(message)

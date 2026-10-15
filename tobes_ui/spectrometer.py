@@ -157,6 +157,14 @@ class Spectrum:
             return cls.from_json(file.read())
 
 
+class SpectrometerError(Exception):
+    """Common subclass for exception thrown by Spectrometer instances."""
+
+
+class CaptureError(SpectrometerError):
+    """Capture error from stream_data()."""
+
+
 class SpectrometerProperties(PropertyContainer):
     """Properties common to all spectrometers."""
     # None at the moment
@@ -194,7 +202,10 @@ class Spectrometer(ABC):
 
     @abstractmethod
     def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
-        """Stream spectral data to the where_to callback, until told to stop"""
+        """Stream spectral data to the where_to callback, until told to stop.
+
+        Raises CaptureError in case things go pear shaped.
+        """
 
     @abstractmethod
     def cleanup(self):
