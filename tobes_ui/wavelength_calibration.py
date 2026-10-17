@@ -68,6 +68,8 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
 
         self._annot_lims = None  # (xlim, ylim) for which annot was set up
 
+        spectrometer.property_set('max_fps', 0)
+
         super().__init__(root, spectrometer, "Wavelength Calibration")
 
     def _setup_ui(self):
@@ -528,24 +530,6 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         self._ui_elements.capture_button.config(text="Capture")  # Make sure the UI is consistent
         self._detect_peaks()
 
-    def _apply_integration_ctrl(self, data):
-        """Applies integration control data to spectrometer"""
-        LOGGER.debug(data)
-        match data['mode']:
-            case 'auto':
-                self._spectrometer.properties_set_many({
-                    'auto_min_exposure_time': data['min'] * 1000, # input in ms, set in µs
-                    'auto_max_exposure_time': data['max'] * 1000, # input in ms, set in µs
-                    'exposure_mode': ExposureMode.AUTOMATIC,
-                })
-            case 'manual':
-                self._spectrometer.properties_set_many({
-                    'exposure_mode': ExposureMode.MANUAL,
-                    'exposure_time': data['value'] * 1000, # input in ms, set in µs
-                })
-
-        self._spectrometer.property_set('max_fps', 0)  # TODO: maybe configurable?
-
     def _apply_peak_detect_ctrl(self, data):
         """Applies peak detection control data (configures peak finder)"""
         LOGGER.debug(data)
@@ -645,9 +629,8 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
     def _apply_sampling_ctrl(self, data):
         """Applies Sampling Control data"""
         LOGGER.debug(data)
-        self._spectrum_agg.func = data['mode'] or 'avg'
-        self._spectrum_agg.window_size = data['samples'] or 1
-        self._spectrum = self._spectrum_agg_sm.last()
+        super()._apply_sampling_ctrl(data)
+
         self._update_plot(spectrum=True)
         if self._refresh_type == RefreshType.NONE:
             self._detect_peaks()
@@ -655,9 +638,8 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
     def _apply_smoothing_ctrl(self, data):
         """Applies Smoothing Control data"""
         LOGGER.debug(data)
-        self._spectrum_sm.func = data['mode'] or 'boxcar'
-        self._spectrum_sm.window_size = data['width'] or 0
-        self._spectrum = self._spectrum_agg_sm.last()
+        super()._apply_smoothing_ctrl(data)
+
         self._update_plot(spectrum=True)
         if self._refresh_type == RefreshType.NONE:
             self._detect_peaks()

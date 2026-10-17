@@ -9,7 +9,7 @@ import time
 
 from tobes_ui.common import AttrDict
 from tobes_ui.logger import LOGGER # pylint: disable=unused-import
-from tobes_ui.spectrometer import CaptureError
+from tobes_ui.spectrometer import CaptureError, ExposureMode
 from tobes_ui.types import RefreshType
 
 
@@ -155,3 +155,36 @@ class CommonGUI:  # pylint: disable=too-few-public-methods
 
         self._update_status('Bye!')
         self._root.destroy()
+
+
+    def _apply_integration_ctrl(self, data):
+        """Applies integration control data to spectrometer"""
+        LOGGER.debug(data)
+        props = self._spectrometer.properties()
+        updates = {}
+        match data['mode']:
+            case 'auto':
+                if 'auto_min_exposure_time' in props:
+                    updates['auto_min_exposure_time'] = data['min'] * 1000 # input in ms, set in µs
+                if 'auto_max_exposure_time' in props:
+                    updates['auto_max_exposure_time'] = data['max'] * 1000 # input in ms, set in µs
+                updates['exposure_mode'] = ExposureMode.AUTOMATIC
+            case 'manual':
+                updates['exposure_mode'] = ExposureMode.MANUAL
+                updates['exposure_time'] = data['value'] * 1000 # input in ms, set in µs
+
+        self._spectrometer.properties_set_many(updates)
+
+    def _apply_sampling_ctrl(self, data):
+        """Applies Sampling Control data"""
+        LOGGER.debug(data)
+        self._spectrum_agg.func = data['mode'] or 'avg'
+        self._spectrum_agg.window_size = data['samples'] or 1
+        self._spectrum = self._spectrum_agg_sm.last()
+
+    def _apply_smoothing_ctrl(self, data):
+        """Applies Smoothing Control data"""
+        LOGGER.debug(data)
+        self._spectrum_sm.func = data['mode'] or 'boxcar'
+        self._spectrum_sm.window_size = data['width'] or 0
+        self._spectrum = self._spectrum_agg_sm.last()
