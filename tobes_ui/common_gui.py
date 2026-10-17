@@ -6,8 +6,12 @@ import pprint # pylint: disable=unused-import
 import threading
 import time
 
-
-from tobes_ui.common import AttrDict
+from tobes_ui.common import (
+        AttrDict,
+        SpectrumAggregator,
+        SpectrumSmoother,
+        SpectrumAggregatorSmoother,
+)
 from tobes_ui.logger import LOGGER # pylint: disable=unused-import
 from tobes_ui.spectrometer import CaptureError, ExposureMode
 from tobes_ui.types import RefreshType
@@ -25,6 +29,11 @@ class CommonGUI:  # pylint: disable=too-few-public-methods
 
         self._spectrometer = spectrometer
         self._refresh_type = RefreshType.NONE if spectrometer else RefreshType.DISABLED
+
+        self._spectrum_agg = SpectrumAggregator(1)
+        self._spectrum_sm = SpectrumSmoother(0, "boxcar")
+        self._spectrum_agg_sm = SpectrumAggregatorSmoother(self._spectrum_agg, self._spectrum_sm)
+        self._spectrum = None  # Spectrum captured by spectrometer (last)
 
         self._event_queue = queue.Queue()  # TK events submitted from non-main thread
         self._worker_thread = threading.Thread(target=self._data_refresh_loop, daemon=True)
@@ -44,10 +53,15 @@ class CommonGUI:  # pylint: disable=too-few-public-methods
         """Setup UI, inserting elements into self._ui_elements as needed."""
         # Use self._root, insert addressable elements into self._ui_elements
 
-    @abstractmethod
     def _process_spectrum(self, spectrum, usable):
-        """Processes captured spectrum, runs in main thread"""
-        # Use this to process retrieved spectrum, in any way you see fit
+        """Processes captured spectrum, runs in main thread.
+
+        Extend (subclass) this to process retrieved spectrum, in any way you see fit.
+        But be mindful that it blocks GUI updates, so being fast is a plus.
+        """
+        if 'integration_control' in self._ui_elements:
+            self._ui_elements.integration_control.integration_time = spectrum.time
+        self._spectrum = self._spectrum_agg_sm.add(spectrum)
 
     @abstractmethod
     def _on_capture_stop(self):

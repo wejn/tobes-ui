@@ -21,13 +21,6 @@ from tobes_ui.calibration.integration_control import IntegrationControl
 from tobes_ui.calibration.sampling_control import SamplingControl
 from tobes_ui.calibration.smoothing_control import SmoothingControl
 from tobes_ui.calibration.x_axis_zoom_control import XAxisZoomControl
-from tobes_ui.common import (
-        AttrDict,
-        SlidingMax,
-        SpectrumAggregator,
-        SpectrumSmoother,
-        SpectrumAggregatorSmoother,
-)
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
@@ -59,11 +52,6 @@ class PlotGUI(CommonGUI):
                  refresh_type=RefreshType.DISABLED, file_template=None, history_size=50):
         if not initial_data:
             initial_data = []
-
-        self._spectrum_agg = SpectrumAggregator(1)
-        self._spectrum_sm = SpectrumSmoother(0, "boxcar")
-        self._spectrum_agg_sm = SpectrumAggregatorSmoother(self._spectrum_agg, self._spectrum_sm)
-        self._spectrum = None  # Spectrum captured by spectrometer (last)
 
         super().__init__(root, spectrometer, "Plot window")
 
@@ -283,8 +271,8 @@ class PlotGUI(CommonGUI):
 
     def _process_spectrum(self, spectrum, usable):
         """Processes captured spectrum"""
-        if 'integration_control' in self._ui_elements:
-            self._ui_elements.integration_control.integration_time = spectrum.time
+        super()._process_spectrum(spectrum, usable)
+
         now_str = str(datetime.now()).split(' ')[1]
         if not usable:
             self._update_status(
@@ -296,7 +284,6 @@ class PlotGUI(CommonGUI):
             self._ui_elements.acquisition_label.config(text=spectrum.status)
         if 'integration_label' in self._ui_elements:
             self._ui_elements.integration_label.config(text=f'{spectrum.time} ms')
-        self._spectrum = self._spectrum_agg_sm.add(spectrum)
         # FIXME: if auto-snap enabled, add to history here.
         if 'history_label' in self._ui_elements:
             self._ui_elements.history_label.config(text='0/0+m')  # FIXME

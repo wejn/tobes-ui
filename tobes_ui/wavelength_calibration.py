@@ -25,13 +25,7 @@ from tobes_ui.calibration.wavelength_editor import WavelengthEditor
 from tobes_ui.calibration.wavelength_save_dialog import WavelengthCalibrationSaveDialog
 from tobes_ui.calibration.x_axis_control import XAxisControl
 from tobes_ui.calibration.x_axis_zoom_control import XAxisZoomControl
-from tobes_ui.common import (
-        AttrDict,
-        SlidingMax,
-        SpectrumAggregator,
-        SpectrumSmoother,
-        SpectrumAggregatorSmoother,
-)
+from tobes_ui.common import (AttrDict, SlidingMax)
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
@@ -53,10 +47,6 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         self._x_axis_type = None  # Type of x axis coords (initial, fixed, new)
         self._x_axis_idx = None  # polyfit for the x axis (index for each pixel)
 
-        self._spectrum_agg = SpectrumAggregator(1)
-        self._spectrum_sm = SpectrumSmoother(0, "boxcar")
-        self._spectrum_agg_sm = SpectrumAggregatorSmoother(self._spectrum_agg, self._spectrum_sm)
-        self._spectrum = None  # Spectrum captured by spectrometer (last)
         self._y_axis_max = SlidingMax(5)
         self._strong_lines = StrongLinesContainer({})
         self._peak_detector = None  # callable to detect peaks in spectrum data
@@ -399,12 +389,10 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
                 LOGGER.debug("unhandled state: %s", self._refresh_type)
                 self._update_status(f'unhandled capture state: {self._refresh_type}')
 
-    def _process_spectrum(self, spectrum, _usable):
+    def _process_spectrum(self, spectrum, usable):
         """Processes captured spectrum"""
-        if 'integration_control' in self._ui_elements:
-            self._ui_elements.integration_control.integration_time = spectrum.time
         spectrum.spd = {1: 1}  # Optimization to save some time, because we don't use `spd`
-        self._spectrum = self._spectrum_agg_sm.add(spectrum)
+        super()._process_spectrum(spectrum, usable)
         self._update_plot(spectrum=True)
 
     PEAK_COLORS = AttrDict({
