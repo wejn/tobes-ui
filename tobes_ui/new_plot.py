@@ -5,15 +5,11 @@ from datetime import datetime
 import pprint # pylint: disable=unused-import
 import sys
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 
-
-import numpy as np
 import matplotlib
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
-import matplotlib.patches as mpatches
-from scipy.signal import find_peaks
 
 from tobes_ui.calibration.common import ToolTip
 from tobes_ui.calibration.capture_control import CaptureControl
@@ -22,9 +18,9 @@ from tobes_ui.calibration.sampling_control import SamplingControl
 from tobes_ui.calibration.smoothing_control import SmoothingControl
 from tobes_ui.calibration.x_axis_zoom_control import XAxisZoomControl
 from tobes_ui.common_gui import CommonGUI
+from tobes_ui.graphs import GraphLine
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
-from tobes_ui.strong_lines_container import StrongLinesContainer
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
         AppOptionsButton,
@@ -55,7 +51,10 @@ class PlotGUI(CommonGUI):
 
         super().__init__(root, spectrometer, "Plot window")
 
-        self._graph_type = graph_type
+        self._graph_type = None
+        self._graph = None
+        self.action_set_graph_type(graph_type)
+
         # FIXME: file_template, history_size
         # FIXME: more here.
 
@@ -145,12 +144,65 @@ class PlotGUI(CommonGUI):
 
         uie.graph_options_frame = tk.Frame(plot_and_opt_frame, bg="lightgreen", height=200)  # FIXME
         uie.capture_options_frame = self._setup_capture_options_frame(plot_and_opt_frame)
-        uie.plot_frame = tk.Frame(plot_and_opt_frame, bg="white")
+        uie.plot_frame = self._setup_plot_frame(plot_and_opt_frame)
 
         plot_and_opt_frame.set_main(uie.plot_frame)
         main_frame.set_main(plot_and_opt_frame)
 
         return main_frame
+
+    def _setup_plot_frame(self, parent):
+        plot_frame = tk.Frame(parent)
+        plot_frame.grid(row=0, column=0, sticky='nsew')
+        plot_frame.update_idletasks() # necessary for rightsizing of plot window
+
+        uie = self._ui_elements
+
+        uie.plot = self._setup_plot(plot_frame)
+        uie.plot.grid(row=1, column=0, sticky='nsew')
+        # Note: alt for rightsizing is to set padx=1,pady=1 on the plot, and then clear it after()
+
+        # When mouse over, set focus...
+        uie.plot.bind('<Enter>', lambda _event: self._ui_elements.plot.focus_set())
+
+        canvas = self._ui_elements.plot_canvas
+        axis = canvas.figure.axes[0]
+        uie.xaxis_zoom = XAxisZoomControl(plot_frame, canvas, axis)
+        uie.xaxis_zoom.grid(row=2, column=0, sticky='nsew', padx=0, pady=0)
+
+        plot_frame.grid_columnconfigure(0, weight=1)
+        plot_frame.grid_rowconfigure(1, weight=1)
+
+        return plot_frame
+
+    def _setup_plot(self, parent):
+        matplotlib.pyplot.rcParams.update({'figure.autolayout': True})
+
+        fig = Figure()
+        axis = fig.add_subplot(111)
+
+        # Placeholder
+        axis.plot([380, 780], [0, 0], 'b-', linewidth=1)
+        axis.set_ylim(bottom=0, top=1000*1.02)
+        axis.set_xlabel('Wavelength (nm)')
+        axis.set_ylabel('Counts')
+        axis.set_title('Spectral Data')
+        axis.grid(True, alpha=0.3)
+        axis.set_aspect('auto')
+
+        canvas = FigureCanvasTkAgg(fig, parent)
+        canvas.draw()
+
+        fig.set_layout_engine('compressed')
+
+        # FIXME: enable these when ready
+        #canvas.mpl_connect('scroll_event', self._on_plot_scroll)
+        #canvas.mpl_connect('motion_notify_event', self._on_motion)
+        #canvas.mpl_connect('key_press_event', self._on_keypress)
+
+        self._ui_elements.plot_canvas = canvas
+
+        return canvas.get_tk_widget()
 
     def _setup_capture_options_frame(self, parent):
         cof_outer = tk.Frame(parent)
@@ -289,6 +341,13 @@ class PlotGUI(CommonGUI):
             self._ui_elements.history_label.config(text='0/0+m')  # FIXME
         #self._update_plot(spectrum=True)  # FIXME
 
+        self._graph.update(self._spectrum)  # FIXME: temp
+
+        # Note: if we mark plot dirty and fire after_idle() event here, to earmark we should
+        # update spectrum, we just might work around slow redraw: as long as the update plot
+        # atomically clears the flag (could even be counter). Which would then help us not
+        # plot for each spectra (if there's backlog).
+
     def _apply_capture_ctrl(self, data):
         """Applies capture control data to spectrometer"""
         LOGGER.debug(data)
@@ -378,6 +437,22 @@ class PlotGUI(CommonGUI):
             self._ui_elements.refresh_toggle_button.set_state(
                     value == RefreshType.CONTINUOUS)
         self._set_refresh_type(value)
+
+    def action_set_graph_type(self, value : GraphType):
+        """Set graph type"""
+        LOGGER.debug("%s", value)
+        if value == self._graph_type:
+            return
+
+        # FIXME: proper implementation
+        if self._graph is not None:
+            self._graph.destroy()
+            self._graph = None
+        self._ui_elements.plot_canvas.figure.axes[0].clear()
+        self._graph_type = value  # FIXME: actually, always GraphLine, for now
+        self._graph = GraphLine(canvas=self._ui_elements.plot_canvas,
+                                axis=None,
+                                spectrum=None) # FIXME: temp
 
 
 if __name__ == "__main__":

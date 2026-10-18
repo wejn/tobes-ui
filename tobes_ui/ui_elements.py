@@ -1,5 +1,7 @@
 """Native Tk UI elements"""
 
+# pylint: disable=too-many-ancestors
+
 import os
 
 import tkinter as tk
@@ -36,12 +38,19 @@ class Separator(ttk.Separator):
 class Button(ttk.Button):
     """Image-labeled button with tooltip, key shortcuts, and on_change function."""
 
-    def __init__(self, parent, icon_name, tooltip, key_shortcuts=[], on_change=None):
+    def __init__(self, parent, icon_name, tooltip, key_shortcuts=None, on_change=None):
+        if key_shortcuts is None:
+            key_shortcuts = []
         img = _load_icon(icon_name)
         if img:
             self._image_holder = img  # prevent GC
 
-        super().__init__(parent, image=img, command=self._command, width=3, style='Flat.TButton', takefocus=False)
+        super().__init__(parent,
+                         image=img,
+                         command=self._command,
+                         width=3,
+                         style='Flat.TButton',
+                         takefocus=False)
         ToolTip(self, text=tooltip)
 
         tl = parent.winfo_toplevel()
@@ -68,14 +77,23 @@ class Button(ttk.Button):
 class ToggleButton(ttk.Checkbutton):
     """Image-labeled toggle button with tooltip, key shortcuts, and on_change function."""
 
-    def __init__(self, parent, icon_name, tooltip, key_shortcuts=[], on_change=None, default_value=False):
+    def __init__(self, parent, icon_name, tooltip, key_shortcuts=None, on_change=None,
+                 default_value=False):
+        if key_shortcuts is None:
+            key_shortcuts = []
         img = _load_icon(icon_name)
         if img:
             self._image_holder = img  # prevent GC
 
         self._var = tk.BooleanVar(value=default_value)
 
-        super().__init__(parent, image=img, variable=self._var, command=self._command, style='Flat.TCheckbutton', takefocus=False, width=3)
+        super().__init__(parent,
+                         image=img,
+                         variable=self._var,
+                         command=self._command,
+                         style='Flat.TCheckbutton',
+                         takefocus=False,
+                         width=3)
         ToolTip(self, text=tooltip)
 
         tl = parent.winfo_toplevel()
@@ -85,6 +103,7 @@ class ToggleButton(ttk.Checkbutton):
         self._on_change = on_change
 
     def toggle(self):
+        """Toggle the button (with on_change cb)."""
         self._var.set(not self._var.get())
         self._command()
 
@@ -360,8 +379,14 @@ class GraphTypeDropdown(IconDropdown):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          items=self.GRAPHS,
-                         on_change=lambda g: print(f"Graph: {g['graph_key']!r}"))  # FIXME
+                         on_change=self._action)
         self._plot_window = plot_window
+
+    def _action(self, value):
+        if self._plot_window:
+            self._plot_window.action_set_graph_type(value['graph_key'])
+        else:
+            LOGGER.debug("no-op (no window)")
 
 
 class GraphOptionsToggleButton(ToggleButton):
