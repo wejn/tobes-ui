@@ -388,6 +388,12 @@ class GraphTypeDropdown(IconDropdown):
         else:
             LOGGER.debug("no-op (no window)")
 
+    def set_active(self, value : GraphType, suppress_callback=True):
+        """Select given graph type as active, optionally suppressing callback."""
+        idx = next((i for i, d in enumerate(self.GRAPHS) if d['graph_key'] == value), None)
+        if idx is None:
+            raise ValueError(f"graph type: {value} not known")
+        self.select(idx, suppress_callback)
 
 class GraphOptionsToggleButton(ToggleButton):
     """Show me graph options toggle button"""
