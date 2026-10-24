@@ -154,14 +154,14 @@ class PlotGUI(CommonGUI):
         uie.plot_frame = self._setup_plot_frame(plot_and_opt_frame)
 
         plot_and_opt_frame.set_main(uie.plot_frame)
+        uie.plot_frame.update_idletasks() # rightsizing.
         main_frame.set_main(plot_and_opt_frame)
 
         return main_frame
 
     def _setup_plot_frame(self, parent):
         plot_frame = tk.Frame(parent)
-        plot_frame.grid(row=0, column=0, sticky='nsew')
-        plot_frame.update_idletasks() # necessary for rightsizing of plot window
+        # do NOT call grid(), this is managed by CollapsiblePanedWindow
 
         uie = self._ui_elements
 
@@ -213,7 +213,7 @@ class PlotGUI(CommonGUI):
 
     def _setup_capture_options_frame(self, parent):
         cof_outer = tk.Frame(parent)
-        cof_outer.grid(row=0, column=0, sticky='nsew', padx=5, pady=5)
+        # do NOT call grid(), this is managed by CollapsiblePanedWindow
         cof_outer.grid_columnconfigure(0, weight=1)
 
         vsep = Separator(cof_outer, orient="horizontal")
