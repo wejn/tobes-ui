@@ -34,6 +34,7 @@ from matplotlib.path import Path
 from matplotlib.patches import PathPatch
 
 from .rainbow import get_rainbow_for_range
+from .types import GraphType
 
 class Graph(ABC):
     """Common ancestor for graphs."""
@@ -182,3 +183,19 @@ class GraphSpectrum(Graph):
 
     def destroy(self):
         """Clean-up on the way out."""
+
+def graph_class_for_type(t : GraphType) -> type[Graph]:
+    """Return the Graph implementation for the given graph type.
+
+    Raises:
+      ValueError when given type isn't implemented.
+    """
+    match t:
+        case GraphType.LINE:
+            return GraphLine
+        case GraphType.SPECTRUM:
+            return GraphSpectrum
+        case _:
+            # FIXME: throw error when fully implemented
+            #raise ValueError(f"Unsupported graph type: {t!r}")
+            return GraphLine

@@ -19,7 +19,7 @@ from tobes_ui.calibration.sampling_control import SamplingControl
 from tobes_ui.calibration.smoothing_control import SmoothingControl
 from tobes_ui.calibration.x_axis_zoom_control import XAxisZoomControl
 from tobes_ui.common_gui import CommonGUI
-from tobes_ui.graphs import GraphLine, GraphSpectrum
+from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
 from tobes_ui.types import GraphType, RefreshType
@@ -460,26 +460,10 @@ class PlotGUI(CommonGUI):
             self._graph = None
         self._ui_elements.plot_canvas.figure.axes[0].clear() # FIXME: maybe clear all axes etc?
         self._ui_elements.plot_canvas.figure.axes[0].set_aspect('auto')
-        match value:
-            case GraphType.LINE:
-                self._graph = GraphLine(
+        self._graph = graph_class_for_type(value)(
                         canvas=self._ui_elements.plot_canvas,
                         axis=None,
                         spectrum=self._spectrum)
-                # FIXME: more?
-
-            case GraphType.SPECTRUM:
-                self._graph = GraphSpectrum(
-                        canvas=self._ui_elements.plot_canvas,
-                        axis=None,
-                        spectrum=self._spectrum)
-                # FIXME: more?
-
-            case _:  # default case... (FIXME)
-                self._graph = GraphLine(
-                        canvas=self._ui_elements.plot_canvas,
-                        axis=None,
-                        spectrum=self._spectrum) # FIXME: temp
         self._graph_type = value
 
 
