@@ -188,17 +188,7 @@ class PlotGUI(CommonGUI):
         fig = Figure()
         axis = fig.add_subplot(111)
 
-        # Placeholder
-        axis.plot([380, 780], [0, 0], 'b-', linewidth=1)
-        axis.set_ylim(bottom=0, top=1000*1.02)
-        axis.set_xlabel('Wavelength (nm)')
-        axis.set_ylabel('Counts')
-        axis.set_title('Spectral Data')
-        axis.grid(True, alpha=0.3)
-        axis.set_aspect('auto')
-
         canvas = FigureCanvasTkAgg(fig, parent)
-        canvas.draw()
 
         fig.set_layout_engine('compressed')
 
