@@ -1,6 +1,6 @@
 """Common GUI class, taking away commonalities."""
 
-from abc import abstractmethod
+from abc import ABC, abstractmethod
 import queue
 import pprint # pylint: disable=unused-import
 import threading
@@ -17,7 +17,7 @@ from tobes_ui.spectrometer import CaptureError, ExposureMode
 from tobes_ui.types import RefreshType
 
 
-class CommonGUI:  # pylint: disable=too-few-public-methods
+class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
     """Common GUI window with a spectrometer instance."""
 
     def __init__(self, root, spectrometer, title="Untitled UI window"):
