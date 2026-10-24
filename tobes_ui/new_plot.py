@@ -144,6 +144,7 @@ class PlotGUI(CommonGUI):
         uie.main_frame = main_frame
 
         uie.history_frame = tk.Frame(main_frame, bg="lightblue", width=200)  # FIXME
+
         plot_and_opt_frame = CollapsiblePanedWindow(main_frame, orient="vertical")
         plot_and_opt_frame.grid(row=0, column=0, sticky="nsew")
         uie.plot_and_opt_frame = plot_and_opt_frame
@@ -220,6 +221,17 @@ class PlotGUI(CommonGUI):
 
         cof = tk.Frame(cof_outer)
         cof.grid(row=1, column=0, sticky='nsew', padx=5, pady=5)
+
+        if self._refresh_type == RefreshType.DISABLED:
+            cof.grid_columnconfigure(0, weight=1)
+            cof.grid_rowconfigure(1, weight=1)
+
+            l = ttk.Label(cof,
+                          text="No spectrometer, no options.",
+                          justify=tk.CENTER,
+                          anchor='center')
+            l.grid(row=0, column=0, sticky='nsew')
+            return cof_outer
 
         sm = self._spectrometer
         if sm.property_get('exposure_mode') == ExposureMode.MANUAL:

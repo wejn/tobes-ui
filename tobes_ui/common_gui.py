@@ -174,6 +174,8 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
     def _apply_integration_ctrl(self, data):
         """Applies integration control data to spectrometer"""
         LOGGER.debug(data)
+        if self._spectrometer is None:
+            return
         props = self._spectrometer.properties()
         updates = {}
         match data['mode']:
