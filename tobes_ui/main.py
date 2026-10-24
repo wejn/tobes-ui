@@ -324,7 +324,7 @@ def main():  # pylint: disable=too-many-locals
     else:
         meter = None
 
-    if argv.set_property is not None:
+    if argv.set_property:
         if meter is None:
             print('No spectrometer, no properties to set.')
             sys.exit(1)
