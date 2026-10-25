@@ -31,7 +31,7 @@ Deactivation just purges the elements (self.axes.clear()) and is done by new plo
 from abc import ABC, abstractmethod
 
 from colour.colorimetry import sd_to_XYZ
-from colour.models import XYZ_to_xy
+from colour.models import (XYZ_to_xy, xy_to_Luv_uv, xy_to_UCS_uv)
 from colour.plotting import (
     plot_planckian_locus_in_chromaticity_diagram_CIE1931,
     plot_planckian_locus_in_chromaticity_diagram_CIE1960UCS,
@@ -194,8 +194,22 @@ class GraphSpectrum(Graph):
         """Clean-up on the way out."""
 
 
-class GraphCIE1931(Graph):
-    """CIE1931 locus graph."""
+class LocusGraph(Graph):
+    """Generic locus graph, needs subclassing with a few constants to be useful."""
+
+    REQUIRED_CONSTANTS = ('PLOT_CALLABLE', # ~plot_planckian_locus_in_chromaticity_diagram_CIE1931
+                          'XY_TO_TGT', # lambda xy: xy_to_whatever(xy)
+                          'DEFAULT_TITLE', # str
+                          )
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+
+        for name in LocusGraph.REQUIRED_CONSTANTS:
+            if name not in cls.__dict__:
+                raise TypeError(
+                    f"{cls.__name__} must define {name}"
+                )
 
     def __init__(self, canvas, axis, spectrum=None):
         self._canvas = canvas
@@ -212,9 +226,10 @@ class GraphCIE1931(Graph):
 
         fignums_pre = set(plt.get_fignums())
 
-        fig,ax = plot_planckian_locus_in_chromaticity_diagram_CIE1931(
+        print(self._kwargs)
+        fig, ax = type(self).PLOT_CALLABLE(
                 illuminants=[],
-                title='CIE1931',
+                title=self.DEFAULT_TITLE,
                 **self._kwargs)
 
         # Workaround for https://github.com/colour-science/colour/issues/1426
@@ -232,12 +247,13 @@ class GraphCIE1931(Graph):
         if spectrum is not None:
             spd = spectrum.to_spectral_distribution()
             xy_point = XYZ_to_xy(sd_to_XYZ(spd))
+            point = type(self).XY_TO_TGT(xy_point)
 
             if self._point is not None:
-                self._point.set_data([xy_point[0]], [xy_point[1]])
+                self._point.set_data([point[0]], [point[1]])
             else:
                 self._point, = self._axis.plot(
-                        [xy_point[0]], [xy_point[1]],
+                        [point[0]], [point[1]],
                         marker="o",
                         color="#F5F5F5",
                         markeredgecolor="#333333",
@@ -256,6 +272,30 @@ class GraphCIE1931(Graph):
         """Clean-up on the way out."""
 
 
+class GraphCIE1931(LocusGraph):
+    """CIE1931 locus graph."""
+
+    PLOT_CALLABLE = plot_planckian_locus_in_chromaticity_diagram_CIE1931
+    XY_TO_TGT = lambda xy: xy
+    DEFAULT_TITLE = 'CIE1931'
+
+
+class GraphCIE1960UCS(LocusGraph):
+    """CIE1960UCS locus graph."""
+
+    PLOT_CALLABLE = plot_planckian_locus_in_chromaticity_diagram_CIE1960UCS
+    XY_TO_TGT = lambda xy: xy_to_UCS_uv(xy)
+    DEFAULT_TITLE = 'CIE1960UCS'
+
+
+class GraphCIE1976UCS(LocusGraph):
+    """CIE1976UCS locus graph."""
+
+    PLOT_CALLABLE = plot_planckian_locus_in_chromaticity_diagram_CIE1976UCS
+    XY_TO_TGT = lambda xy: xy_to_Luv_uv(xy)
+    DEFAULT_TITLE = 'CIE1976UCS'
+
+
 def graph_class_for_type(t : GraphType) -> type[Graph]:
     """Return the Graph implementation for the given graph type.
 
@@ -269,6 +309,12 @@ def graph_class_for_type(t : GraphType) -> type[Graph]:
             return GraphSpectrum
         case GraphType.CIE1931:
             return GraphCIE1931
+        case GraphType.CIE1960UCS:
+            return GraphCIE1960UCS
+        case GraphType.CIE1976UCS:
+            return GraphCIE1976UCS
+        #case GraphType.TM30:  # FIXME: Missing
+        #case GraphType.OVERLAY:  # FIXME: Missing
         case _:
             # FIXME: throw error when fully implemented
             #raise ValueError(f"Unsupported graph type: {t!r}")
