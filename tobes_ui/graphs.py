@@ -30,8 +30,16 @@ Deactivation just purges the elements (self.axes.clear()) and is done by new plo
 
 from abc import ABC, abstractmethod
 
+from colour.colorimetry import sd_to_XYZ
+from colour.models import XYZ_to_xy
+from colour.plotting import (
+    plot_planckian_locus_in_chromaticity_diagram_CIE1931,
+    plot_planckian_locus_in_chromaticity_diagram_CIE1960UCS,
+    plot_planckian_locus_in_chromaticity_diagram_CIE1976UCS,
+)
 from matplotlib.path import Path
 from matplotlib.patches import PathPatch
+import matplotlib.pyplot as plt
 
 from .rainbow import get_rainbow_for_range
 from .types import GraphType
@@ -60,6 +68,7 @@ class Graph(ABC):
 
 class GraphLine(Graph):
     """Line graph, the most basic of them all."""
+
     def __init__(self, canvas, axis, spectrum=None):
         self._canvas = canvas
         self._fig = canvas.figure
@@ -184,6 +193,69 @@ class GraphSpectrum(Graph):
     def destroy(self):
         """Clean-up on the way out."""
 
+
+class GraphCIE1931(Graph):
+    """CIE1931 locus graph."""
+
+    def __init__(self, canvas, axis, spectrum=None):
+        self._canvas = canvas
+        self._fig = canvas.figure
+        self._axis = axis if axis is not None else self._fig.axes[0]
+        self._kwargs = {
+                'annotate_kwargs': {'annotate':False},
+                'transparent_background': False,
+                'show': False,
+                'axes': self._axis,
+                'figure': self._fig, # Sigh (also colour issue #1426)
+                'tight_layout': False,
+        }
+
+        fignums_pre = set(plt.get_fignums())
+
+        fig,ax = plot_planckian_locus_in_chromaticity_diagram_CIE1931(
+                illuminants=[],
+                title='CIE1931',
+                **self._kwargs)
+
+        # Workaround for https://github.com/colour-science/colour/issues/1426
+        for fignum in set(plt.get_fignums()) - fignums_pre:
+            plt.close(fignum)
+
+        self._point = None  # no point (yet)
+
+        self.update(spectrum)
+
+
+    def update(self, spectrum):
+        """Update the graph & redraw."""
+
+        if spectrum is not None:
+            spd = spectrum.to_spectral_distribution()
+            xy_point = XYZ_to_xy(sd_to_XYZ(spd))
+
+            if self._point is not None:
+                self._point.set_data([xy_point[0]], [xy_point[1]])
+            else:
+                self._point, = self._axis.plot(
+                        [xy_point[0]], [xy_point[1]],
+                        marker="o",
+                        color="#F5F5F5",
+                        markeredgecolor="#333333",
+                        markeredgewidth=0.75,
+                        markersize=6.75)
+
+            self._axis.set_title(self._graph_title(spectrum, spd))
+
+        self.redraw()
+
+    def redraw(self):
+        """Redraw the graph."""
+        self._canvas.draw_idle()
+
+    def destroy(self):
+        """Clean-up on the way out."""
+
+
 def graph_class_for_type(t : GraphType) -> type[Graph]:
     """Return the Graph implementation for the given graph type.
 
@@ -195,6 +267,8 @@ def graph_class_for_type(t : GraphType) -> type[Graph]:
             return GraphLine
         case GraphType.SPECTRUM:
             return GraphSpectrum
+        case GraphType.CIE1931:
+            return GraphCIE1931
         case _:
             # FIXME: throw error when fully implemented
             #raise ValueError(f"Unsupported graph type: {t!r}")

@@ -6,6 +6,8 @@ import pprint # pylint: disable=unused-import
 import threading
 import time
 
+import matplotlib.pyplot as plt
+
 from tobes_ui.common import (
         AttrDict,
         SpectrumAggregator,
@@ -168,6 +170,14 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
             self._spectrometer = None
 
         self._update_status('Bye!')
+
+        # Workaround https://github.com/colour-science/colour/issues/1426 (and similar):
+        # Explicitly close _all_ matplot windows (if any).
+        try:
+            plt.close('all')
+        except Exception:
+            pass
+
         self._root.destroy()
 
 
