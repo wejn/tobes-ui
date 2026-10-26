@@ -53,13 +53,19 @@ from .types import GraphType
 class Graph(ABC):
     """Common ancestor for graphs."""
 
+    def __init__(self, canvas, axis, spectrum=None):
+        self._canvas = canvas
+        self._fig = canvas.figure
+        self._axis = axis if axis is not None else self._fig.axes[0]
+
     @abstractmethod
     def update(self, spectrum):
         """Update the graph & redraw."""
 
-    @abstractmethod
     def redraw(self):
         """Redraw the graph."""
+        if self._canvas is not None:
+            self._canvas.draw_idle()
 
     @abstractmethod
     def destroy(self):
@@ -76,9 +82,7 @@ class GraphLine(Graph):
     """Line graph, the most basic of them all."""
 
     def __init__(self, canvas, axis, spectrum=None):
-        self._canvas = canvas
-        self._fig = canvas.figure
-        self._axis = axis if axis is not None else self._fig.axes[0]
+        super().__init__(canvas, axis, spectrum)
 
         self._line, = self._axis.plot([380, 780], [0, 0], 'b-', linewidth=1)
         self._axis.set_ylim(bottom=0, top=1000*1.02)
@@ -107,10 +111,6 @@ class GraphLine(Graph):
 
         self.redraw()
 
-    def redraw(self):
-        """Redraw the graph."""
-        self._canvas.draw_idle()
-
     def destroy(self):
         """Clean-up on the way out."""
 
@@ -120,9 +120,7 @@ class GraphSpectrum(Graph):
     Y_MARGIN = 1.05 # 5% above ymax
 
     def __init__(self, canvas, axis, spectrum=None):
-        self._canvas = canvas
-        self._fig = canvas.figure
-        self._axis = axis if axis is not None else self._fig.axes[0]
+        super().__init__(canvas, axis, spectrum)
 
         self._range = None
         self._y_max = 1000 # YOLO
@@ -192,10 +190,6 @@ class GraphSpectrum(Graph):
 
         self.redraw()
 
-    def redraw(self):
-        """Redraw the graph."""
-        self._canvas.draw_idle()
-
     def destroy(self):
         """Clean-up on the way out."""
 
@@ -218,9 +212,8 @@ class LocusGraph(Graph):
                 )
 
     def __init__(self, canvas, axis, spectrum=None):
-        self._canvas = canvas
-        self._fig = canvas.figure
-        self._axis = axis if axis is not None else self._fig.axes[0]
+        super().__init__(canvas, axis, spectrum)
+
         self._kwargs = {
                 'annotate_kwargs': {'annotate':False},
                 'transparent_background': False,
@@ -269,10 +262,6 @@ class LocusGraph(Graph):
 
         self.redraw()
 
-    def redraw(self):
-        """Redraw the graph."""
-        self._canvas.draw_idle()
-
     def destroy(self):
         """Clean-up on the way out."""
 
@@ -305,9 +294,8 @@ class GraphTM3018(Graph):
     """TM3018 graph."""
 
     def __init__(self, canvas, axis, spectrum=None):
-        self._canvas = canvas
-        self._fig = canvas.figure
-        self._axis = axis if axis is not None else self._fig.axes[0]
+        super().__init__(canvas, axis, spectrum)
+
         self._kwargs = {
                 'annotate_kwargs': {'annotate':False},
                 'transparent_background': False,
@@ -363,10 +351,6 @@ class GraphTM3018(Graph):
             plt.close(fignum)
 
         self.redraw()
-
-    def redraw(self):
-        """Redraw the graph."""
-        self._canvas.draw_idle()
 
     def destroy(self):
         """Clean-up on the way out."""
