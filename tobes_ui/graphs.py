@@ -29,7 +29,9 @@ Deactivation just purges the elements (self.axes.clear()) and is done by new plo
 """
 
 from abc import ABC, abstractmethod
+import warnings
 
+import colour
 from colour.colorimetry import sd_to_XYZ
 from colour.models import (XYZ_to_xy, xy_to_Luv_uv, xy_to_UCS_uv)
 from colour.plotting import (
@@ -37,6 +39,10 @@ from colour.plotting import (
     plot_planckian_locus_in_chromaticity_diagram_CIE1960UCS,
     plot_planckian_locus_in_chromaticity_diagram_CIE1976UCS,
 )
+from colour.plotting.tm3018.components import (
+    plot_colour_vector_graphic
+)
+from colour.quality import colour_fidelity_index_ANSIIESTM3018
 from matplotlib.path import Path
 from matplotlib.patches import PathPatch
 import matplotlib.pyplot as plt
@@ -226,7 +232,6 @@ class LocusGraph(Graph):
 
         fignums_pre = set(plt.get_fignums())
 
-        print(self._kwargs)
         fig, ax = type(self).PLOT_CALLABLE(
                 illuminants=[],
                 title=self.DEFAULT_TITLE,
@@ -296,6 +301,77 @@ class GraphCIE1976UCS(LocusGraph):
     DEFAULT_TITLE = 'CIE1976UCS'
 
 
+class GraphTM3018(Graph):
+    """TM3018 graph."""
+
+    def __init__(self, canvas, axis, spectrum=None):
+        self._canvas = canvas
+        self._fig = canvas.figure
+        self._axis = axis if axis is not None else self._fig.axes[0]
+        self._kwargs = {
+                'annotate_kwargs': {'annotate':False},
+                'transparent_background': False,
+                'show': False,
+                'axes': self._axis,
+                'figure': self._fig,
+                'tight_layout': False,
+        }
+
+        # TM30 on a crappy spectrum...
+        warnings.filterwarnings('ignore', 'Mean of empty slice .*')
+        warnings.filterwarnings('ignore', 'Correlated colour temperature must be in domain.*')
+
+        self._axis.axis('off')
+        self._axis.set_aspect('auto')
+
+        self.update(spectrum)
+
+    def update(self, spectrum):
+        """Update the graph & redraw."""
+        if spectrum is None:
+            return
+
+        spd = spectrum.to_spectral_distribution()
+        xy_point = XYZ_to_xy(sd_to_XYZ(spd))
+
+        # FIXME: Can we do all this without full redraw (expensive)?
+
+        fignums_pre = set(plt.get_fignums())
+
+        cct = colour.temperature.xy_to_CCT(xy_point, method='daylight')
+        spec = colour_fidelity_index_ANSIIESTM3018(spd)
+
+        self._axis.clear()
+        if cct < 1000 or cct > 10000 or spec < 50:
+            self._axis.axis('off')
+            self._axis.text(
+                    0.5, 0.5,
+                    f'$R_f$={spec:.2f} (need $\\geq 50$), CCT={cct:.0f} (need 1-10K)',
+                    ha='center', va='center', fontsize=16, color='red',
+                    bbox={"facecolor": 'white', "alpha": 0.9, "pad": 20})
+        else:
+            self._axis.set_title(self._graph_title(spectrum, spd))
+            spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
+            plot_colour_vector_graphic(spec_full, **self._kwargs)
+
+            # Enforce sane x/y limits... even if the graph is messed up
+            self._axis.set_xlim(-1.5, 1.5)
+            self._axis.set_ylim(-1.5, 1.5)
+
+        # Workaround for https://github.com/colour-science/colour/issues/1426
+        for fignum in set(plt.get_fignums()) - fignums_pre:
+            plt.close(fignum)
+
+        self.redraw()
+
+    def redraw(self):
+        """Redraw the graph."""
+        self._canvas.draw_idle()
+
+    def destroy(self):
+        """Clean-up on the way out."""
+
+
 def graph_class_for_type(t : GraphType) -> type[Graph]:
     """Return the Graph implementation for the given graph type.
 
@@ -313,7 +389,8 @@ def graph_class_for_type(t : GraphType) -> type[Graph]:
             return GraphCIE1960UCS
         case GraphType.CIE1976UCS:
             return GraphCIE1976UCS
-        #case GraphType.TM30:  # FIXME: Missing
+        case GraphType.TM30:
+            return GraphTM3018
         #case GraphType.OVERLAY:  # FIXME: Missing
         case _:
             # FIXME: throw error when fully implemented
