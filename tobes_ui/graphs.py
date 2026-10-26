@@ -53,7 +53,7 @@ from .types import GraphType
 class Graph(ABC):
     """Common ancestor for graphs."""
 
-    def __init__(self, canvas, axis, spectrum=None):
+    def __init__(self, canvas, axis, _spectrum=None):
         self._canvas = canvas
         self._fig = canvas.figure
         self._axis = axis if axis is not None else self._fig.axes[0]
@@ -198,7 +198,7 @@ class LocusGraph(Graph):
     """Generic locus graph, needs subclassing with a few constants to be useful."""
 
     REQUIRED_CONSTANTS = ('PLOT_CALLABLE', # ~plot_planckian_locus_in_chromaticity_diagram_CIE1931
-                          'XY_TO_TGT', # lambda xy: xy_to_whatever(xy)
+                          'XY_TO_TGT', # some xy -> target coords callable
                           'DEFAULT_TITLE', # str
                           )
 
@@ -224,9 +224,9 @@ class LocusGraph(Graph):
         }
 
         with ColourBug1426Workaround():
-            type(self).PLOT_CALLABLE(
+            type(self).PLOT_CALLABLE(  # pylint: disable=no-member
                     illuminants=[],
-                    title=self.DEFAULT_TITLE,
+                    title=self.DEFAULT_TITLE,  # pylint: disable=no-member
                     **self._kwargs)
 
         self._point = None  # no point (yet)
@@ -240,7 +240,7 @@ class LocusGraph(Graph):
         if spectrum is not None:
             spd = spectrum.to_spectral_distribution()
             xy_point = XYZ_to_xy(sd_to_XYZ(spd))
-            point = type(self).XY_TO_TGT(xy_point)
+            point = type(self).XY_TO_TGT(xy_point)  # pylint: disable=no-member
 
             if self._point is not None:
                 self._point.set_data([point[0]], [point[1]])
@@ -261,11 +261,16 @@ class LocusGraph(Graph):
         """Clean-up on the way out."""
 
 
+def _xy_to_xy(xy):
+    """Identity function."""
+    return xy
+
+
 class GraphCIE1931(LocusGraph):
     """CIE1931 locus graph."""
 
     PLOT_CALLABLE = plot_planckian_locus_in_chromaticity_diagram_CIE1931
-    XY_TO_TGT = lambda xy: xy
+    XY_TO_TGT = _xy_to_xy
     DEFAULT_TITLE = 'CIE1931'
 
 
@@ -273,7 +278,7 @@ class GraphCIE1960UCS(LocusGraph):
     """CIE1960UCS locus graph."""
 
     PLOT_CALLABLE = plot_planckian_locus_in_chromaticity_diagram_CIE1960UCS
-    XY_TO_TGT = lambda xy: xy_to_UCS_uv(xy)
+    XY_TO_TGT = xy_to_UCS_uv
     DEFAULT_TITLE = 'CIE1960UCS'
 
 
@@ -281,7 +286,7 @@ class GraphCIE1976UCS(LocusGraph):
     """CIE1976UCS locus graph."""
 
     PLOT_CALLABLE = plot_planckian_locus_in_chromaticity_diagram_CIE1976UCS
-    XY_TO_TGT = lambda xy: xy_to_Luv_uv(xy)
+    XY_TO_TGT = xy_to_Luv_uv
     DEFAULT_TITLE = 'CIE1976UCS'
 
 
@@ -346,7 +351,7 @@ class GraphTM3018(Graph):
         """Clean-up on the way out."""
 
 
-def graph_class_for_type(t : GraphType) -> type[Graph]:
+def graph_class_for_type(t : GraphType) -> type[Graph]:  # pylint: disable=too-many-return-statements
     """Return the Graph implementation for the given graph type.
 
     Raises:
