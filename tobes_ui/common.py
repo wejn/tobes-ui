@@ -5,9 +5,11 @@ import copy
 import time
 from typing import Literal
 
+import matplotlib.pyplot as plt
 import numpy as np
 from scipy.ndimage import convolve1d
 
+from tobes_ui.logger import LOGGER
 from tobes_ui.spectrometer import Spectrum
 
 
@@ -342,8 +344,8 @@ class SpectrumProcessor:
         if not callable(self._PROCESSOR):
             raise ValueError("no processor provided")
         self._buffers = {
-                'spd': self._PROCESSOR(window_size, func),
-                'spd_raw': self._PROCESSOR(window_size, func),
+                'spd': self._PROCESSOR(window_size, func),  # pylint: disable=not-callable
+                'spd_raw': self._PROCESSOR(window_size, func),  # pylint: disable=not-callable
         }
         self._func = func
         self._window_size = window_size
@@ -563,3 +565,49 @@ class SpectrumAggregatorSmoother:
         """Clear all buffers while retaining configuration."""
         self._agg.clear()
         self._sm.clear()
+
+
+class ColourBug1426Workaround:
+    """Workaround for https://github.com/colour-science/colour/issues/1426.
+
+    Tracks plt figures before/after, and removes the newly created.
+    """
+    def __init__(self):
+        self._fignums_pre = None
+
+    def __enter__(self):
+        self._fignums_pre = set(plt.get_fignums())
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        if self._fignums_pre is None:
+            LOGGER.debug("[CB1246W] No enter?", stacklevel=2)
+            return
+
+        for fignum in set(plt.get_fignums()) - self._fignums_pre:
+            try:
+                LOGGER.debug("[CB1246W] Closing fig #%d", fignum, stacklevel=2)
+                plt.close(fignum)
+            except Exception:  # pylint: disable=broad-except
+                LOGGER.debug("[CB1246W] Threw exception",
+                             exc_info=(exc_type, exc_value, traceback), stacklevel=2)
+
+class Timer:
+    """Timer context manager, to measure how long a given block of code takes."""
+
+    def __init__(self, name = None):
+        self._start = None
+        self._name = name
+
+    def __enter__(self):
+        self._start = time.monotonic()
+        return self
+
+    def __exit__(self, _exc_type, _exc_value, _traceback):
+        if self._start is None:
+            LOGGER.debug("[Timer] No enter?", stacklevel=2)
+            return
+
+        end = time.monotonic()
+        name = self._name if self._name is not None else "code block"
+        LOGGER.debug("[Timer] %s took: %.4fs", name, end - self._start, stacklevel=2)

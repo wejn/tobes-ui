@@ -45,8 +45,8 @@ from colour.plotting.tm3018.components import (
 from colour.quality import colour_fidelity_index_ANSIIESTM3018
 from matplotlib.path import Path
 from matplotlib.patches import PathPatch
-import matplotlib.pyplot as plt
 
+from .common import ColourBug1426Workaround
 from .rainbow import get_rainbow_for_range
 from .types import GraphType
 
@@ -223,16 +223,11 @@ class LocusGraph(Graph):
                 'tight_layout': False,
         }
 
-        fignums_pre = set(plt.get_fignums())
-
-        fig, ax = type(self).PLOT_CALLABLE(
-                illuminants=[],
-                title=self.DEFAULT_TITLE,
-                **self._kwargs)
-
-        # Workaround for https://github.com/colour-science/colour/issues/1426
-        for fignum in set(plt.get_fignums()) - fignums_pre:
-            plt.close(fignum)
+        with ColourBug1426Workaround():
+            type(self).PLOT_CALLABLE(
+                    illuminants=[],
+                    title=self.DEFAULT_TITLE,
+                    **self._kwargs)
 
         self._point = None  # no point (yet)
 
@@ -324,31 +319,26 @@ class GraphTM3018(Graph):
 
         # FIXME: Can we do all this without full redraw (expensive)?
 
-        fignums_pre = set(plt.get_fignums())
+        with ColourBug1426Workaround():
+            cct = colour.temperature.xy_to_CCT(xy_point, method='daylight')
+            spec = colour_fidelity_index_ANSIIESTM3018(spd)
 
-        cct = colour.temperature.xy_to_CCT(xy_point, method='daylight')
-        spec = colour_fidelity_index_ANSIIESTM3018(spd)
+            self._axis.clear()
+            if cct < 1000 or cct > 10000 or spec < 50:
+                self._axis.axis('off')
+                self._axis.text(
+                        0.5, 0.5,
+                        f'$R_f$={spec:.2f} (need $\\geq 50$), CCT={cct:.0f} (need 1-10K)',
+                        ha='center', va='center', fontsize=16, color='red',
+                        bbox={"facecolor": 'white', "alpha": 0.9, "pad": 20})
+            else:
+                self._axis.set_title(self._graph_title(spectrum, spd))
+                spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
+                plot_colour_vector_graphic(spec_full, **self._kwargs)
 
-        self._axis.clear()
-        if cct < 1000 or cct > 10000 or spec < 50:
-            self._axis.axis('off')
-            self._axis.text(
-                    0.5, 0.5,
-                    f'$R_f$={spec:.2f} (need $\\geq 50$), CCT={cct:.0f} (need 1-10K)',
-                    ha='center', va='center', fontsize=16, color='red',
-                    bbox={"facecolor": 'white', "alpha": 0.9, "pad": 20})
-        else:
-            self._axis.set_title(self._graph_title(spectrum, spd))
-            spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
-            plot_colour_vector_graphic(spec_full, **self._kwargs)
-
-            # Enforce sane x/y limits... even if the graph is messed up
-            self._axis.set_xlim(-1.5, 1.5)
-            self._axis.set_ylim(-1.5, 1.5)
-
-        # Workaround for https://github.com/colour-science/colour/issues/1426
-        for fignum in set(plt.get_fignums()) - fignums_pre:
-            plt.close(fignum)
+                # Enforce sane x/y limits... even if the graph is messed up
+                self._axis.set_xlim(-1.5, 1.5)
+                self._axis.set_ylim(-1.5, 1.5)
 
         self.redraw()
 

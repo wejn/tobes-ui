@@ -4,7 +4,6 @@
 from datetime import datetime
 import pprint # pylint: disable=unused-import
 import sys
-import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -18,6 +17,7 @@ from tobes_ui.calibration.integration_control import IntegrationControl
 from tobes_ui.calibration.sampling_control import SamplingControl
 from tobes_ui.calibration.smoothing_control import SmoothingControl
 from tobes_ui.calibration.x_axis_zoom_control import XAxisZoomControl
+from tobes_ui.common import Timer
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
@@ -349,9 +349,8 @@ class PlotGUI(CommonGUI):
             self._ui_elements.history_label.config(text='0/0+m')  # FIXME
         #self._update_plot(spectrum=True)  # FIXME
 
-        b4 = time.monotonic()
-        self._graph.update(self._spectrum)  # FIXME: temp
-        LOGGER.debug('Graph update took: %.4fs', time.monotonic()-b4)
+        with Timer("Graph update"):
+            self._graph.update(self._spectrum)  # FIXME: temp
 
         # Note: if we mark plot dirty and fire after_idle() event here, to earmark we should
         # update spectrum, we just might work around slow redraw: as long as the update plot
