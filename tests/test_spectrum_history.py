@@ -441,6 +441,40 @@ def test_indexed_reflects_post_eviction_indices():
     assert [(i, e.file_name) for i, e in h.indexed()] == [(0, "b"), (1, "c")]
 
 
+def test_repr_empty():
+    assert repr(SpectrumHistory(3)) == (
+        "SpectrumHistory(len=0, max_size=3, current=-1, overflow='grow', entries=[])"
+    )
+
+
+def test_repr_marks_current_and_locked():
+    h = SpectrumHistory(5, overflow="reject")
+    fill(h, "a", "B", "c")
+    h.current_index = 1
+    assert repr(h) == (
+        "SpectrumHistory(len=3, max_size=5, current=1, overflow='reject', "
+        "entries=['a', >'b'[L], 'c'])"
+    )
+
+
+def test_repr_truncates_to_newest_and_str_matches():
+    h = SpectrumHistory(100)
+    for i in range(25):
+        h.add(make(f"e{i}"))
+    r = repr(h)
+    assert r.startswith("SpectrumHistory(len=25,")
+    assert "entries=[..., 'e15'," in r
+    assert "'e14'" not in r
+    assert r.endswith(">'e24'])")
+    assert str(h) == r
+
+
+def test_repr_quotes_awkward_file_names():
+    h = SpectrumHistory(3)
+    h.add(make("a, b"))
+    assert "'a, b'" in repr(h)
+
+
 # ---- model-based randomized test --------------------------------------------
 
 

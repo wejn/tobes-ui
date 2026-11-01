@@ -30,6 +30,8 @@ class SpectrumHistory:
       indexing O(1), navigation O(1), set_locked O(1) amortized.
     """
 
+    _REPR_LIMIT = 10
+
     __slots__ = ("_entries", "_max_size", "_current", "_hint", "_on_evict", "_reject")
 
     def __init__(
@@ -57,6 +59,25 @@ class SpectrumHistory:
 
     def __iter__(self) -> Iterator[CapturedSpectrum]:
         return iter(self._entries)
+
+    def __repr__(self) -> str:
+        """Debug representation: '>' marks the current entry, [L] a locked one.
+
+        Lists at most the _REPR_LIMIT newest entries. O(min(n, limit)).
+        """
+        n = len(self._entries)
+        start = max(0, n - self._REPR_LIMIT)
+        parts = [
+            f"{'>' if i == self._current else ''}{e.file_name!r}{'[L]' if e.locked else ''}"
+            for i, e in enumerate(self._entries[start:], start)
+        ]
+        if start:
+            parts.insert(0, "...")
+        mode = "reject" if self._reject else "grow"
+        return (
+            f"SpectrumHistory(len={n}, max_size={self._max_size}, "
+            f"current={self._current}, overflow={mode!r}, entries=[{', '.join(parts)}])"
+        )
 
     def __getitem__(self, index):
         """Random access. An int returns the entry; a slice returns a new list."""
