@@ -75,5 +75,7 @@ if __name__ == "__main__":
         create_text_icon("ac", font, 48, "icons/auto_capture_large.png", 0, -0.1, 'darkgreen')
         create_text_icon("s", font, 24, "icons/snapshot.png", 0, -0.1, 'darkgoldenrod')
         create_text_icon("s", font, 48, "icons/snapshot_large.png", 0, -0.1, 'darkgoldenrod')
+        create_text_icon("L", font, 24, "icons/hist_live.png", 0, -0.1, 'darkgoldenrod')
+        create_text_icon("L", font, 48, "icons/hist_live_large.png", 0, -0.1, 'darkgoldenrod')
 
     main()

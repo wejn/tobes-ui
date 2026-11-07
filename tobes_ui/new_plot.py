@@ -33,6 +33,11 @@ from tobes_ui.ui_elements import (
         ClearButton,
         GraphTypeDropdown,
         GraphOptionsToggleButton,
+        HistoryBackButton,
+        HistoryEndButton,
+        HistoryForwardButton,
+        HistoryLastSpectrumButton,
+        HistoryStartButton,
         HistoryToggleButton,
         NameButton,
         OneShotButton,
@@ -64,6 +69,8 @@ class PlotGUI(CommonGUI):
                     self._auto_capture_history)
         if 'snap_button' in self._ui_elements:
             self._ui_elements.snap_button.disabled = self._auto_capture_history
+        if 'last_spectrum_button' in self._ui_elements:
+            self._ui_elements.last_spectrum_button.disabled = True
 
         self._history = SpectrumHistory(history_size)
         if initial_data:
@@ -132,6 +139,13 @@ class PlotGUI(CommonGUI):
         tool_groups = [
                 [NameButton, PlotSaveButton, RawSaveButton],
                 [HistoryToggleButton] + history_group,
+                [
+                    HistoryStartButton,
+                    HistoryBackButton,
+                    HistoryForwardButton,
+                    HistoryEndButton,
+                    ('last_spectrum_button', HistoryLastSpectrumButton),
+                ], # FIXME: these going to history pane, when ready
                 capture_group + [RemoveButton, ClearButton],  # FIXME: RemoveButton + ClearButton are going to hystory pane, when ready
                 [
                     ('graph_type_dropdown', GraphTypeDropdown),
@@ -378,6 +392,8 @@ class PlotGUI(CommonGUI):
             self._ui_elements.acquisition_label.config(text=spectrum.status)
         if 'integration_label' in self._ui_elements:
             self._ui_elements.integration_label.config(text=f'{spectrum.time} ms')
+        if 'last_spectrum_button' in self._ui_elements:
+            self._ui_elements.last_spectrum_button.disabled = False
 
         new_index = None  # None = live
         if self._auto_capture_history:
@@ -408,7 +424,7 @@ class PlotGUI(CommonGUI):
             return
 
         if self._showing_live:
-            label = f'live -/{len(self._history)}'
+            label = f'live (-)/{len(self._history)}'
         else:
             label = f'{self._history.current_index+1}/{len(self._history)}'
         self._ui_elements.history_label.config(text=label)
@@ -447,6 +463,63 @@ class PlotGUI(CommonGUI):
     def _on_capture_stop(self):
         """Event that runs when capture ist stopped in refresh loop."""
         self.action_set_refresh(self._refresh_type)  # Make sure the UI is consistent.
+
+    def action_history_move(self, relative=None, absolute=None):
+        """Move in history by relative amount or to absolute idx. If neither, then to live."""
+        if relative is None and absolute is None:
+            if self._spectrum is not None:
+                if not self._showing_live:
+                    self._update_graph_to(None)
+                return
+            LOGGER.debug('no spectrum, nothing to do')
+            return
+
+        if relative is not None and absolute is not None:
+            LOGGER.debug('bug: history move by both relative and absolute')
+
+        if relative == 0:
+            return # no-op (no delta)
+
+        # If showing live, then relative moves to last index
+        if self._showing_live and relative is not None:
+            idx = self._history.current_index
+            self._update_graph_to(idx)
+            return
+
+        cur = self._history.current_index
+        if relative is not None:
+            # Relative
+            target = cur+relative
+            direction_up = True if relative > 0 else False
+        else:
+            # Absolute
+            target = absolute if absolute >= 0 else len(self._history)+absolute
+            direction_up = True if absolute >= 0 else False
+            # d.u. could be also based on current index vs target, but that seems weirder
+
+        if target == cur:
+            return # no-op (same)
+
+        if not 0 <= target < len(self._history):
+            return # no-op (oob)
+
+        # Do the move
+        visible = self._history.indexed(predicate=lambda e: e.visible)
+        if direction_up:
+            new = next((i for (i, x) in visible if i >= target), None)
+            if new is None:
+                vis_idx = list([i for (i, x) in visible])
+                LOGGER.debug("no visible next: cur:%d, tgt:%d (up), vis:%s", cur, target, vis_idx)
+                return
+        else:
+            new = next((i for (i, x) in reversed(visible) if i <= target), None)
+            if new is None:
+                vis_idx = list([i for (i, x) in visible])
+                LOGGER.debug("no visible prev: cur:%d, tgt:%d (down), vis:%s", cur, target, vis_idx)
+                return
+
+        self._update_graph_to(new)
+
 
     def action_snapshot_current_spectrum(self):
         """Snapshot current spectrum as an entry in history."""
@@ -535,16 +608,25 @@ class PlotGUI(CommonGUI):
         if value == self._graph_type:
             return
 
-        # FIXME: proper implementation
+        # Clean up old
         if self._graph is not None:
             self._graph.destroy()
             self._graph = None
         self._ui_elements.plot_canvas.figure.axes[0].clear() # FIXME: maybe clear all axes etc?
         self._ui_elements.plot_canvas.figure.axes[0].set_aspect('auto')
+
+        # Set up new
+        spectrum = None
+        if self._showing_live:
+            spectrum = self._spectrum
+        else:
+            if len(self._history) > 0:
+                spectrum = self._history.current.spectrum # FIXME: not like this, Trinity (index+history)
+
         self._graph = graph_class_for_type(value)(
                         canvas=self._ui_elements.plot_canvas,
                         axis=None,
-                        spectrum=self._spectrum)  # FIXME: this isn't the spectrum sometimes
+                        spectrum=spectrum)
         self._graph_type = value
 
         # FIXME: disable xaxis_zoom for locus-based graphs (somehow)

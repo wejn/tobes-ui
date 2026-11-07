@@ -505,3 +505,94 @@ class SnapshotButton(Button):
             self._plot_window.action_snapshot_current_spectrum()
         else:
             LOGGER.debug("no-op (no window)")
+
+
+
+class HistoryBackButton(Button):
+    """Go back in history"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='hist_back',
+                         tooltip=('Go back in history\n(key: ?)'),  # FIXME: was ←, P
+                         key_shortcuts=[],  # FIXME
+                         on_change=self._action)
+        self._plot_window = plot_window
+
+    def _action(self):
+        if self._plot_window:
+            self._plot_window.action_history_move(relative=-1)
+        else:
+            LOGGER.debug("no-op (no window)")
+
+
+class HistoryForwardButton(Button):
+    """Go forward in history"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='hist_forward',
+                         tooltip=('Go forward in history\n(key: ?)'),  # FIXME: was →, N
+                         key_shortcuts=[],  # FIXME
+                         on_change=self._action)
+        self._plot_window = plot_window
+
+    def _action(self):
+        if self._plot_window:
+            self._plot_window.action_history_move(relative=1)
+        else:
+            LOGGER.debug("no-op (no window)")
+
+
+class HistoryStartButton(Button):
+    """Go to the start of history"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='hist_start',
+                         tooltip=('Go to the start of history\n(key: ?)'),  # FIXME: was Home, H
+                         key_shortcuts=[],  # FIXME
+                         on_change=self._action)
+        self._plot_window = plot_window
+
+    def _action(self):
+        if self._plot_window:
+            self._plot_window.action_history_move(absolute=0)
+        else:
+            LOGGER.debug("no-op (no window)")
+
+
+class HistoryEndButton(Button):
+    """Go to the end of history"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='hist_end',
+                         tooltip=('Go to the end of history\n(key: ?)'),  # FIXME: was End, E
+                         key_shortcuts=[],  # FIXME
+                         on_change=self._action)
+        self._plot_window = plot_window
+
+    def _action(self):
+        if self._plot_window:
+            self._plot_window.action_history_move(absolute=-1)
+        else:
+            LOGGER.debug("no-op (no window)")
+
+
+class HistoryLastSpectrumButton(Button):
+    """Go to the live spectrum"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='hist_live',
+                         tooltip=('Go to the last acquired spectrum\n(key: ?)'),  # FIXME
+                         key_shortcuts=[],  # FIXME
+                         on_change=self._action)
+        self._plot_window = plot_window
+
+    def _action(self):
+        if self._plot_window:
+            self._plot_window.action_history_move(relative=None, absolute=None)  # to live!
+        else:
+            LOGGER.debug("no-op (no window)")
