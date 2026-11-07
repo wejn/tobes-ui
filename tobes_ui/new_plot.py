@@ -27,6 +27,7 @@ from tobes_ui.spectrum_history import SpectrumHistory
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
         AppOptionsButton,
+        AutoCaptureToggleButton,
         CaptureOptionsToggleButton,
         CollapsiblePanedWindow,
         ClearButton,
@@ -41,6 +42,7 @@ from tobes_ui.ui_elements import (
         RefreshToggleButton,
         RemoveButton,
         Separator,
+        SnapshotButton,
 )
 
 
@@ -52,22 +54,32 @@ class PlotGUI(CommonGUI):
         if not initial_data:
             initial_data = []
 
+        self._showing_live = False  # Whether showing live (self._spectrum) on the graph
+
         super().__init__(root, spectrometer, "Plot window")
 
-        self._graph_type = None
-        self._graph = None
-        if 'graph_type_dropdown' in self._ui_elements:
-            self._ui_elements.graph_type_dropdown.set_active(graph_type)
-        self.action_set_graph_type(graph_type)
-
-        # FIXME: file_template & maybe more here
+        self._auto_capture_history = True  # Whether to capture each newly acq spectra into history
+        if 'auto_capture_button' in self._ui_elements:
+            self._ui_elements.auto_capture_button.set_state(
+                    self._auto_capture_history)
+        if 'snap_button' in self._ui_elements:
+            self._ui_elements.snap_button.disabled = self._auto_capture_history
 
         self._history = SpectrumHistory(history_size)
         if initial_data:
             for file, spectrum in initial_data.items():
                 self._history.add(self._captured_spectrum_for(file, spectrum))
-            # FIXME: Add contents to history panel?
             LOGGER.debug("Initial data: %s", self._history)
+            self._update_history_label()
+            # FIXME: Add contents to history panel (somehow)
+
+        self._graph_type : GraphType = None  # current GraphType in use
+        self._graph = None  # current tobes_ui.graphs.Graph in use
+        if 'graph_type_dropdown' in self._ui_elements:
+            self._ui_elements.graph_type_dropdown.set_active(graph_type)
+        self.action_set_graph_type(graph_type)
+
+        # FIXME: file_template & maybe more here
 
         if 'refresh_toggle_button' in self._ui_elements:
             self._ui_elements.refresh_toggle_button.set_state(
@@ -75,13 +87,13 @@ class PlotGUI(CommonGUI):
         self._set_refresh_type(
                 refresh_type if spectrometer else RefreshType.DISABLED)
 
-    def _captured_spectrum_for(self, file, spectrum):
+    def _captured_spectrum_for(self, file, spectrum, dirty=False, locked=True):
         return CapturedSpectrum(
             spectrum=spectrum,
             file_name=file,
-            dirty=False,
+            dirty=dirty,
             visible=True,
-            locked=True,
+            locked=locked,
         )
 
     def _setup_ui(self):
@@ -106,16 +118,21 @@ class PlotGUI(CommonGUI):
         frame = tk.Frame(parent)
 
         capture_group = []
+        history_group = []
         if self.refresh_type != RefreshType.DISABLED:
             capture_group = [
                     ('capture_options_toggle_button', CaptureOptionsToggleButton),
                     ('refresh_toggle_button', RefreshToggleButton),
                     OneShotButton,
             ]
+            history_group = [
+                    ('auto_capture_button', AutoCaptureToggleButton),
+                    ('snap_button', SnapshotButton),
+            ]
         tool_groups = [
                 [NameButton, PlotSaveButton, RawSaveButton],
-                [HistoryToggleButton],
-                capture_group + [RemoveButton, ClearButton],
+                [HistoryToggleButton] + history_group,
+                capture_group + [RemoveButton, ClearButton],  # FIXME: RemoveButton + ClearButton are going to hystory pane, when ready
                 [
                     ('graph_type_dropdown', GraphTypeDropdown),
                     ('graph_options_toggle_button', GraphOptionsToggleButton),
@@ -361,18 +378,40 @@ class PlotGUI(CommonGUI):
             self._ui_elements.acquisition_label.config(text=spectrum.status)
         if 'integration_label' in self._ui_elements:
             self._ui_elements.integration_label.config(text=f'{spectrum.time} ms')
-        # FIXME: if auto-snap enabled, add to history here.
-        if 'history_label' in self._ui_elements:
-            self._ui_elements.history_label.config(text='0/0+m')  # FIXME
-        #self._update_plot(spectrum=True)  # FIXME
 
-        with Timer("Graph update"):
-            self._graph.update(self._spectrum)  # FIXME: temp
+        new_index = None  # None = live
+        if self._auto_capture_history:
+            new_index = self._history.add(
+                    self._captured_spectrum_for(
+                        file=None, spectrum=spectrum, dirty=True, locked=False),
+                    select=False)
 
-        # Note: if we mark plot dirty and fire after_idle() event here, to earmark we should
-        # update spectrum, we just might work around slow redraw: as long as the update plot
-        # atomically clears the flag (could even be counter). Which would then help us not
-        # plot for each spectra (if there's backlog).
+        self._update_graph_to(new_index)
+
+    def _update_graph_to(self, history_index):
+        """Updates graph to given history index. If missing, then to live spectrum."""
+        if history_index is None:
+            self._showing_live = True
+            with Timer("Graph update (live)"):
+                self._graph.update(self._spectrum)  # FIXME: spectrum + history
+        else:
+            self._showing_live = False
+            self._history.current_index = history_index
+            current_item = self._history.current
+            with Timer(f"Graph update (cached@{history_index})"):
+                self._graph.update(current_item.spectrum)  # FIXME: index + history
+
+        self._update_history_label()
+
+    def _update_history_label(self):
+        if 'history_label' not in self._ui_elements:
+            return
+
+        if self._showing_live:
+            label = f'live -/{len(self._history)}'
+        else:
+            label = f'{self._history.current_index+1}/{len(self._history)}'
+        self._ui_elements.history_label.config(text=label)
 
     def _apply_capture_ctrl(self, data):
         """Applies capture control data to spectrometer"""
@@ -394,18 +433,44 @@ class PlotGUI(CommonGUI):
         LOGGER.debug(data)
         super()._apply_sampling_ctrl(data)
 
-        #self._update_plot(spectrum=True) # FIXME
+        if self._showing_live:
+            self._update_graph_to(None) # switch to updated live spectrum
 
     def _apply_smoothing_ctrl(self, data):
         """Applies Smoothing Control data"""
         LOGGER.debug(data)
         super()._apply_smoothing_ctrl(data)
 
-        #self._update_plot(spectrum=True) # FIXME
+        if self._showing_live:
+            self._update_graph_to(None) # switch to updated live spectrum
 
     def _on_capture_stop(self):
         """Event that runs when capture ist stopped in refresh loop."""
         self.action_set_refresh(self._refresh_type)  # Make sure the UI is consistent.
+
+    def action_snapshot_current_spectrum(self):
+        """Snapshot current spectrum as an entry in history."""
+        if self._auto_capture_history:
+            self._update_status('Auto capture is on, ignoring snapshot')
+            return
+
+        spectrum = self._spectrum
+        if spectrum is None:
+            self._update_status('No spectrum to snapshot, ignoring')
+            return
+
+        self._history.add(
+                self._captured_spectrum_for(
+                    file=None, spectrum=spectrum, dirty=True, locked=False),
+                select=False)
+        self._update_history_label()
+
+    def action_auto_capture_into_history(self, capture):
+        """Automatically capture newly acquired spectra into history."""
+
+        self._auto_capture_history = capture
+        if 'snap_button' in self._ui_elements:
+            self._ui_elements.snap_button.disabled = capture
 
     def action_show_history_panel(self, show):
         """Show/hide history panel."""
@@ -479,7 +544,7 @@ class PlotGUI(CommonGUI):
         self._graph = graph_class_for_type(value)(
                         canvas=self._ui_elements.plot_canvas,
                         axis=None,
-                        spectrum=self._spectrum)
+                        spectrum=self._spectrum)  # FIXME: this isn't the spectrum sometimes
         self._graph_type = value
 
         # FIXME: disable xaxis_zoom for locus-based graphs (somehow)

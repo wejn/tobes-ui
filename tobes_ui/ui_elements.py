@@ -73,6 +73,19 @@ class Button(ttk.Button):
         """Setter for on_change."""
         self._on_change = proc
 
+    @property
+    def disabled(self):
+        """Getter for disabled state."""
+        return self.instate(['disabled'])
+
+    @disabled.setter
+    def disabled(self, disabled):
+        """Setter for disabled state."""
+        if disabled:
+            self.state(["disabled"])
+        else:
+            self.state(["!disabled"])
+
 
 class ToggleButton(ttk.Checkbutton):
     """Image-labeled toggle button with tooltip, key shortcuts, and on_change function."""
@@ -124,6 +137,19 @@ class ToggleButton(ttk.Checkbutton):
     def on_change(self, proc):
         """Setter for on_change."""
         self._on_change = proc
+
+    @property
+    def disabled(self):
+        """Getter for disabled state."""
+        return self.instate(['disabled'])
+
+    @disabled.setter
+    def disabled(self, disabled):
+        """Setter for disabled state."""
+        if disabled:
+            self.state(["disabled"])
+        else:
+            self.state(["!disabled"])
 
 
 class CollapsiblePanedWindow(tk.PanedWindow):
@@ -439,5 +465,43 @@ class HistoryToggleButton(ToggleButton):
     def _action(self, value):
         if self._plot_window:
             self._plot_window.action_show_history_panel(value)
+        else:
+            LOGGER.debug("no-op (no window)")
+
+
+class AutoCaptureToggleButton(ToggleButton):
+    """Automatically capture newly acquired spectra into history toggle"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='auto_capture',
+                         tooltip='Capture each newly acquired spectra into history\n(key: ?)',  # FIXME
+                         key_shortcuts=[],  # FIXME
+                         on_change=self._action)
+        self._plot_window = plot_window
+
+    def _action(self, value):
+        if self._plot_window:
+            self._plot_window.action_auto_capture_into_history(value)
+        else:
+            LOGGER.debug("no-op (no window)")
+
+
+class SnapshotButton(Button):
+    """Snapshot the current live spectrum button"""
+
+    def __init__(self, parent, plot_window=None):
+        super().__init__(parent=parent,
+                         icon_name='snapshot',
+                         tooltip=('Snapshot the current live spectrum into history.\n'
+                                  'Available when auto capture is off.\n'
+                                  '(key: ?)'),  # FIXME
+                         key_shortcuts=[],  # FIXME
+                         on_change=self._action)
+        self._plot_window = plot_window
+
+    def _action(self):
+        if self._plot_window:
+            self._plot_window.action_snapshot_current_spectrum()
         else:
             LOGGER.debug("no-op (no window)")

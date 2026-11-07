@@ -71,5 +71,9 @@ if __name__ == "__main__":
         create_text_icon("ao", font, 48, "icons/app_opts_large.png", 0, -0.1, 'navy')
         create_text_icon("h", font, 24, "icons/history.png", 0, -0.1, 'crimson')
         create_text_icon("h", font, 48, "icons/history_large.png", 0, -0.1, 'crimson')
+        create_text_icon("ac", font, 24, "icons/auto_capture.png", 0, -0.1, 'darkgreen')
+        create_text_icon("ac", font, 48, "icons/auto_capture_large.png", 0, -0.1, 'darkgreen')
+        create_text_icon("s", font, 24, "icons/snapshot.png", 0, -0.1, 'darkgoldenrod')
+        create_text_icon("s", font, 48, "icons/snapshot_large.png", 0, -0.1, 'darkgoldenrod')
 
     main()
