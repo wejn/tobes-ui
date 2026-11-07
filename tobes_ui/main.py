@@ -352,7 +352,7 @@ def main():  # pylint: disable=too-many-locals
         print()
         sys.exit(0)
 
-    data = []
+    data = {}
     if argv.data:
         files = []
         for file_pattern in argv.data:
@@ -364,7 +364,7 @@ def main():  # pylint: disable=too-many-locals
                 files.extend([file_pattern])
         for filename in files:
             try:
-                data.append(Loader.load(filename))
+                data[filename] = Loader.load(filename)
             except (OSError, ValueError, json.decoder.JSONDecodeError) as exc:
                 print(f"File '{filename}' couldn't be parsed, skipping: {exc}")
 

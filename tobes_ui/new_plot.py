@@ -17,11 +17,13 @@ from tobes_ui.calibration.integration_control import IntegrationControl
 from tobes_ui.calibration.sampling_control import SamplingControl
 from tobes_ui.calibration.smoothing_control import SmoothingControl
 from tobes_ui.calibration.x_axis_zoom_control import XAxisZoomControl
+from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.common import Timer
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
+from tobes_ui.spectrum_history import SpectrumHistory
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
         AppOptionsButton,
@@ -58,14 +60,29 @@ class PlotGUI(CommonGUI):
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
 
-        # FIXME: file_template, history_size
-        # FIXME: more here.
+        # FIXME: file_template & maybe more here
+
+        self._history = SpectrumHistory(history_size)
+        if initial_data:
+            for file, spectrum in initial_data.items():
+                self._history.add(self._captured_spectrum_for(file, spectrum))
+            # FIXME: Add contents to history panel?
+            LOGGER.debug("Initial data: %s", self._history)
 
         if 'refresh_toggle_button' in self._ui_elements:
             self._ui_elements.refresh_toggle_button.set_state(
                     refresh_type == RefreshType.CONTINUOUS)
         self._set_refresh_type(
                 refresh_type if spectrometer else RefreshType.DISABLED)
+
+    def _captured_spectrum_for(self, file, spectrum):
+        return CapturedSpectrum(
+            spectrum=spectrum,
+            file_name=file,
+            dirty=False,
+            visible=True,
+            locked=True,
+        )
 
     def _setup_ui(self):
         self._root.grid_rowconfigure(0, weight=0)
@@ -186,7 +203,7 @@ class PlotGUI(CommonGUI):
         matplotlib.pyplot.rcParams.update({'figure.autolayout': True})
 
         fig = Figure()
-        axis = fig.add_subplot(111)
+        fig.add_subplot(111)  # ax
 
         canvas = FigureCanvasTkAgg(fig, parent)
 
@@ -487,7 +504,7 @@ if __name__ == "__main__":
         root = tk.Tk()
         PlotGUI(root,
                 spectrometer=spectrometer,
-                initial_data=[],
+                initial_data={},
                 graph_type=GraphType.LINE,
                 refresh_type=RefreshType.ONESHOT)
         root.mainloop()

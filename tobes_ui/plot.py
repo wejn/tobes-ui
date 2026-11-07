@@ -118,7 +118,7 @@ class RefreshableSpectralPlot:
 
         # Load 'em all up
         if initial_data:
-            for spectrum in initial_data:
+            for _file, spectrum in initial_data.items():
                 self.data = spectrum
 
     @property
@@ -173,8 +173,7 @@ class RefreshableSpectralPlot:
             return
         self._history.pop(self._history_index)
         self._history_yvals.pop(self._history_index)
-        if self._history_index > len(self._history) - 1:
-            self._history_index = len(self._history) - 1
+        self._history_index = min(len(self._history) - 1, self._history_index)
         if len(self._history_yvals) > 0:
             self._fixed_y_global = YAxisValues.from_list(self._history_yvals)
         else:
