@@ -1,4 +1,4 @@
-"""Matplotlib toolbar tools for the UI"""
+"""Matplotlib toolbar tools for the (old plot) UI"""
 
 import os
 from tkinter import simpledialog
