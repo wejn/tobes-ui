@@ -39,6 +39,7 @@ from tobes_ui.ui_elements import (
         HistoryLastSpectrumButton,
         HistoryStartButton,
         HistoryToggleButton,
+        HistoryTreeview,
         NameButton,
         OneShotButton,
         PlotSaveButton,
@@ -139,14 +140,7 @@ class PlotGUI(CommonGUI):
         tool_groups = [
                 [NameButton, PlotSaveButton, RawSaveButton],
                 [HistoryToggleButton] + history_group,
-                [
-                    HistoryStartButton,
-                    HistoryBackButton,
-                    HistoryForwardButton,
-                    HistoryEndButton,
-                    ('last_spectrum_button', HistoryLastSpectrumButton),
-                ], # FIXME: these going to history pane, when ready
-                capture_group + [RemoveButton, ClearButton],  # FIXME: RemoveButton + ClearButton are going to hystory pane, when ready
+                capture_group,
                 [
                     ('graph_type_dropdown', GraphTypeDropdown),
                     ('graph_options_toggle_button', GraphOptionsToggleButton),
@@ -154,11 +148,24 @@ class PlotGUI(CommonGUI):
                 [AppOptionsButton, PowerButton],
         ]
 
+        self._create_button_groups(frame, tool_groups)
+
+        # Extra key bindings...
+        self._root.bind('<F7>',
+                        lambda _e: self.action_switch_graph_type(prev=True))  # prev graph type
+        self._root.bind('<F8>',
+                        lambda _e: self.action_switch_graph_type(prev=False))  # next graph type
+
+        return frame
+
+    def _create_button_groups(self, frame, tool_groups, stretch_sep_last=True):
+        """Creates button groups within a given frame"""
+
         col = 0
 
         for gi, group in enumerate(tool_groups):
             if gi != 0:
-                if gi == len(tool_groups)-1:
+                if stretch_sep_last and gi == len(tool_groups)-1:
                     stretch_sep = tk.Frame(frame)
                     stretch_sep.grid(row=0, column=col, sticky='nsew')
                     frame.grid_columnconfigure(col, weight=1)
@@ -181,13 +188,6 @@ class PlotGUI(CommonGUI):
                 t.grid(row=0, column=col, padx=1, pady=1)
                 col += 1
 
-        # Extra key bindings...
-        self._root.bind('<F7>',
-                        lambda _e: self.action_switch_graph_type(prev=True))  # prev graph type
-        self._root.bind('<F8>',
-                        lambda _e: self.action_switch_graph_type(prev=False))  # next graph type
-
-        return frame
 
     def _setup_main_frame(self, parent):
         main_frame = CollapsiblePanedWindow(parent, orient="horizontal")
@@ -197,7 +197,7 @@ class PlotGUI(CommonGUI):
 
         uie.main_frame = main_frame
 
-        uie.history_frame = tk.Frame(main_frame, bg="lightblue", width=200)  # FIXME
+        uie.history_frame = self._setup_history_frame(main_frame)
 
         plot_and_opt_frame = CollapsiblePanedWindow(main_frame, orient="vertical")
         plot_and_opt_frame.grid(row=0, column=0, sticky="nsew")
@@ -212,6 +212,59 @@ class PlotGUI(CommonGUI):
         main_frame.set_main(plot_and_opt_frame)
 
         return main_frame
+
+    def _setup_history_frame(self, parent):
+        outer_frame = tk.Frame(parent)
+        # do NOT call grid(), this is managed by CollapsiblePanedWindow
+
+        outer_frame.grid_columnconfigure(0, weight=1)  # everything
+        outer_frame.grid_rowconfigure(1, weight=1)  # frame
+
+        top_vsep = Separator(outer_frame, orient="horizontal")
+        top_vsep.grid(row=0, column=0, sticky='ew')
+
+        frame = tk.Frame(outer_frame)
+        frame.grid(row=1, column=0, sticky='nsew')
+        frame.grid_columnconfigure(0, weight=1)  # everything
+        frame.grid_rowconfigure(2, weight=1)  # tree_frame
+
+        label = ttk.Label(frame, text="History")
+        label.grid(row=0, column=0, sticky="n", pady=5)
+
+        buttons = tk.Frame(frame)
+        buttons.grid(row=1, column=0, sticky="n")
+        buttons.grid_columnconfigure(0, weight=1)  # everything
+
+        tool_groups = [
+            [
+                HistoryStartButton,
+                HistoryBackButton,
+                HistoryForwardButton,
+                HistoryEndButton,
+            ],
+            [('last_spectrum_button', HistoryLastSpectrumButton)],
+            [RemoveButton, ClearButton],
+        ]
+
+        self._create_button_groups(buttons, tool_groups, stretch_sep_last=False)
+
+        tree_frame = tk.Frame(frame)
+        tree_frame.grid(row=2, column=0, sticky='nsew')
+        tree_frame.grid_rowconfigure(0, weight=1)  # tree
+        tree_frame.grid_columnconfigure(0, weight=1)  # tree
+
+        tree = HistoryTreeview(tree_frame, plot_window=self)
+
+        scrollbar = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=tree.yview)
+        self._ui_elements.history_table = tree.configure(yscrollcommand=scrollbar.set)
+
+        tree.grid(row=0, column=0, sticky="nsew")
+        scrollbar.grid(row=0, column=1, sticky="ns")
+
+        bot_vsep = Separator(outer_frame, orient="horizontal")
+        bot_vsep.grid(row=3, column=0, sticky='ew')
+
+        return outer_frame
 
     def _setup_plot_frame(self, parent):
         plot_frame = tk.Frame(parent)

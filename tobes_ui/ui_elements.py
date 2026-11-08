@@ -2,6 +2,7 @@
 
 # pylint: disable=too-many-ancestors
 
+from dataclasses import dataclass
 import os
 
 import tkinter as tk
@@ -597,3 +598,36 @@ class HistoryLastSpectrumButton(Button):
             self._plot_window.action_history_move(relative=None, absolute=None)  # to live!
         else:
             LOGGER.debug("no-op (no window)")
+
+
+@dataclass
+class HistoryColumn:
+    """Holds config for columns of HistoryTreeview"""
+    text: str
+    width: int
+    stretch: bool
+
+
+class HistoryTreeview(ttk.Treeview):
+    """Implements Treeview for SpectrumHistory"""
+
+    HISTORY_COLUMNS = {
+        'visible': HistoryColumn(text='V', width=30, stretch=False),
+        'locked': HistoryColumn(text='L', width=30, stretch=False),
+        'dirty': HistoryColumn(text='D', width=30, stretch=False),
+        'name': HistoryColumn(text='Name', width=120, stretch=True),
+    }
+
+    def __init__(self, parent, plot_window=None, **kwargs):
+        self._plot_window = plot_window
+
+        super().__init__(
+                parent,
+                columns=list(self.HISTORY_COLUMNS.keys()),
+                show="headings",
+                **kwargs
+        )
+
+        for col, config in self.HISTORY_COLUMNS.items():
+            self.heading(col, text=config.text)
+            self.column(col, width=config.width, anchor='e', stretch=config.stretch)
