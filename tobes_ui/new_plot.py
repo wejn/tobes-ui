@@ -181,6 +181,12 @@ class PlotGUI(CommonGUI):
                 t.grid(row=0, column=col, padx=1, pady=1)
                 col += 1
 
+        # Extra key bindings...
+        self._root.bind('<F7>',
+                        lambda _e: self.action_switch_graph_type(prev=True))  # prev graph type
+        self._root.bind('<F8>',
+                        lambda _e: self.action_switch_graph_type(prev=False))  # next graph type
+
         return frame
 
     def _setup_main_frame(self, parent):
@@ -601,6 +607,27 @@ class PlotGUI(CommonGUI):
             self._ui_elements.refresh_toggle_button.set_state(
                     value == RefreshType.CONTINUOUS)
         self._set_refresh_type(value)
+
+    def action_switch_graph_type(self, prev):
+        LOGGER.debug("%s", prev)
+
+        min_val = min(e.value for e in GraphType)
+        max_val = max(e.value for e in GraphType)
+        cur = self._graph_type.value
+
+        graph_type = None
+        if prev and min_val < cur:
+            graph_type = GraphType(cur - 1)
+
+        if not prev and cur < max_val:
+            graph_type = GraphType(cur + 1)
+
+        if not graph_type:
+            return  # no-op: can't move either way
+
+        if 'graph_type_dropdown' in self._ui_elements:
+            self._ui_elements.graph_type_dropdown.set_active(graph_type)
+        self.action_set_graph_type(graph_type)
 
     def action_set_graph_type(self, value : GraphType):
         """Set graph type"""

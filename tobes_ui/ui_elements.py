@@ -227,8 +227,8 @@ class NameButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='name',
-                         tooltip='Name the current spectrum data\n(key: Enter, A)',
-                         key_shortcuts=['a', 'A', '<Return>'],
+                         tooltip='Name the current spectrum data\n(key: Ctrl+Enter)',
+                         key_shortcuts=['<Control-Return>'],
                          on_change=lambda: print("Name button"))  # FIXME
         self._plot_window = plot_window
 
@@ -239,8 +239,8 @@ class PlotSaveButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='plot_save',
-                         tooltip='Save plot data as png\n(key: S)',
-                         key_shortcuts=['s', 'S'],
+                         tooltip='Save plot data as png\n(key: Ctrl+E)',
+                         key_shortcuts=['<Control-e>', '<Control-E>'],
                          on_change=lambda: print("Plot save button"))  # FIXME
         self._plot_window = plot_window
 
@@ -251,8 +251,8 @@ class RawSaveButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='raw_save',
-                         tooltip='Save raw data as json\n(key: D)',
-                         key_shortcuts=['d', 'D'],
+                         tooltip='Save raw data as json\n(keys: Ctrl+S, F2)',
+                         key_shortcuts=['<Control-s>', '<Control-S>', '<F2>'],
                          on_change=lambda: print("Raw save button"))  # FIXME
         self._plot_window = plot_window
 
@@ -281,8 +281,8 @@ class CaptureOptionsToggleButton(ToggleButton):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='capture_opts',
-                         tooltip='Capture options\n(keys: ?, ?)',  # FIXME
-                         key_shortcuts=[],  # FIXME
+                         tooltip='Capture options\n(key: Ctrl+C)',
+                         key_shortcuts=['<Control-c>', '<Control-C>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
@@ -299,8 +299,8 @@ class OneShotButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='oneshot',
-                         tooltip='One good acquisition\n(keys: 1, O)',
-                         key_shortcuts=['1', 'o', 'O'],
+                         tooltip='One good acquisition\n(keys: F5, Ctrl+G)',
+                         key_shortcuts=['<F5>', '<Control-g>', '<Control-G>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
@@ -317,8 +317,8 @@ class RefreshToggleButton(ToggleButton):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='refresh',
-                         tooltip='Keep refreshing data\n(key: R)',
-                         key_shortcuts=['r', 'R'],
+                         tooltip='Keep refreshing data\n(key: Ctrl+R)',
+                         key_shortcuts=['<Control-r>', '<Control-R>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
@@ -336,8 +336,8 @@ class RemoveButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='remove',
-                         tooltip='Remove the current spectrum data\n(key: delete, X)',
-                         key_shortcuts=['<Delete>', 'x', 'X'],
+                         tooltip='Remove the current spectrum data\n(key: Ctrl+Delete, Ctrl+X)',
+                         key_shortcuts=['<Control-Delete>', '<Control-x>', '<Control-X>'],
                          on_change=lambda: print("Delete current spectrum"))  # FIXME
         self._plot_window = plot_window
 
@@ -348,8 +348,8 @@ class ClearButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='clear',
-                         tooltip='Clear all spectrum data\n(key: -)',
-                         key_shortcuts=['-', '_'],
+                         tooltip='Clear all spectrum data\n(key: Ctrl+F12)',
+                         key_shortcuts=['<Control-F12>'],
                          on_change=lambda: print("Clear all spectra"))  # FIXME
         self._plot_window = plot_window
 
@@ -357,47 +357,48 @@ class ClearButton(Button):
 class GraphTypeDropdown(IconDropdown):
     """Graph type dropdown"""
 
+    # FTR: F7+F8 are assigned in new_plot.py as prev/next graph type
     GRAPHS = [
             {'name': 'Line graph',
              'icon': lambda: _load_icon('line_graph'),
-             'tooltip': 'Line graph\n(keys: Q, L)',
-             'key_shortcuts': ['Q', 'q', 'L', 'l'],
+             'tooltip': 'Line graph\n(key: Ctrl+1)',
+             'key_shortcuts': ['<Control-1>'],
              'graph_key': GraphType.LINE,
             },
             {'name': 'Spectrum',
              'icon': lambda: _load_icon('spectrum_graph'),
-             'tooltip': 'Spectrum graph\n(key: C)',
-             'key_shortcuts': ['C', 'c'],
+             'tooltip': 'Spectrum graph\n(key: Ctrl+2)',
+             'key_shortcuts': ['<Control-2>'],
              'graph_key': GraphType.SPECTRUM,
             },
             {'name': 'CIE1931',
              'icon': lambda: _load_icon('cie1931_graph'),
-             'tooltip': 'CIE1931 locus graph\n(key: 3)',
-             'key_shortcuts': ['3'],
+             'tooltip': 'CIE1931 locus graph\n(key: Ctrl+3)',
+             'key_shortcuts': ['<Control-3>'],
              'graph_key': GraphType.CIE1931,
             },
             {'name': 'CIE1960UCS',
              'icon': lambda: _load_icon('cie1960ucs_graph'),
-             'tooltip': 'CIE1960UCS locus graph\n(key: 6)',
-             'key_shortcuts': ['6'],
+             'tooltip': 'CIE1960UCS locus graph\n(key: Ctrl+6)',
+             'key_shortcuts': ['<Control-6>'],
              'graph_key': GraphType.CIE1960UCS,
             },
             {'name': 'CIE1976UCS',
              'icon': lambda: _load_icon('cie1976ucs_graph'),
-             'tooltip': 'CIE1976UCS locus graph\n(key: 7)',
-             'key_shortcuts': ['7'],
+             'tooltip': 'CIE1976UCS locus graph\n(key: Ctrl+7)',
+             'key_shortcuts': ['<Control-7>'],
              'graph_key': GraphType.CIE1976UCS,
             },
             {'name': 'TM30',
              'icon': lambda: _load_icon('tm30_graph'),
-             'tooltip': 'TM30 graph\n(key: T)',
-             'key_shortcuts': ['t', 'T'],
+             'tooltip': 'TM30 graph\n(key: Ctrl+8)',
+             'key_shortcuts': ['<Control-8>'],
              'graph_key': GraphType.TM30,
             },
             {'name': 'Overlay',
              'icon': lambda: _load_icon('overlay_graph'),
-             'tooltip': 'Overlay graph\n(key: V)',
-             'key_shortcuts': ['v', 'V'],
+             'tooltip': 'Overlay graph\n(keys: Ctrl+9, F11)',
+             'key_shortcuts': ['<Control-9>', '<F11>'],
              'graph_key': GraphType.OVERLAY,
             }
     ]
@@ -427,8 +428,8 @@ class GraphOptionsToggleButton(ToggleButton):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='graph_opts',
-                         tooltip='Graph options\n(keys: ?, ?)',  # FIXME
-                         key_shortcuts=[],  # FIXME
+                         tooltip='Graph options\n(key: F4)',
+                         key_shortcuts=['<F4>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
@@ -445,8 +446,8 @@ class AppOptionsButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='app_opts',
-                         tooltip='Application options\n(keys: ?, ?)',  # FIXME
-                         key_shortcuts=[],  # FIXME
+                         tooltip='Application options\n(key: F10)',
+                         key_shortcuts=['<F10>'],
                          on_change=lambda: print("AppOptions button"))  # FIXME
         self._plot_window = plot_window
 
@@ -457,8 +458,8 @@ class HistoryToggleButton(ToggleButton):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='history',
-                         tooltip='Show history panel\n(key: ?)',  # FIXME
-                         key_shortcuts=[],  # FIXME
+                         tooltip='Show history panel\n(keys: F6, Ctrl+H)',
+                         key_shortcuts=['<F6>', '<Control-h>', '<Control-H>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
@@ -475,8 +476,8 @@ class AutoCaptureToggleButton(ToggleButton):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='auto_capture',
-                         tooltip='Capture each newly acquired spectra into history\n(key: ?)',  # FIXME
-                         key_shortcuts=[],  # FIXME
+                         tooltip='Capture each newly acquired spectra into history\n(key: F9)',
+                         key_shortcuts=['<F9>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
@@ -495,8 +496,8 @@ class SnapshotButton(Button):
                          icon_name='snapshot',
                          tooltip=('Snapshot the current live spectrum into history.\n'
                                   'Available when auto capture is off.\n'
-                                  '(key: ?)'),  # FIXME
-                         key_shortcuts=[],  # FIXME
+                                  '(key: F3)'),
+                         key_shortcuts=['<F3>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
@@ -514,8 +515,8 @@ class HistoryBackButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='hist_back',
-                         tooltip=('Go back in history\n(key: ?)'),  # FIXME: was ←, P
-                         key_shortcuts=[],  # FIXME
+                         tooltip=('Go back in history\n(keys: Ctrl+Left (←), Ctrl+PgUp)'),
+                         key_shortcuts=['<Control-Left>', '<Control-Prior>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
@@ -532,8 +533,8 @@ class HistoryForwardButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='hist_forward',
-                         tooltip=('Go forward in history\n(key: ?)'),  # FIXME: was →, N
-                         key_shortcuts=[],  # FIXME
+                         tooltip=('Go forward in history\n(keys: Ctrl+Right (→), Ctrl+PgDn)'),
+                         key_shortcuts=['<Control-Right>', '<Control-Next>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
@@ -550,8 +551,8 @@ class HistoryStartButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='hist_start',
-                         tooltip=('Go to the start of history\n(key: ?)'),  # FIXME: was Home, H
-                         key_shortcuts=[],  # FIXME
+                         tooltip=('Go to the start of history\n(keys: Ctrl+Up (↑), Ctrl+Home)'),
+                         key_shortcuts=['<Control-Up>', '<Control-Home>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
@@ -568,8 +569,8 @@ class HistoryEndButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='hist_end',
-                         tooltip=('Go to the end of history\n(key: ?)'),  # FIXME: was End, E
-                         key_shortcuts=[],  # FIXME
+                         tooltip=('Go to the end of history\n(keys: Ctrl+Down (↓), Ctrl+End)'),
+                         key_shortcuts=['<Control-Down>', '<Control-End>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
@@ -586,8 +587,8 @@ class HistoryLastSpectrumButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='hist_live',
-                         tooltip=('Go to the last acquired spectrum\n(key: ?)'),  # FIXME
-                         key_shortcuts=[],  # FIXME
+                         tooltip=('Go to the last acquired spectrum\n(key: Ctrl+L)'),
+                         key_shortcuts=['<Control-l>', '<Control-L>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
