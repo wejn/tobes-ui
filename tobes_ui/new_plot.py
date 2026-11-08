@@ -709,7 +709,7 @@ class PlotGUI(CommonGUI):
                         spectrum=spectrum)
         self._graph_type = value
 
-        # FIXME: disable xaxis_zoom for locus-based graphs (somehow)
+        # FIXME: disable xaxis_zoom for locus-based graphs (somehow, possibly by checking class constant)
         # FIXME: reset zoom controller between switches?
 
 
