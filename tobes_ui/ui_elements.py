@@ -618,8 +618,9 @@ class HistoryTreeview(ttk.Treeview):
         'name': HistoryColumn(text='Name', width=120, stretch=True),
     }
 
-    def __init__(self, parent, plot_window=None, **kwargs):
+    def __init__(self, parent, plot_window=None, container=None, **kwargs):
         self._plot_window = plot_window
+        self._container = container
 
         super().__init__(
                 parent,
@@ -631,3 +632,46 @@ class HistoryTreeview(ttk.Treeview):
         for col, config in self.HISTORY_COLUMNS.items():
             self.heading(col, text=config.text)
             self.column(col, width=config.width, anchor='e', stretch=config.stretch)
+
+    def handle_eviction(self, entry):
+        """Handle eviction callback from container (so we can remove evicted entry)"""
+        LOGGER.debug("%s", id(entry))
+        # FIXME: implement entry (CapturedSpectrum) removal from the treeview
+
+    @property
+    def container(self):
+        """Container getter"""
+        return self._container
+
+    @container.setter
+    def container(self, container):
+        """Container setter"""
+        LOGGER.debug("%s", container)
+        self._container = container
+
+    def sync_add(self, index):
+        """Synchronize index added to container into the treeview"""
+        LOGGER.debug("%d", index)
+        # FIXME: implement. remember: also sync current idx.
+
+    def sync_index(self):
+        """Synchronize current index change from container to treeview"""
+        LOGGER.debug("")
+        # FIXME: implement
+
+    # FIXME: missing: sync_delete handler (prolly index based)
+
+    # XXX: Breadcrumbs: for different styles look at:
+    #   tree.tag_configure("highlight", font=bold_font, foreground="red", background="lightyellow")
+    #   tree.item(item_id, tags=("highlight",))
+    # (font is probably bad idea, but color is fine)
+    #
+    # tooltip probably needs <Motion> and <Leave> bindings
+    #
+    # Tracking the items should probably have list_id-to-object and object-to-list_id mappings
+    # (one for evict, the other for delete/add)
+    #
+    # <Double-1>, <Delete>, <KeyPress-Delete> are the trad handlers on pixel table in WLC
+    #
+    # Also, maybe it's tenable to redraw the entire table each time? WLC does it. But it's
+    # terrible, so avoid if you can.

@@ -73,13 +73,19 @@ class PlotGUI(CommonGUI):
         if 'last_spectrum_button' in self._ui_elements:
             self._ui_elements.last_spectrum_button.disabled = True
 
-        self._history = SpectrumHistory(history_size)
+        evict_handler = None
+        if 'history_table' in self._ui_elements:
+            evict_handler = self._ui_elements.history_table.handle_eviction
+
+        self._history = SpectrumHistory(history_size, on_evict=evict_handler)
+
+        if 'history_table' in self._ui_elements:
+            self._ui_elements.history_table.container = self._history
+
         if initial_data:
             for file, spectrum in initial_data.items():
-                self._history.add(self._captured_spectrum_for(file, spectrum))
+                self._add_to_history(self._captured_spectrum_for(file, spectrum))
             LOGGER.debug("Initial data: %s", self._history)
-            self._update_history_label()
-            # FIXME: Add contents to history panel (somehow)
 
         self._graph_type : GraphType = None  # current GraphType in use
         self._graph = None  # current tobes_ui.graphs.Graph in use
@@ -103,6 +109,20 @@ class PlotGUI(CommonGUI):
             visible=True,
             locked=locked,
         )
+
+    def _add_to_history(self, item, select=True):
+        """Add item to history (and update history table).
+
+        Returns the index.
+        """
+        idx = self._history.add(item, select=select)
+
+        if 'history_table' in self._ui_elements:
+            self._ui_elements.history_table.sync_add(idx)
+
+        self._update_history_label()
+
+        return idx
 
     def _setup_ui(self):
         self._root.grid_rowconfigure(0, weight=0)
@@ -256,7 +276,9 @@ class PlotGUI(CommonGUI):
         tree = HistoryTreeview(tree_frame, plot_window=self)
 
         scrollbar = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=tree.yview)
-        self._ui_elements.history_table = tree.configure(yscrollcommand=scrollbar.set)
+        tree.configure(yscrollcommand=scrollbar.set)
+
+        self._ui_elements.history_table = tree
 
         tree.grid(row=0, column=0, sticky="nsew")
         scrollbar.grid(row=0, column=1, sticky="ns")
@@ -456,7 +478,7 @@ class PlotGUI(CommonGUI):
 
         new_index = None  # None = live
         if self._auto_capture_history:
-            new_index = self._history.add(
+            new_index = self._add_to_history(
                     self._captured_spectrum_for(
                         file=None, spectrum=spectrum, dirty=True, locked=False),
                     select=False)
@@ -472,6 +494,8 @@ class PlotGUI(CommonGUI):
         else:
             self._showing_live = False
             self._history.current_index = history_index
+            if 'history_table' in self._ui_elements:
+                self._ui_elements.history_table.sync_index()
             current_item = self._history.current
             with Timer(f"Graph update (cached@{history_index})"):
                 self._graph.update(current_item.spectrum)  # FIXME: index + history
@@ -591,11 +615,10 @@ class PlotGUI(CommonGUI):
             self._update_status('No spectrum to snapshot, ignoring')
             return
 
-        self._history.add(
+        self._add_to_history(
                 self._captured_spectrum_for(
                     file=None, spectrum=spectrum, dirty=True, locked=False),
                 select=False)
-        self._update_history_label()
 
     def action_auto_capture_into_history(self, capture):
         """Automatically capture newly acquired spectra into history."""
