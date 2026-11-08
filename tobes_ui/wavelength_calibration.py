@@ -66,13 +66,6 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         self._root.grid_rowconfigure(0, weight=1)
         self._root.grid_columnconfigure(0, weight=1)
 
-        # tweak rowheight of Treeviews
-        font = tk.font.nametofont('TkDefaultFont')
-        metrics = font.metrics()
-        if 'linespace' in metrics:
-            style = ttk.Style(self._root)
-            style.configure('Treeview', font=font, rowheight=int(metrics['linespace']))
-
         paned_window = tk.PanedWindow(self._root, orient=tk.HORIZONTAL, sashrelief=tk.RAISED)
         paned_window.grid(row=0, column=0, sticky='nsew')
 

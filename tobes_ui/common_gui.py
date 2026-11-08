@@ -5,6 +5,8 @@ import queue
 import pprint # pylint: disable=unused-import
 import threading
 import time
+import tkinter as tk
+from tkinter import ttk
 
 import matplotlib.pyplot as plt
 
@@ -43,6 +45,8 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
 
         self._ui_elements = AttrDict()  # all the different UI elements we need access to
 
+        self._pre_setup_ui()
+
         self._setup_ui()
 
         # Kick off event Q processing...
@@ -50,12 +54,26 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
 
         self._update_status('Ready.')
 
+
+    def _pre_setup_ui(self):
+        """Method that runs prior UI setup, to setup styles, etc.
+
+        Feel free to override, but consider calling super() if you do.
+        """
+
+        # tweak rowheight of Treeviews
+        font = tk.font.nametofont('TkDefaultFont')
+        metrics = font.metrics()
+        if 'linespace' in metrics:
+            style = ttk.Style(self._root)
+            style.configure('Treeview', font=font, rowheight=int(metrics['linespace']))
+
     @abstractmethod
     def _setup_ui(self):
         """Setup UI, inserting elements into self._ui_elements as needed."""
         # Use self._root, insert addressable elements into self._ui_elements
 
-    def _process_spectrum(self, spectrum, usable):
+    def _process_spectrum(self, spectrum, usable):  # pylint: disable=unused-argument
         """Processes captured spectrum, runs in main thread.
 
         Extend (subclass) this to process retrieved spectrum, in any way you see fit.
@@ -175,7 +193,7 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
         # Explicitly close _all_ matplot windows (if any).
         try:
             plt.close('all')
-        except Exception:
+        except Exception:  # pylint: disable=broad-exception-caught
             pass
 
         self._root.destroy()
