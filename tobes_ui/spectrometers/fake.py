@@ -125,8 +125,8 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
                 device_type=self.__class__,
                 device_id=self.device_id,
                 wavelength_range=self.wavelength_range,
-                exposure_mode=self.exposure_mode,
-                time=self.exposure_time)
+                exposure_mode=self._props.exposure_mode,
+                time=self._props.exposure_time)
 
     def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
         """Stream spectral data to the where_to callback, until told to stop"""
