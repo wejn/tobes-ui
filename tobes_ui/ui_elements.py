@@ -2,6 +2,7 @@
 
 # pylint: disable=too-many-ancestors
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import os
 
@@ -11,6 +12,7 @@ from tkinter import ttk
 from tobes_ui.calibration.common import ToolTip
 from tobes_ui.icon_dropdown import IconDropdown
 from tobes_ui.logger import LOGGER
+from tobes_ui.spectrum_history import SpectrumHistory
 from tobes_ui.types import GraphType, RefreshType
 
 def _load_icon(name):
@@ -606,21 +608,30 @@ class HistoryColumn:
     text: str
     width: int
     stretch: bool
+    reader: Callable[[SpectrumHistory, int], str]
 
+
+def _bool_symbol(val : bool) -> str:
+    """Converts bool to symbol."""
+    return '✓' if val else '✗'
 
 class HistoryTreeview(ttk.Treeview):
     """Implements Treeview for SpectrumHistory"""
 
     HISTORY_COLUMNS = {
-        'visible': HistoryColumn(text='V', width=30, stretch=False),
-        'locked': HistoryColumn(text='L', width=30, stretch=False),
-        'dirty': HistoryColumn(text='D', width=30, stretch=False),
-        'name': HistoryColumn(text='Name', width=120, stretch=True),
+        'visible': HistoryColumn(text='V', width=24, stretch=False, reader=lambda e: _bool_symbol(e.visible)),
+        'locked': HistoryColumn(text='L', width=24, stretch=False, reader=lambda e: _bool_symbol(e.locked)),
+        'dirty': HistoryColumn(text='D', width=24, stretch=False, reader=lambda e: _bool_symbol(e.dirty)),
+        'name': HistoryColumn(text='Name', width=120, stretch=True, reader=lambda e: str(e.spectrum.graph_title())),
     }
+
+    CURRENT_TAG = 'current'
 
     def __init__(self, parent, plot_window=None, container=None, **kwargs):
         self._plot_window = plot_window
         self._container = container
+        self._current_iid = None  # currently active iid in the treeview
+        self._uid_to_iid = {}  # unique id to insertion index
 
         super().__init__(
                 parent,
@@ -631,12 +642,32 @@ class HistoryTreeview(ttk.Treeview):
 
         for col, config in self.HISTORY_COLUMNS.items():
             self.heading(col, text=config.text)
-            self.column(col, width=config.width, anchor='e', stretch=config.stretch)
+            self.column(col, width=config.width, anchor='w', stretch=config.stretch)
+
+        # setup bold font for current entry
+        style = ttk.Style()
+        default_font = tk.font.nametofont(style.lookup('Treeview', 'font'))
+        bold_font = default_font.copy()
+        bold_font.configure(weight='bold')
+        self.tag_configure(self.CURRENT_TAG, font=bold_font, background='lightgray')
 
     def handle_eviction(self, entry):
         """Handle eviction callback from container (so we can remove evicted entry)"""
-        LOGGER.debug("%s", id(entry))
-        # FIXME: implement entry (CapturedSpectrum) removal from the treeview
+        if id(entry) not in self._uid_to_iid:
+            LOGGER.debug('no uid to iid: %d', id(entry))
+            self._full_item_refresh()
+            return
+
+        iid = self._uid_to_iid[id(entry)]
+
+        if not self.exists(iid):
+            LOGGER.debug('no iid present: %d', iid)
+            self._full_item_refresh()
+            return
+
+        self.delete(iid)
+        self._uid_to_iid.pop(id(entry), None)
+        LOGGER.debug('removed %d / %s', id(entry), iid)
 
     @property
     def container(self):
@@ -649,29 +680,120 @@ class HistoryTreeview(ttk.Treeview):
         LOGGER.debug("%s", container)
         self._container = container
 
+    def _values_for(self, item):
+        """Give treeview values for given item"""
+        if self._container is None:
+            LOGGER.debug('container not set, abort')
+            return []
+
+        values = []
+        for col, config in self.HISTORY_COLUMNS.items():
+            values.append(config.reader(item))
+        return values
+
+    def _append(self, row, index):
+        """Append given row to treeview, earmarked as index"""
+        iid=self.insert('', 'end', values=self._values_for(row))
+        LOGGER.debug("item: %d (%s) -> %s", index, id(row), iid)
+        self._uid_to_iid[id(row)] = iid
+
+    def _full_item_refresh(self):
+        """Does full item refresh of the Treeview from container."""
+        if self._container is None:
+            LOGGER.debug('container not set, abort')
+            return
+
+        self.delete(*self.get_children())
+        self._current_iid = None
+        self._uid_to_iid = {}
+
+        for index in range(0, len(self._container)):
+            row = self._container[index]
+            self._append(self._container[index], index)
+        self._index_refresh()
+
     def sync_add(self, index):
         """Synchronize index added to container into the treeview"""
-        LOGGER.debug("%d", index)
-        # FIXME: implement. remember: also sync current idx.
+        cur = self.get_children()
+        if len(cur) == index:
+            self._append(self._container[index], index)
+            self._index_refresh()
+            return
+        LOGGER.debug("current len != index, forcing full refresh")
+        self._full_item_refresh()
+
+    def _full_index_refresh(self):
+        """Does full index refresh cos something went wrong"""
+        index = self._container.current_index
+        if index is None:
+            LOGGER.debug('no current index, bye')
+            return
+        iid = self._uid_to_iid.get(id(self._container[index]), None)
+        if iid is None:
+            LOGGER.debug('no iid for current index %d, bye', index)
+            return
+        for child in self.get_children():
+            if iid == child:
+                LOGGER.debug('current is: %s', iid)
+                self.item(child, tags=(self.CURRENT_TAG))
+            else:
+                self.item(child, tags=())
+
+    def _index_refresh(self, index=None):
+        """Synchronize current index from container to treeview"""
+        if index is None:
+            if self._container is None:
+                LOGGER.debug('container not set, abort')
+                return
+            index = self._container.current_index
+
+        new_iid = self._uid_to_iid.get(id(self._container[index]), None)
+        if new_iid is None:
+            LOGGER.debug('new iid for %d is null, full refresh', index)
+            self._full_index_refresh()
+            return
+
+        if self._current_iid is not None:
+            ci = self._current_iid
+            if ci == new_iid:
+                return  # no-op: same id
+
+            if (self.exists(ci) and self.CURRENT_TAG in self.item(ci, "tags")):
+                self.item(ci, tags=())
+                self._current_iid = None
+            else:
+                LOGGER.debug('current index invalid, forcing full idx refresh')
+                self._full_index_refresh()
+                return
+
+        if new_iid is not None and self.exists(new_iid):
+            self._current_iid = new_iid
+            self.item(new_iid, tags=(self.CURRENT_TAG))
+            return
+
+        LOGGER.debug('new_iid %s not present, forcing full idx refresh', new_iid)
+        self._full_index_refresh()
 
     def sync_index(self):
         """Synchronize current index change from container to treeview"""
-        LOGGER.debug("")
-        # FIXME: implement
+        self._index_refresh()
+
+    def clear_index(self):
+        """Clear current index (if any) on treeview"""
+        if self._current_iid is not None:
+            ci = self._current_iid
+            if (self.exists(ci) and self.CURRENT_TAG in self.item(ci, "tags")):
+                self.item(ci, tags=())
+                self._current_iid = None
+                return
+        for child in self.get_children():
+            self.item(child, tags=())
+        self._current_iid = None
 
     # FIXME: missing: sync_delete handler (prolly index based)
 
-    # XXX: Breadcrumbs: for different styles look at:
-    #   tree.tag_configure("highlight", font=bold_font, foreground="red", background="lightyellow")
-    #   tree.item(item_id, tags=("highlight",))
-    # (font is probably bad idea, but color is fine)
+    # XXX: Breadcrumbs:
     #
     # tooltip probably needs <Motion> and <Leave> bindings
     #
-    # Tracking the items should probably have list_id-to-object and object-to-list_id mappings
-    # (one for evict, the other for delete/add)
-    #
     # <Double-1>, <Delete>, <KeyPress-Delete> are the trad handlers on pixel table in WLC
-    #
-    # Also, maybe it's tenable to redraw the entire table each time? WLC does it. But it's
-    # terrible, so avoid if you can.

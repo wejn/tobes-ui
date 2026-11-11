@@ -489,6 +489,8 @@ class PlotGUI(CommonGUI):
         """Updates graph to given history index. If missing, then to live spectrum."""
         if history_index is None:
             self._showing_live = True
+            if 'history_table' in self._ui_elements:
+                self._ui_elements.history_table.clear_index()
             with Timer("Graph update (live)"):
                 self._graph.update(self._spectrum)  # FIXME: spectrum + history
         else:

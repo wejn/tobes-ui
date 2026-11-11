@@ -71,12 +71,6 @@ class Graph(ABC):
     def destroy(self):
         """Clean-up on the way out."""
 
-    def _graph_title(self, spectrum, spd):
-        """Return title for the graph given spectrum and spd."""
-        if spectrum is not None and spectrum.name:
-            return f'{spectrum.name} ({spd.name})'
-        return spd.name
-
 
 class GraphLine(Graph):
     """Line graph, the most basic of them all."""
@@ -103,7 +97,7 @@ class GraphLine(Graph):
 
         self._line.set_data(list(spd.wavelengths), list(spd.values))
         self._axis.set_ylabel(spectrum.y_axis)
-        self._axis.set_title(self._graph_title(spectrum, spd))
+        self._axis.set_title(spectrum.graph_title())
 
         # FIXME: update X / Y limits
         self._axis.set_xlim(spd.wavelengths[0], spd.wavelengths[-1])  # FIXME
@@ -182,7 +176,7 @@ class GraphSpectrum(Graph):
             y_max * 1.05])
 
         self._axis.set_ylabel(spectrum.y_axis)
-        self._axis.set_title(self._graph_title(spectrum, spd))
+        self._axis.set_title(spectrum.graph_title())
 
         # FIXME: update X / Y limits
         self._axis.set_xlim(spd.wavelengths[0], spd.wavelengths[-1])  # FIXME
@@ -253,7 +247,7 @@ class LocusGraph(Graph):
                         markeredgewidth=0.75,
                         markersize=6.75)
 
-            self._axis.set_title(self._graph_title(spectrum, spd))
+            self._axis.set_title(spectrum.graph_title())
 
         self.redraw()
 
@@ -337,7 +331,7 @@ class GraphTM3018(Graph):
                         ha='center', va='center', fontsize=16, color='red',
                         bbox={"facecolor": 'white', "alpha": 0.9, "pad": 20})
             else:
-                self._axis.set_title(self._graph_title(spectrum, spd))
+                self._axis.set_title(spectrum.graph_title())
                 spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
                 plot_colour_vector_graphic(spec_full, **self._kwargs)
 

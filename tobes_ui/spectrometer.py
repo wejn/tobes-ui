@@ -109,6 +109,13 @@ class Spectrum:
         """Convert Spectrum to colour.SpectralDistribution"""
         return colour.SpectralDistribution(self.spd, name=str(self.ts))
 
+    def graph_title(self):
+        """Convert spectrum to graph title."""
+        spd_name = str(self.ts)
+        if self.name is not None and self.name:
+            return f'{self.name} ({spd_name})'
+        return spd_name
+
     @classmethod
     def from_json(cls, json_str: str) -> "Spectrum":
         """Convert json string to Spectrum"""
