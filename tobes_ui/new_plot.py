@@ -575,11 +575,11 @@ class PlotGUI(CommonGUI):
         if relative is not None:
             # Relative
             target = cur+relative
-            direction_up = True if relative > 0 else False
+            direction_up = relative > 0
         else:
             # Absolute
             target = absolute if absolute >= 0 else len(self._history)+absolute
-            direction_up = True if absolute >= 0 else False
+            direction_up = absolute >= 0
             # d.u. could be also based on current index vs target, but that seems weirder
 
         if target == cur:
@@ -593,13 +593,13 @@ class PlotGUI(CommonGUI):
         if direction_up:
             new = next((i for (i, x) in visible if i >= target), None)
             if new is None:
-                vis_idx = list([i for (i, x) in visible])
+                vis_idx = [i for (i, x) in visible]
                 LOGGER.debug("no visible next: cur:%d, tgt:%d (up), vis:%s", cur, target, vis_idx)
                 return
         else:
             new = next((i for (i, x) in reversed(visible) if i <= target), None)
             if new is None:
-                vis_idx = list([i for (i, x) in visible])
+                vis_idx = [i for (i, x) in visible]
                 LOGGER.debug("no visible prev: cur:%d, tgt:%d (down), vis:%s", cur, target, vis_idx)
                 return
 
@@ -687,6 +687,7 @@ class PlotGUI(CommonGUI):
         self._set_refresh_type(value)
 
     def action_switch_graph_type(self, prev):
+        """Switch graph to previous/next type"""
         LOGGER.debug("%s", prev)
 
         min_val = min(e.value for e in GraphType)
@@ -736,6 +737,10 @@ class PlotGUI(CommonGUI):
 
         # FIXME: disable xaxis_zoom for locus-based graphs (somehow, possibly by checking class constant)
         # FIXME: reset zoom controller between switches?
+
+    def update_status(self, message):
+        """Update status (public method)"""
+        self._update_status(message)
 
 
 if __name__ == "__main__":

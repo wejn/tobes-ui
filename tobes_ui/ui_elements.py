@@ -10,9 +10,9 @@ import tkinter as tk
 from tkinter import ttk
 
 from tobes_ui.calibration.common import ToolTip
+from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.icon_dropdown import IconDropdown
 from tobes_ui.logger import LOGGER
-from tobes_ui.spectrum_history import SpectrumHistory
 from tobes_ui.types import GraphType, RefreshType
 
 def _load_icon(name):
@@ -608,7 +608,7 @@ class HistoryColumn:
     text: str
     width: int
     stretch: bool
-    reader: Callable[[SpectrumHistory, int], str]
+    reader: Callable[[CapturedSpectrum], str]
 
 
 def _bool_symbol(val : bool) -> str:
@@ -619,10 +619,14 @@ class HistoryTreeview(ttk.Treeview):
     """Implements Treeview for SpectrumHistory"""
 
     HISTORY_COLUMNS = {
-        'visible': HistoryColumn(text='V', width=24, stretch=False, reader=lambda e: _bool_symbol(e.visible)),
-        'locked': HistoryColumn(text='L', width=24, stretch=False, reader=lambda e: _bool_symbol(e.locked)),
-        'dirty': HistoryColumn(text='D', width=24, stretch=False, reader=lambda e: _bool_symbol(e.dirty)),
-        'name': HistoryColumn(text='Name', width=120, stretch=True, reader=lambda e: str(e.spectrum.graph_title())),
+        'visible': HistoryColumn(text='V', width=24, stretch=False,
+                                 reader=lambda e: _bool_symbol(e.visible)),
+        'locked': HistoryColumn(text='L', width=24, stretch=False,
+                                reader=lambda e: _bool_symbol(e.locked)),
+        'dirty': HistoryColumn(text='D', width=24, stretch=False,
+                               reader=lambda e: _bool_symbol(e.dirty)),
+        'name': HistoryColumn(text='Name', width=120, stretch=True,
+                              reader=lambda e: str(e.spectrum.graph_title())),
     }
 
     CURRENT_TAG = 'current'
@@ -632,6 +636,7 @@ class HistoryTreeview(ttk.Treeview):
         self._container = container
         self._current_iid = None  # currently active iid in the treeview
         self._uid_to_iid = {}  # unique id to insertion index
+        self._iid_to_uid = {}  # insertion index to unique id
 
         super().__init__(
                 parent,
@@ -650,6 +655,20 @@ class HistoryTreeview(ttk.Treeview):
         bold_font = default_font.copy()
         bold_font.configure(weight='bold')
         self.tag_configure(self.CURRENT_TAG, font=bold_font, background='lightgray')
+        # FIXME: setup grayed out entry for "not visible"
+
+        self.bind('<Delete>', self._on_delete)
+        self.bind('<KeyPress-Delete>', self._on_delete)
+        self.bind('<Double-1>', self._on_double_click)
+        self.bind('<Return>', self._on_select)
+        self.bind('<v>', self._on_vis_toggle)
+        self.bind('<V>', self._on_vis_toggle)
+        self.bind('<l>', self._on_lock_toggle)
+        self.bind('<L>', self._on_lock_toggle)
+        self.bind('<d>', self._on_save)
+        self.bind('<D>', self._on_save)
+        self.bind('<n>', self._on_rename)
+        self.bind('<N>', self._on_rename)
 
     def handle_eviction(self, entry):
         """Handle eviction callback from container (so we can remove evicted entry)"""
@@ -667,6 +686,7 @@ class HistoryTreeview(ttk.Treeview):
 
         self.delete(iid)
         self._uid_to_iid.pop(id(entry), None)
+        self._iid_to_uid.pop(iid, None)
         LOGGER.debug('removed %d / %s', id(entry), iid)
 
     @property
@@ -680,6 +700,102 @@ class HistoryTreeview(ttk.Treeview):
         LOGGER.debug("%s", container)
         self._container = container
 
+    def _on_double_click(self, event):
+        """Handler for dblclicking points on the history."""
+        region = self.identify_region(event.x, event.y)
+        if region == 'nothing':
+            LOGGER.debug('empty space clicked')
+            # FIXME: empty space -> add spectra
+        elif region == 'heading':
+            LOGGER.debug('heading clicked')
+            # FIXME: heading -> also maybe add spectra?
+        elif region == 'cell':
+            iid = self.identify_row(event.y)
+            col_id = self.identify_column(event.x)
+            col_key = list(self.HISTORY_COLUMNS.keys())[int(col_id[1:]) - 1]
+            LOGGER.debug('on entry: %s / %s', iid, col_key)
+            # FIXME: implement this (but mind visibility etc)
+
+    def _on_vis_toggle(self, _event):
+        """Handler for toggling visibility on from the treeview (history)"""
+        if self._plot_window is None:
+            return
+
+        if not self.selection():
+            return
+
+        uids = [self._iid_to_uid[iid] for iid in self.selection()]
+        print(f"Vis: {uids}")  # FIXME: implement
+        # FIXME: do not make current invisible
+
+    def _on_lock_toggle(self, _event):
+        """Handler for toggling lock on from the treeview (history)"""
+        if self._plot_window is None:
+            return
+
+        if not self.selection():
+            return
+
+        uids = [self._iid_to_uid[iid] for iid in self.selection()]
+        print(f"Lock: {uids}")  # FIXME: implement
+
+    def _on_save(self, _event):
+        """Handler for saving items from the treeview (history)"""
+        if self._plot_window is None:
+            return
+
+        if not self.selection():
+            return
+
+        uids = [self._iid_to_uid[iid] for iid in self.selection()]
+        print(f"Save: {uids}")  # FIXME: implement
+
+    def _on_rename(self, _event):
+        """Handler for renaming items from the treeview (history)"""
+        if self._plot_window is None:
+            return
+
+        if not self.selection():
+            return
+
+        if len(self.selection()) > 1:
+            self._plot_window.update_status(
+                    'Renaming more than one spectrum at a time is not supported.')
+            return
+
+        # Only one
+        uid = self._iid_to_uid[self.selection()[0]]
+        print(f"Rename: {uid}")  # FIXME: implement
+
+    def _on_select(self, _event):
+        """Handler for selecting entries from the treeview (history)"""
+        if self._plot_window is None:
+            return
+
+        if not self.selection():
+            return
+
+        if len(self.selection()) > 1:
+            self._plot_window.update_status(
+                    'Selecting more than one spectrum at a time is not supported.')
+            return
+
+        # Only one
+        uid = self._iid_to_uid[self.selection()[0]]
+        print(f"Select: {uid}")  # FIXME: implement
+        # FIXME: do not select invisible
+
+    def _on_delete(self, _event):
+        """Handler for deleting entries from the treeview (+history)"""
+        if self._plot_window is None:
+            return
+
+        if not self.selection():
+            return
+
+        uids = [self._iid_to_uid[iid] for iid in self.selection()]
+        print(f"Delete: {uids}")  # FIXME: implement
+
     def _values_for(self, item):
         """Give treeview values for given item"""
         if self._container is None:
@@ -687,7 +803,7 @@ class HistoryTreeview(ttk.Treeview):
             return []
 
         values = []
-        for col, config in self.HISTORY_COLUMNS.items():
+        for _col, config in self.HISTORY_COLUMNS.items():
             values.append(config.reader(item))
         return values
 
@@ -696,6 +812,7 @@ class HistoryTreeview(ttk.Treeview):
         iid=self.insert('', 'end', values=self._values_for(row))
         LOGGER.debug("item: %d (%s) -> %s", index, id(row), iid)
         self._uid_to_iid[id(row)] = iid
+        self._iid_to_uid[iid] = id(row)
 
     def _full_item_refresh(self):
         """Does full item refresh of the Treeview from container."""
@@ -706,10 +823,10 @@ class HistoryTreeview(ttk.Treeview):
         self.delete(*self.get_children())
         self._current_iid = None
         self._uid_to_iid = {}
+        self._iid_to_uid = {}
 
-        for index in range(0, len(self._container)):
-            row = self._container[index]
-            self._append(self._container[index], index)
+        for index, row in enumerate(self._container):
+            self._append(row, index)
         self._index_refresh()
 
     def sync_add(self, index):
@@ -735,7 +852,7 @@ class HistoryTreeview(ttk.Treeview):
         for child in self.get_children():
             if iid == child:
                 LOGGER.debug('current is: %s', iid)
-                self.item(child, tags=(self.CURRENT_TAG))
+                self.item(child, tags=self.CURRENT_TAG)
             else:
                 self.item(child, tags=())
 
@@ -768,7 +885,7 @@ class HistoryTreeview(ttk.Treeview):
 
         if new_iid is not None and self.exists(new_iid):
             self._current_iid = new_iid
-            self.item(new_iid, tags=(self.CURRENT_TAG))
+            self.item(new_iid, tags=self.CURRENT_TAG)
             return
 
         LOGGER.debug('new_iid %s not present, forcing full idx refresh', new_iid)
@@ -792,8 +909,4 @@ class HistoryTreeview(ttk.Treeview):
 
     # FIXME: missing: sync_delete handler (prolly index based)
 
-    # XXX: Breadcrumbs:
-    #
-    # tooltip probably needs <Motion> and <Leave> bindings
-    #
-    # <Double-1>, <Delete>, <KeyPress-Delete> are the trad handlers on pixel table in WLC
+    # XXX: Breadcrumbs: tooltip probably needs <Motion> and <Leave> bindings
