@@ -22,6 +22,7 @@ from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.common import Timer
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.graphs import graph_class_for_type
+from tobes_ui.history_treeview import HistoryTreeview
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
 from tobes_ui.spectrum_history import SpectrumHistory
@@ -40,7 +41,6 @@ from tobes_ui.ui_elements import (
         HistoryLastSpectrumButton,
         HistoryStartButton,
         HistoryToggleButton,
-        HistoryTreeview,
         NameButton,
         OneShotButton,
         PlotSaveButton,
