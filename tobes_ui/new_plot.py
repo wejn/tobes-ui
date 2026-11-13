@@ -94,6 +94,10 @@ class PlotGUI(CommonGUI):
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
 
+        if 'history_table' in self._ui_elements:
+            if initial_data:
+                self._ui_elements.history_table.sync_index()
+
         # FIXME: file_template & maybe more here
 
         if 'refresh_toggle_button' in self._ui_elements:
@@ -488,6 +492,10 @@ class PlotGUI(CommonGUI):
 
     def _update_graph_to(self, history_index):
         """Updates graph to given history index. If missing, then to live spectrum."""
+        if history_index is not None and not 0 <= history_index < len(self._history):
+            LOGGER.debug('invalid history index %d, zeroing out', history_index)
+            history_index = None
+
         if history_index is None:
             self._showing_live = True
             if 'history_table' in self._ui_elements:
@@ -569,9 +577,12 @@ class PlotGUI(CommonGUI):
         if relative == 0:
             return # no-op (no delta)
 
-        # If showing live, then relative moves to last index
+        # If showing live, then relative moves to last index (if any)
         if self._showing_live and relative is not None:
             idx = self._history.current_index
+            if idx == -1:
+                LOGGER.debug('nothing to switch to')
+                return
             self._update_graph_to(idx)
             return
 
