@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """New plot window for tobes, learning from wavelength_calibration"""
 
+from collections.abc import Container
 from datetime import datetime
 import pprint # pylint: disable=unused-import
 import sys
@@ -509,7 +510,10 @@ class PlotGUI(CommonGUI):
             return
 
         if self._showing_live:
-            label = f'live (-)/{len(self._history)}'
+            if self._spectrum is not None:
+                label = f'live (-)/{len(self._history)}'
+            else:
+                label = 'no data'
         else:
             label = f'{self._history.current_index+1}/{len(self._history)}'
         self._ui_elements.history_label.config(text=label)
@@ -582,8 +586,9 @@ class PlotGUI(CommonGUI):
             direction_up = absolute >= 0
             # d.u. could be also based on current index vs target, but that seems weirder
 
-        if target == cur:
-            return # no-op (same)
+        # FIXME: keeping this makes history table misbehave; solve the issue
+        #if target == cur:
+        #    return # no-op (same)
 
         if not 0 <= target < len(self._history):
             return # no-op (oob)
@@ -742,6 +747,88 @@ class PlotGUI(CommonGUI):
         """Update status (public method)"""
         self._update_status(message)
 
+    def action_toggle_visible(self, indexes):
+        """Toggle visible status for history index"""
+        if not isinstance(indexes, Container):
+            indexes = [indexes]
+        LOGGER.debug("%s", indexes)
+
+        ht = None
+        if 'history_table' in self._ui_elements:
+            ht = self._ui_elements.history_table
+        for idx in indexes:
+            self._history[idx].visible = not self._history[idx].visible
+            if ht is not None:
+                ht.sync_item(idx)
+
+    def action_toggle_locked(self, indexes):
+        """Toggle locked status for history indexes"""
+        if not isinstance(indexes, Container):
+            indexes = [indexes]
+        LOGGER.debug("%s", indexes)
+
+        ht = None
+        if 'history_table' in self._ui_elements:
+            ht = self._ui_elements.history_table
+        for idx in indexes:
+            self._history.set_locked(idx, not self._history[idx].locked)
+            if ht is not None:
+                ht.sync_item(idx)
+
+    def action_save(self, indexes):
+        """Save given history indexes as raw tobes json"""
+        if not isinstance(indexes, Container):
+            indexes = [indexes]
+        LOGGER.debug("%s", indexes)
+        # FIXME: implement
+
+    def action_plot_save(self, index):
+        """Save given history index (plot) as png"""
+        LOGGER.debug("%s", index)
+        # FIXME: implement
+
+    def action_rename(self, index):
+        """Rename given history index"""
+        LOGGER.debug("%s", index)
+        # FIXME: implement
+
+    def action_delete(self, indexes):
+        """Delete given history indexes"""
+        if 'current' == indexes:
+            # FIXME: current should be according to history table, not according to _history(!)
+            if self._history.current_index == -1:
+                indexes = []
+            else:
+                # FIXME: maybe "unsaved" dialog?
+                indexes = [self._history.current_index]
+        elif 'all' == indexes:
+            # FIXME: definitely "unsaved" dialog.
+            indexes = list(range(0, len(self._history)))
+        if not isinstance(indexes, Container):
+            indexes = [indexes]
+        LOGGER.debug("%s", indexes)
+
+        ht = None
+        if 'history_table' in self._ui_elements:
+            ht = self._ui_elements.history_table
+        for idx in sorted(indexes, reverse=True):
+            if 0 <= idx < len(self._history):
+                if ht is not None:
+                    ht.sync_delete(idx)
+                self._history.remove(idx, force=True)
+
+        # FIXME: I bet there's a better way to track what's current etc. Find it.
+
+        if self._showing_live:
+            self._update_history_label()
+            return # no need to do anything else
+
+        ci = self._history.current_index
+        if ci == -1:
+            # No data -> move to 'live' (if available)
+            self._update_graph_to(None)
+        else:
+            self._update_graph_to(ci)
 
 if __name__ == "__main__":
     # pylint: disable=duplicate-code

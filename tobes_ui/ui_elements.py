@@ -2,7 +2,7 @@
 
 # pylint: disable=too-many-ancestors
 
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass
 import os
 
@@ -232,8 +232,14 @@ class NameButton(Button):
                          icon_name='name',
                          tooltip='Name the current spectrum data\n(key: Ctrl+Enter)',
                          key_shortcuts=['<Control-Return>'],
-                         on_change=lambda: print("Name button"))  # FIXME
+                         on_change=self._action)
         self._plot_window = plot_window
+
+    def _action(self):
+        if self._plot_window:
+            self._plot_window.action_rename('current')
+        else:
+            LOGGER.debug("no-op (no window)")
 
 
 class PlotSaveButton(Button):
@@ -244,8 +250,14 @@ class PlotSaveButton(Button):
                          icon_name='plot_save',
                          tooltip='Save plot data as png\n(key: Ctrl+E)',
                          key_shortcuts=['<Control-e>', '<Control-E>'],
-                         on_change=lambda: print("Plot save button"))  # FIXME
+                         on_change=self._action)
         self._plot_window = plot_window
+
+    def _action(self):
+        if self._plot_window:
+            self._plot_window.action_plot_save('current')
+        else:
+            LOGGER.debug("no-op (no window)")
 
 
 class RawSaveButton(Button):
@@ -256,8 +268,14 @@ class RawSaveButton(Button):
                          icon_name='raw_save',
                          tooltip='Save raw data as json\n(keys: Ctrl+S, F2)',
                          key_shortcuts=['<Control-s>', '<Control-S>', '<F2>'],
-                         on_change=lambda: print("Raw save button"))  # FIXME
+                         on_change=self._action)
         self._plot_window = plot_window
+
+    def _action(self):
+        if self._plot_window:
+            self._plot_window.action_save('current')
+        else:
+            LOGGER.debug("no-op (no window)")
 
 
 class PowerButton(Button):
@@ -341,8 +359,14 @@ class RemoveButton(Button):
                          icon_name='remove',
                          tooltip='Remove the current spectrum data\n(key: Ctrl+Delete, Ctrl+X)',
                          key_shortcuts=['<Control-Delete>', '<Control-x>', '<Control-X>'],
-                         on_change=lambda: print("Delete current spectrum"))  # FIXME
+                         on_change=self._action)
         self._plot_window = plot_window
+
+    def _action(self):
+        if self._plot_window:
+            self._plot_window.action_delete('current')
+        else:
+            LOGGER.debug("no-op (no window)")
 
 
 class ClearButton(Button):
@@ -353,8 +377,14 @@ class ClearButton(Button):
                          icon_name='clear',
                          tooltip='Clear all spectrum data\n(key: Ctrl+F12)',
                          key_shortcuts=['<Control-F12>'],
-                         on_change=lambda: print("Clear all spectra"))  # FIXME
+                         on_change=self._action)
         self._plot_window = plot_window
+
+    def _action(self):
+        if self._plot_window:
+            self._plot_window.action_delete('all')
+        else:
+            LOGGER.debug("no-op (no window)")
 
 
 class GraphTypeDropdown(IconDropdown):
@@ -606,26 +636,23 @@ class HistoryLastSpectrumButton(Button):
 class HistoryColumn:
     """Holds config for columns of HistoryTreeview"""
     text: str
+    anchor: str
     width: int
     stretch: bool
     reader: Callable[[CapturedSpectrum], str]
 
 
-def _bool_symbol(val : bool) -> str:
-    """Converts bool to symbol."""
-    return '✓' if val else '✗'
-
 class HistoryTreeview(ttk.Treeview):
     """Implements Treeview for SpectrumHistory"""
 
     HISTORY_COLUMNS = {
-        'visible': HistoryColumn(text='V', width=24, stretch=False,
-                                 reader=lambda e: _bool_symbol(e.visible)),
-        'locked': HistoryColumn(text='L', width=24, stretch=False,
-                                reader=lambda e: _bool_symbol(e.locked)),
-        'dirty': HistoryColumn(text='D', width=24, stretch=False,
-                               reader=lambda e: _bool_symbol(e.dirty)),
-        'name': HistoryColumn(text='Name', width=120, stretch=True,
+        'visible': HistoryColumn(text='V', anchor='center', width=24, stretch=False,
+                                 reader=lambda e: '·' if e.visible else '✗'),
+        'locked': HistoryColumn(text='L', anchor='center', width=24, stretch=False,
+                                reader=lambda e: '✓' if e.locked else '·'),
+        'dirty': HistoryColumn(text='D', anchor='center', width=24, stretch=False,
+                               reader=lambda e: '!' if e.dirty else '·'),
+        'name': HistoryColumn(text='Name', anchor='w', width=120, stretch=True,
                               reader=lambda e: str(e.spectrum.graph_title())),
     }
 
@@ -647,7 +674,7 @@ class HistoryTreeview(ttk.Treeview):
 
         for col, config in self.HISTORY_COLUMNS.items():
             self.heading(col, text=config.text)
-            self.column(col, width=config.width, anchor='w', stretch=config.stretch)
+            self.column(col, width=config.width, anchor=config.anchor, stretch=config.stretch)
 
         # setup bold font for current entry
         style = ttk.Style()
@@ -700,8 +727,27 @@ class HistoryTreeview(ttk.Treeview):
         LOGGER.debug("%s", container)
         self._container = container
 
+    def _uids_to_container_idxs(self, uids : int | Container[int]) -> Container[int]:
+        """Convert list of uids to (current) indexes in history container."""
+        if self._container is None:
+            LOGGER.debug('no container')
+            return
+
+        if not isinstance(uids, Container):
+            uids = [uids]
+
+        idxs = [i for (i,_e) in self._container.indexed(predicate=lambda e: id(e) in uids)]
+        if len(idxs) != len(uids):
+            # shouldn't happen
+            LOGGER.debug('bug idxs: %s (%d/%d)', idxs, len(idxs), len(uids))
+
+        return idxs
+
     def _on_double_click(self, event):
         """Handler for dblclicking points on the history."""
+        if self._plot_window is None:
+            return
+
         region = self.identify_region(event.x, event.y)
         if region == 'nothing':
             LOGGER.debug('empty space clicked')
@@ -713,8 +759,26 @@ class HistoryTreeview(ttk.Treeview):
             iid = self.identify_row(event.y)
             col_id = self.identify_column(event.x)
             col_key = list(self.HISTORY_COLUMNS.keys())[int(col_id[1:]) - 1]
-            LOGGER.debug('on entry: %s / %s', iid, col_key)
-            # FIXME: implement this (but mind visibility etc)
+            uid = self._iid_to_uid[iid]
+            idxs = self._uids_to_container_idxs(uid)
+            idx = None
+            if len(idxs) == 1:
+                idx = idxs[0]
+            #LOGGER.debug('on entry: (%s,%s,%s) / %s', iid, uid, idx, col_key)
+            match col_key:
+                case 'visible':
+                    if self._container.current_index != idx:
+                        self._plot_window.action_toggle_visible(idx)
+                case 'locked':
+                    self._plot_window.action_toggle_locked(idx)
+                case 'dirty':
+                    self._plot_window.action_save(idx)
+                case 'name':
+                    if not self._container[idx].visible:
+                        self._plot_window.action_toggle_visible(idx)
+                    self._plot_window.action_history_move(absolute=idx)
+                case _:
+                    LOGGER.debug('action %s has no dblclick handler', col_key)
 
     def _on_vis_toggle(self, _event):
         """Handler for toggling visibility on from the treeview (history)"""
@@ -725,8 +789,11 @@ class HistoryTreeview(ttk.Treeview):
             return
 
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        print(f"Vis: {uids}")  # FIXME: implement
-        # FIXME: do not make current invisible
+        idxs = self._uids_to_container_idxs(uids)
+        if self._container.current_index in idxs:
+            idxs.remove(self._container.current_index)
+        if idxs:
+            self._plot_window.action_toggle_visible(idxs)
 
     def _on_lock_toggle(self, _event):
         """Handler for toggling lock on from the treeview (history)"""
@@ -737,7 +804,8 @@ class HistoryTreeview(ttk.Treeview):
             return
 
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        print(f"Lock: {uids}")  # FIXME: implement
+        idxs = self._uids_to_container_idxs(uids)
+        self._plot_window.action_toggle_locked(idxs)
 
     def _on_save(self, _event):
         """Handler for saving items from the treeview (history)"""
@@ -748,7 +816,8 @@ class HistoryTreeview(ttk.Treeview):
             return
 
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        print(f"Save: {uids}")  # FIXME: implement
+        idxs = self._uids_to_container_idxs(uids)
+        self._plot_window.action_save(idxs)
 
     def _on_rename(self, _event):
         """Handler for renaming items from the treeview (history)"""
@@ -765,7 +834,11 @@ class HistoryTreeview(ttk.Treeview):
 
         # Only one
         uid = self._iid_to_uid[self.selection()[0]]
-        print(f"Rename: {uid}")  # FIXME: implement
+        idxs = self._uids_to_container_idxs(uid)
+        idx = None
+        if len(idxs) == 1:
+            idx = idxs[0]
+        self._plot_window.action_rename(idx)
 
     def _on_select(self, _event):
         """Handler for selecting entries from the treeview (history)"""
@@ -782,8 +855,14 @@ class HistoryTreeview(ttk.Treeview):
 
         # Only one
         uid = self._iid_to_uid[self.selection()[0]]
-        print(f"Select: {uid}")  # FIXME: implement
-        # FIXME: do not select invisible
+        idxs = self._uids_to_container_idxs(uid)
+        idx = None
+        if len(idxs) == 1:
+            idx = idxs[0]
+
+        if not self._container[idx].visible:
+            self._plot_window.action_toggle_visible(idx)
+        self._plot_window.action_history_move(absolute=idx)
 
     def _on_delete(self, _event):
         """Handler for deleting entries from the treeview (+history)"""
@@ -794,7 +873,8 @@ class HistoryTreeview(ttk.Treeview):
             return
 
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        print(f"Delete: {uids}")  # FIXME: implement
+        idxs = self._uids_to_container_idxs(uids)
+        self._plot_window.action_delete(idxs)
 
     def _values_for(self, item):
         """Give treeview values for given item"""
@@ -834,7 +914,7 @@ class HistoryTreeview(ttk.Treeview):
         cur = self.get_children()
         if len(cur) == index:
             self._append(self._container[index], index)
-            self._index_refresh()
+            #self._index_refresh()  # FIXME: causes issues with snapshot; figure out
             return
         LOGGER.debug("current len != index, forcing full refresh")
         self._full_item_refresh()
@@ -907,6 +987,34 @@ class HistoryTreeview(ttk.Treeview):
             self.item(child, tags=())
         self._current_iid = None
 
-    # FIXME: missing: sync_delete handler (prolly index based)
+    def sync_item(self, index):
+        """Synchronize status of an item at given history index."""
+        if self._container is None:
+            LOGGER.debug('container not set, abort')
+            return
+
+        item = self._container[index]
+        iid = self._uid_to_iid.get(id(item), None)
+        if iid is None:
+            LOGGER.debug('index %d not on list', iid)
+            self._full_item_refresh()
+            return
+        self.item(iid, values=self._values_for(item))
+
+    def sync_delete(self, index):
+        """Delete item at given history index."""
+        if self._container is None:
+            LOGGER.debug('container not set, abort')
+            return
+
+        item = self._container[index]
+        iid = self._uid_to_iid.get(id(item), None)
+        if iid is None:
+            LOGGER.debug('index %d not on list', iid)
+            self._full_item_refresh()
+            return
+        self.delete(iid)
+        self._uid_to_iid.pop(id(item), None)
+        self._iid_to_uid.pop(iid, None)
 
     # XXX: Breadcrumbs: tooltip probably needs <Motion> and <Leave> bindings
