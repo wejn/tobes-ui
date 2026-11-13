@@ -281,8 +281,8 @@ class PowerButton(Button):
     def __init__(self, parent, plot_window=None):
         super().__init__(parent=parent,
                          icon_name='power',
-                         tooltip='Quit application\n(keys: Esc, Ctrl+Q)',
-                         key_shortcuts=['<Control-q>', '<Control-Q>', '<Escape>'],
+                         tooltip='Quit application\n(keys: Ctrl+Esc, Ctrl+Q)',
+                         key_shortcuts=['<Control-q>', '<Control-Q>', '<Control-Escape>'],
                          on_change=self._action)
         self._plot_window = plot_window
 
