@@ -524,6 +524,8 @@ class PlotGUI(CommonGUI):
                 label = 'no data'
         else:
             label = f'{self._history.current_index+1}/{len(self._history)}'
+            if self._spectrum is not None:
+                label += '+L'
         self._ui_elements.history_label.config(text=label)
 
     def _apply_capture_ctrl(self, data):
