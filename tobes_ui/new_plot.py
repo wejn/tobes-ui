@@ -491,7 +491,7 @@ class PlotGUI(CommonGUI):
         self._update_graph_to(new_index)
 
     def _update_graph_to(self, history_index):
-        """Updates graph to given history index. If missing, then to live spectrum."""
+        """Updates graph to given history index. If not set (None), then to live spectrum."""
         if history_index is not None and not 0 <= history_index < len(self._history):
             LOGGER.debug('invalid history index %d, zeroing out', history_index)
             history_index = None
@@ -605,12 +605,10 @@ class PlotGUI(CommonGUI):
         if new is None and visible:
             new = visible[-1][0]
 
-        if new is not None:
-            self._update_graph_to(new)
-            return
+        if new is None:
+            LOGGER.debug('no visible history -- live?')
 
-        LOGGER.debug('no visible history -- live?')
-        self._update_graph_to(None)
+        self._update_graph_to(new)
 
     def action_snapshot_current_spectrum(self):
         """Snapshot current spectrum as an entry in history."""
