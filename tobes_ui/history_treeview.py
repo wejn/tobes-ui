@@ -92,7 +92,12 @@ class HistoryTreeview(ttk.Treeview):
         self.bind('<D>', self._on_save)
         self.bind('<n>', self._on_rename)
         self.bind('<N>', self._on_rename)
-        self.bind("<FocusOut>", lambda _e: self.selection_set(()))
+        self.bind("<FocusOut>", self._on_focus_out)
+
+    def _on_focus_out(self, _event):
+        """Clear selection on focus out"""
+        self.selection_remove(self.selection())
+        self.focus("")
 
     def _on_double_click(self, event):
         """Handler for dblclicking points on the history."""
