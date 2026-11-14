@@ -132,6 +132,7 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
         """Stream spectral data to the where_to callback, until told to stop"""
         while True:
             spectrum=copy.deepcopy(self._data)
+            spectrum.name=None
             spectrum.ts=datetime.now()
 
             if where_to:
