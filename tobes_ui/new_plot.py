@@ -780,13 +780,20 @@ class PlotGUI(CommonGUI):
             return
         ht = self._ui_elements.history_table
 
-        for i, e in self._history.indexed(predicate=lambda entry: id(entry) in uids):
+        for uid in uids:
+            idx, entry = next(((i, x) for (i, x) in
+                               self._history.indexed( predicate=lambda e: id(e) == uid)),
+                              (None, None))
+            if idx is None:
+                LOGGER.debug('not here: %d', uid)
+                continue
+
             match mode:
                 case 'toggle':
-                    self._history.set_locked(i, not e.locked)
+                    self._history.set_locked(idx, not entry.locked)
                 case _:
                     LOGGER.debug('bug: unhandled mode %s', mode)
-            ht.update_item(e)
+            ht.update_item(entry)
 
     def action_save(self, uids : list[int]):
         """Save given uids as raw tobes json"""
