@@ -92,12 +92,39 @@ class HistoryTreeview(ttk.Treeview):
         self.bind('<D>', self._on_save)
         self.bind('<n>', self._on_rename)
         self.bind('<N>', self._on_rename)
-        self.bind("<FocusOut>", self._on_focus_out)
+        self.bind('<FocusOut>', self._on_focus_out)
+        self.bind('<Button-1>', self._on_click)
+        self.bind('<Button-2>', self._on_click)
+        self.bind('<Button-3>', self._on_click)
 
     def _on_focus_out(self, _event):
         """Clear selection on focus out"""
         self.selection_remove(self.selection())
         self.focus("")
+
+    def _on_click(self, event):
+        """Handler for clicking points on the history."""
+        region = self.identify_region(event.x, event.y)
+        if region != 'heading':
+            return
+        if event.num not in [1, 2, 3]:
+            return
+
+        col_id = self.identify_column(event.x)
+        col_key = list(self.HISTORY_COLUMNS.keys())[int(col_id[1:]) - 1]
+        uids = list(self._uid_to_iid.keys())  # all
+        num_to_mode = {1: 'set', 2: 'toggle', 3: 'unset'}
+        match col_key:
+            case 'visible':
+                self._plot_window.action_visibility_change(uids, mode=num_to_mode[event.num])
+            case 'locked':
+                self._plot_window.action_locked_change(uids, mode=num_to_mode[event.num])
+            case 'dirty':
+                self._plot_window.action_save(uids)
+            case 'name':
+                self._plot_window.action_select(uids)
+            case _:
+                LOGGER.debug('action %s has no click-%d handler', col_key, event.num)
 
     def _on_double_click(self, event):
         """Handler for dblclicking points on the history."""
@@ -109,8 +136,7 @@ class HistoryTreeview(ttk.Treeview):
             LOGGER.debug('empty space clicked')
             # FIXME: empty space -> add spectra
         elif region == 'heading':
-            LOGGER.debug('heading clicked')
-            # FIXME: heading -> mass actions
+            self._on_click(event)
         elif region == 'cell':
             iid = self.identify_row(event.y)
             col_id = self.identify_column(event.x)

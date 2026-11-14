@@ -742,7 +742,8 @@ class PlotGUI(CommonGUI):
         # FIXME: disable xaxis_zoom for locus-based graphs (somehow, possibly by checking class constant)
         # FIXME: reset zoom controller between switches?
 
-    def action_visibility_change(self, uids : list[int], mode : Literal['toggle'] = 'toggle'):
+    def action_visibility_change(self, uids : list[int],
+                                 mode : Literal['set', 'toggle', 'unset'] = 'toggle'):
         """Change visible status for a list of uids, in given mode"""
         if not isinstance(uids, Container):
             uids = [uids]
@@ -760,15 +761,20 @@ class PlotGUI(CommonGUI):
             if i == current_index:
                 continue  # do not invis the current entry
             match mode:
+                case 'set':
+                    e.visible = True
                 case 'toggle':
                     e.visible = not e.visible
+                case 'unset':
+                    e.visible = False
                 case _:
                     LOGGER.debug('bug: unhandled mode %s', mode)
             ht.update_item(e)
 
         self.action_history_move(relative=0)
 
-    def action_locked_change(self, uids : list[int], mode : Literal['toggle'] = 'toggle'):
+    def action_locked_change(self, uids : list[int],
+                             mode : Literal['set', 'toggle', 'unset'] = 'toggle'):
         """Change locked status for a list of uids, in given mode"""
         if not isinstance(uids, Container):
             uids = [uids]
@@ -787,8 +793,12 @@ class PlotGUI(CommonGUI):
                 continue
 
             match mode:
+                case 'set':
+                    self._history.set_locked(idx, True)
                 case 'toggle':
                     self._history.set_locked(idx, not entry.locked)
+                case 'unset':
+                    self._history.set_locked(idx, False)
                 case _:
                     LOGGER.debug('bug: unhandled mode %s', mode)
             ht.update_item(entry)
@@ -808,7 +818,7 @@ class PlotGUI(CommonGUI):
     def action_rename(self, uids : list[int]):
         """Rename given uids"""
         if len(uids) != 1:
-            self._update_status('Need exactly one item to rename')
+            self._update_status(f'Need exactly one item to rename, got {len(uids)}')
             return
 
         LOGGER.debug("%s", uids)
@@ -817,7 +827,7 @@ class PlotGUI(CommonGUI):
     def action_select(self, uids : list[int]):
         """Select given uids"""
         if len(uids) != 1:
-            self._update_status('Need exactly one item to select')
+            self._update_status(f'Need exactly one item to select, got {len(uids)}')
             return
 
         uid = uids[0]
