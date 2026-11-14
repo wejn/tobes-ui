@@ -37,6 +37,7 @@ class HistoryTreeview(ttk.Treeview):
     }
 
     CURRENT_TAG = 'current'
+    NOT_VISIBLE_TAG = 'notvisible'
 
     def __init__(self, parent, plot_window=None, container=None, **kwargs):
         self._plot_window = plot_window
@@ -62,7 +63,7 @@ class HistoryTreeview(ttk.Treeview):
         bold_font = default_font.copy()
         bold_font.configure(weight='bold')
         self.tag_configure(self.CURRENT_TAG, font=bold_font, background='lightgray')
-        # FIXME: setup grayed out entry for "not visible"
+        self.tag_configure(self.NOT_VISIBLE_TAG, foreground='lightgray')
 
         self.bind('<Delete>', self._on_delete)
         self.bind('<KeyPress-Delete>', self._on_delete)
@@ -76,6 +77,7 @@ class HistoryTreeview(ttk.Treeview):
         self.bind('<D>', self._on_save)
         self.bind('<n>', self._on_rename)
         self.bind('<N>', self._on_rename)
+        self.bind("<FocusOut>", lambda _e: self.selection_set(()))
 
     def handle_eviction(self, entry):
         """Handle eviction callback from container (so we can remove evicted entry)"""
@@ -95,6 +97,9 @@ class HistoryTreeview(ttk.Treeview):
         self._uid_to_iid.pop(id(entry), None)
         self._iid_to_uid.pop(iid, None)
         LOGGER.debug('removed %d / %s', id(entry), iid)
+        if self._current_iid == iid:
+            LOGGER.debug('removed current, forcing history move')
+            self._plot_window.action_history_move(absolute=self._container.current_index)
 
     @property
     def container(self):
@@ -134,7 +139,7 @@ class HistoryTreeview(ttk.Treeview):
             # FIXME: empty space -> add spectra
         elif region == 'heading':
             LOGGER.debug('heading clicked')
-            # FIXME: heading -> also maybe add spectra?
+            # FIXME: heading -> mass actions
         elif region == 'cell':
             iid = self.identify_row(event.y)
             col_id = self.identify_column(event.x)
@@ -147,7 +152,7 @@ class HistoryTreeview(ttk.Treeview):
             #LOGGER.debug('on entry: (%s,%s,%s) / %s', iid, uid, idx, col_key)
             match col_key:
                 case 'visible':
-                    if self._container.current_index != idx:
+                    if self._current_iid != iid:
                         self._plot_window.action_toggle_visible(idx)
                 case 'locked':
                     self._plot_window.action_toggle_locked(idx)
@@ -168,10 +173,8 @@ class HistoryTreeview(ttk.Treeview):
         if not self.selection():
             return
 
-        uids = [self._iid_to_uid[iid] for iid in self.selection()]
+        uids = [self._iid_to_uid[iid] for iid in self.selection() if iid != self._current_iid]
         idxs = self._uids_to_container_idxs(uids)
-        if self._container.current_index in idxs:
-            idxs.remove(self._container.current_index)
         if idxs:
             self._plot_window.action_toggle_visible(idxs)
 
@@ -267,9 +270,24 @@ class HistoryTreeview(ttk.Treeview):
             values.append(config.reader(item))
         return values
 
+    def _tags_for(self, item, is_current=False):
+        """Give treeview tags for given item"""
+        if self._container is None:
+            LOGGER.debug('container not set, abort')
+            return []
+
+        tags = []
+        if not item.visible:
+            tags.append(self.NOT_VISIBLE_TAG)
+        if is_current:
+            tags.append(self.CURRENT_TAG)
+        return tags
+
     def _append(self, row, index):
         """Append given row to treeview, earmarked as index"""
-        iid=self.insert('', 'end', values=self._values_for(row))
+        iid=self.insert('', 'end',
+                        values=self._values_for(row),
+                        tags=self._tags_for(row))
         LOGGER.debug("item: %d (%s) -> %s", index, id(row), iid)
         self._uid_to_iid[id(row)] = iid
         self._iid_to_uid[iid] = id(row)
@@ -310,11 +328,15 @@ class HistoryTreeview(ttk.Treeview):
             LOGGER.debug('no iid for current index %d, bye', index)
             return
         for child in self.get_children():
+            tags = list(self.item(child, 'tags'))
             if iid == child:
                 LOGGER.debug('current is: %s', iid)
-                self.item(child, tags=self.CURRENT_TAG)
+                tags.append(self.CURRENT_TAG)
+                self._current_iid = iid
             else:
-                self.item(child, tags=())
+                if self.CURRENT_TAG in tags:
+                    tags.remove(self.CURRENT_TAG)
+            self.item(child, tags=tags)
 
     def _index_refresh(self, index=None):
         """Synchronize current index from container to treeview"""
@@ -335,17 +357,26 @@ class HistoryTreeview(ttk.Treeview):
             if ci == new_iid:
                 return  # no-op: same id
 
-            if (self.exists(ci) and self.CURRENT_TAG in self.item(ci, "tags")):
-                self.item(ci, tags=())
-                self._current_iid = None
+            if self.exists(ci):
+                tags = list(self.item(ci, 'tags'))
+                if self.CURRENT_TAG in tags:
+                    tags.remove(self.CURRENT_TAG)
+                    self.item(ci, tags=tags)
+                    self._current_iid = None
+                else:
+                    LOGGER.debug('current index not marked current, forcing full idx refresh')
+                    self._full_index_refresh()
+                    return
             else:
                 LOGGER.debug('current index invalid, forcing full idx refresh')
                 self._full_index_refresh()
                 return
 
         if new_iid is not None and self.exists(new_iid):
+            tags = list(self.item(new_iid, 'tags'))
+            tags.append(self.CURRENT_TAG)
             self._current_iid = new_iid
-            self.item(new_iid, tags=self.CURRENT_TAG)
+            self.item(new_iid, tags=tags)
             return
 
         LOGGER.debug('new_iid %s not present, forcing full idx refresh', new_iid)
@@ -359,12 +390,18 @@ class HistoryTreeview(ttk.Treeview):
         """Clear current index (if any) on treeview"""
         if self._current_iid is not None:
             ci = self._current_iid
-            if (self.exists(ci) and self.CURRENT_TAG in self.item(ci, "tags")):
-                self.item(ci, tags=())
-                self._current_iid = None
-                return
+            if self.exists(ci):
+                tags = list(self.item(ci, 'tags'))
+                if self.CURRENT_TAG in tags:
+                    tags.remove(self.CURRENT_TAG)
+                    self.item(ci, tags=tags)
+                    self._current_iid = None
+                    return
         for child in self.get_children():
-            self.item(child, tags=())
+            tags = list(self.item(child, 'tags'))
+            if self.CURRENT_TAG in tags:
+                tags.remove(self.CURRENT_TAG)
+            self.item(child, tags=tags)
         self._current_iid = None
 
     def sync_item(self, index):
@@ -379,7 +416,9 @@ class HistoryTreeview(ttk.Treeview):
             LOGGER.debug('index %d not on list', iid)
             self._full_item_refresh()
             return
-        self.item(iid, values=self._values_for(item))
+        self.item(iid,
+                  values=self._values_for(item),
+                  tags=self._tags_for(item, is_current=self._current_iid==iid))
 
     def sync_delete(self, index):
         """Delete item at given history index."""
