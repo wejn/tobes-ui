@@ -2,8 +2,9 @@
 
 # pylint: disable=too-many-ancestors
 
-from collections.abc import Callable, Container
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import wraps
 
 import tkinter as tk
 from tkinter import ttk
@@ -20,6 +21,21 @@ class HistoryColumn:
     width: int
     stretch: bool
     reader: Callable[[CapturedSpectrum], str]
+
+
+def with_plot_window_and_selection(func):
+    """Wrapper that ensures plot window and selection are set"""
+    @wraps(func)
+    def wrapper(self, *args, **kwargs):
+        if self._plot_window is None:  # pylint: disable=protected-access
+            return
+
+        if not self.selection():
+            return
+
+        func(self, *args, **kwargs)
+
+    return wrapper
 
 
 class HistoryTreeview(ttk.Treeview):
@@ -39,9 +55,8 @@ class HistoryTreeview(ttk.Treeview):
     CURRENT_TAG = 'current'
     NOT_VISIBLE_TAG = 'notvisible'
 
-    def __init__(self, parent, plot_window=None, container=None, **kwargs):
+    def __init__(self, parent, plot_window=None, **kwargs):
         self._plot_window = plot_window
-        self._container = container
         self._current_iid = None  # currently active iid in the treeview
         self._uid_to_iid = {}  # unique id to insertion index
         self._iid_to_uid = {}  # insertion index to unique id
@@ -79,55 +94,6 @@ class HistoryTreeview(ttk.Treeview):
         self.bind('<N>', self._on_rename)
         self.bind("<FocusOut>", lambda _e: self.selection_set(()))
 
-    def handle_eviction(self, entry):
-        """Handle eviction callback from container (so we can remove evicted entry)"""
-        if id(entry) not in self._uid_to_iid:
-            LOGGER.debug('no uid to iid: %d', id(entry))
-            self._full_item_refresh()
-            return
-
-        iid = self._uid_to_iid[id(entry)]
-
-        if not self.exists(iid):
-            LOGGER.debug('no iid present: %d', iid)
-            self._full_item_refresh()
-            return
-
-        self.delete(iid)
-        self._uid_to_iid.pop(id(entry), None)
-        self._iid_to_uid.pop(iid, None)
-        LOGGER.debug('removed %d / %s', id(entry), iid)
-        if self._current_iid == iid:
-            LOGGER.debug('removed current, forcing history move')
-            self._plot_window.action_history_move(absolute=self._container.current_index)
-
-    @property
-    def container(self):
-        """Container getter"""
-        return self._container
-
-    @container.setter
-    def container(self, container):
-        """Container setter"""
-        LOGGER.debug("%s", container)
-        self._container = container
-
-    def _uids_to_container_idxs(self, uids : int | Container[int]) -> Container[int]:
-        """Convert list of uids to (current) indexes in history container."""
-        if self._container is None:
-            LOGGER.debug('no container')
-            return
-
-        if not isinstance(uids, Container):
-            uids = [uids]
-
-        idxs = [i for (i,_e) in self._container.indexed(predicate=lambda e: id(e) in uids)]
-        if len(idxs) != len(uids):
-            # shouldn't happen
-            LOGGER.debug('bug idxs: %s (%d/%d)', idxs, len(idxs), len(uids))
-
-        return idxs
-
     def _on_double_click(self, event):
         """Handler for dblclicking points on the history."""
         if self._plot_window is None:
@@ -145,126 +111,57 @@ class HistoryTreeview(ttk.Treeview):
             col_id = self.identify_column(event.x)
             col_key = list(self.HISTORY_COLUMNS.keys())[int(col_id[1:]) - 1]
             uid = self._iid_to_uid[iid]
-            idxs = self._uids_to_container_idxs(uid)
-            idx = None
-            if len(idxs) == 1:
-                idx = idxs[0]
             #LOGGER.debug('on entry: (%s,%s,%s) / %s', iid, uid, idx, col_key)
             match col_key:
                 case 'visible':
-                    if self._current_iid != iid:
-                        self._plot_window.action_toggle_visible(idx)
+                    self._plot_window.action_visibility_change([uid], mode='toggle')
                 case 'locked':
-                    self._plot_window.action_toggle_locked(idx)
+                    self._plot_window.action_locked_change([uid], mode='toggle')
                 case 'dirty':
-                    self._plot_window.action_save(idx)
+                    self._plot_window.action_save([uid])
                 case 'name':
-                    if not self._container[idx].visible:
-                        self._plot_window.action_toggle_visible(idx)
-                    self._plot_window.action_history_move(absolute=idx)
+                    self._plot_window.action_select([uid])
                 case _:
                     LOGGER.debug('action %s has no dblclick handler', col_key)
 
+    @with_plot_window_and_selection
     def _on_vis_toggle(self, _event):
         """Handler for toggling visibility on from the treeview (history)"""
-        if self._plot_window is None:
-            return
+        uids = [self._iid_to_uid[iid] for iid in self.selection()]
+        self._plot_window.action_visibility_change(uids, mode='toggle')
 
-        if not self.selection():
-            return
-
-        uids = [self._iid_to_uid[iid] for iid in self.selection() if iid != self._current_iid]
-        idxs = self._uids_to_container_idxs(uids)
-        if idxs:
-            self._plot_window.action_toggle_visible(idxs)
-
+    @with_plot_window_and_selection
     def _on_lock_toggle(self, _event):
         """Handler for toggling lock on from the treeview (history)"""
-        if self._plot_window is None:
-            return
-
-        if not self.selection():
-            return
-
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        idxs = self._uids_to_container_idxs(uids)
-        self._plot_window.action_toggle_locked(idxs)
+        self._plot_window.action_locked_change(uids, mode='toggle')
 
+    @with_plot_window_and_selection
     def _on_save(self, _event):
         """Handler for saving items from the treeview (history)"""
-        if self._plot_window is None:
-            return
-
-        if not self.selection():
-            return
-
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        idxs = self._uids_to_container_idxs(uids)
-        self._plot_window.action_save(idxs)
+        self._plot_window.action_save(uids)
 
+    @with_plot_window_and_selection
     def _on_rename(self, _event):
         """Handler for renaming items from the treeview (history)"""
-        if self._plot_window is None:
-            return
+        uids = [self._iid_to_uid[iid] for iid in self.selection()]
+        self._plot_window.action_rename(uids)
 
-        if not self.selection():
-            return
-
-        if len(self.selection()) > 1:
-            self._plot_window.update_status(
-                    'Renaming more than one spectrum at a time is not supported.')
-            return
-
-        # Only one
-        uid = self._iid_to_uid[self.selection()[0]]
-        idxs = self._uids_to_container_idxs(uid)
-        idx = None
-        if len(idxs) == 1:
-            idx = idxs[0]
-        self._plot_window.action_rename(idx)
-
+    @with_plot_window_and_selection
     def _on_select(self, _event):
         """Handler for selecting entries from the treeview (history)"""
-        if self._plot_window is None:
-            return
+        uids = [self._iid_to_uid[iid] for iid in self.selection()]
+        self._plot_window.action_select(uids)
 
-        if not self.selection():
-            return
-
-        if len(self.selection()) > 1:
-            self._plot_window.update_status(
-                    'Selecting more than one spectrum at a time is not supported.')
-            return
-
-        # Only one
-        uid = self._iid_to_uid[self.selection()[0]]
-        idxs = self._uids_to_container_idxs(uid)
-        idx = None
-        if len(idxs) == 1:
-            idx = idxs[0]
-
-        if not self._container[idx].visible:
-            self._plot_window.action_toggle_visible(idx)
-        self._plot_window.action_history_move(absolute=idx)
-
+    @with_plot_window_and_selection
     def _on_delete(self, _event):
         """Handler for deleting entries from the treeview (+history)"""
-        if self._plot_window is None:
-            return
-
-        if not self.selection():
-            return
-
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        idxs = self._uids_to_container_idxs(uids)
-        self._plot_window.action_delete(idxs)
+        self._plot_window.action_delete(uids)
 
     def _values_for(self, item):
         """Give treeview values for given item"""
-        if self._container is None:
-            LOGGER.debug('container not set, abort')
-            return []
-
         values = []
         for _col, config in self.HISTORY_COLUMNS.items():
             values.append(config.reader(item))
@@ -272,168 +169,88 @@ class HistoryTreeview(ttk.Treeview):
 
     def _tags_for(self, item, is_current=False):
         """Give treeview tags for given item"""
-        if self._container is None:
-            LOGGER.debug('container not set, abort')
-            return []
-
         tags = []
-        if not item.visible:
-            tags.append(self.NOT_VISIBLE_TAG)
         if is_current:
             tags.append(self.CURRENT_TAG)
+        if not item.visible:
+            tags.append(self.NOT_VISIBLE_TAG)
         return tags
 
-    def _append(self, row, index):
-        """Append given row to treeview, earmarked as index"""
+    def _append(self, item):
+        """Append given item to treeview"""
         iid=self.insert('', 'end',
-                        values=self._values_for(row),
-                        tags=self._tags_for(row))
-        LOGGER.debug("item: %d (%s) -> %s", index, id(row), iid)
-        self._uid_to_iid[id(row)] = iid
-        self._iid_to_uid[iid] = id(row)
+                        values=self._values_for(item),
+                        tags=self._tags_for(item))
+        LOGGER.debug("item: %s -> %s", id(item), iid)
+        self._uid_to_iid[id(item)] = iid
+        self._iid_to_uid[iid] = id(item)
 
-    def _full_item_refresh(self):
-        """Does full item refresh of the Treeview from container."""
-        if self._container is None:
-            LOGGER.debug('container not set, abort')
-            return
+    def __len__(self):
+        return len(self.get_children())
 
-        self.delete(*self.get_children())
-        self._current_iid = None
-        self._uid_to_iid = {}
-        self._iid_to_uid = {}
+    def __iter__(self):
+        return iter([self._iid_to_uid[c] for c in self.get_children()])
 
-        for index, row in enumerate(self._container):
-            self._append(row, index)
-        self._index_refresh()
+    def add_item(self, item : CapturedSpectrum, select=False):
+        """Add item into the treeview, optionally selecting it"""
+        self._append(item)
+        if select:
+            self.select_item(item)
 
-    def sync_add(self, index):
-        """Synchronize index added to container into the treeview"""
-        cur = self.get_children()
-        if len(cur) == index:
-            self._append(self._container[index], index)
-            #self._index_refresh()  # FIXME: causes issues with snapshot; figure out
-            return
-        LOGGER.debug("current len != index, forcing full refresh")
-        self._full_item_refresh()
+    def delete_item(self, item : CapturedSpectrum):
+        """Delete item from the treeview, including deselecting the index (if active).
 
-    def _full_index_refresh(self):
-        """Does full index refresh cos something went wrong"""
-        index = self._container.current_index
-        if index is None:
-            LOGGER.debug('no current index, bye')
-            return
-        iid = self._uid_to_iid.get(id(self._container[index]), None)
-        if iid is None:
-            LOGGER.debug('no iid for current index %d, bye', index)
-            return
-        for child in self.get_children():
-            tags = list(self.item(child, 'tags'))
-            if iid == child:
-                LOGGER.debug('current is: %s', iid)
-                tags.append(self.CURRENT_TAG)
-                self._current_iid = iid
-            else:
-                if self.CURRENT_TAG in tags:
-                    tags.remove(self.CURRENT_TAG)
-            self.item(child, tags=tags)
-
-    def _index_refresh(self, index=None):
-        """Synchronize current index from container to treeview"""
-        if index is None:
-            if self._container is None:
-                LOGGER.debug('container not set, abort')
-                return
-            index = self._container.current_index
-
-        new_iid = self._uid_to_iid.get(id(self._container[index]), None)
-        if new_iid is None:
-            LOGGER.debug('new iid for %d is null, full refresh', index)
-            self._full_index_refresh()
-            return
-
-        if self._current_iid is not None:
-            ci = self._current_iid
-            if ci == new_iid:
-                return  # no-op: same id
-
-            if self.exists(ci):
-                tags = list(self.item(ci, 'tags'))
-                if self.CURRENT_TAG in tags:
-                    tags.remove(self.CURRENT_TAG)
-                    self.item(ci, tags=tags)
-                    self._current_iid = None
-                else:
-                    LOGGER.debug('current index not marked current, forcing full idx refresh')
-                    self._full_index_refresh()
-                    return
-            else:
-                LOGGER.debug('current index invalid, forcing full idx refresh')
-                self._full_index_refresh()
-                return
-
-        if new_iid is not None and self.exists(new_iid):
-            tags = list(self.item(new_iid, 'tags'))
-            tags.append(self.CURRENT_TAG)
-            self._current_iid = new_iid
-            self.item(new_iid, tags=tags)
-            return
-
-        LOGGER.debug('new_iid %s not present, forcing full idx refresh', new_iid)
-        self._full_index_refresh()
-
-    def sync_index(self):
-        """Synchronize current index change from container to treeview"""
-        self._index_refresh()
-
-    def clear_index(self):
-        """Clear current index (if any) on treeview"""
-        if self._current_iid is not None:
-            ci = self._current_iid
-            if self.exists(ci):
-                tags = list(self.item(ci, 'tags'))
-                if self.CURRENT_TAG in tags:
-                    tags.remove(self.CURRENT_TAG)
-                    self.item(ci, tags=tags)
-                    self._current_iid = None
-                    return
-        for child in self.get_children():
-            tags = list(self.item(child, 'tags'))
-            if self.CURRENT_TAG in tags:
-                tags.remove(self.CURRENT_TAG)
-            self.item(child, tags=tags)
-        self._current_iid = None
-
-    def sync_item(self, index):
-        """Synchronize status of an item at given history index."""
-        if self._container is None:
-            LOGGER.debug('container not set, abort')
-            return
-
-        item = self._container[index]
+        Returns True if item was active.
+        """
         iid = self._uid_to_iid.get(id(item), None)
         if iid is None:
-            LOGGER.debug('index %d not on list', iid)
-            self._full_item_refresh()
+            LOGGER.debug('item %d not on list', id(item))
+            return False
+        self.delete(iid)
+        self._uid_to_iid.pop(id(item), None)
+        self._iid_to_uid.pop(iid, None)
+        if self._current_iid == iid:
+            self._current_iid = None
+            return True
+        return False
+
+    def update_item(self, item : CapturedSpectrum):
+        """Update item in the treeview"""
+        iid = self._uid_to_iid.get(id(item), None)
+        if iid is None:
+            LOGGER.debug('item %d not on list', id(item))
             return
         self.item(iid,
                   values=self._values_for(item),
                   tags=self._tags_for(item, is_current=self._current_iid==iid))
 
-    def sync_delete(self, index):
-        """Delete item at given history index."""
-        if self._container is None:
-            LOGGER.debug('container not set, abort')
-            return
 
-        item = self._container[index]
-        iid = self._uid_to_iid.get(id(item), None)
-        if iid is None:
-            LOGGER.debug('index %d not on list', iid)
-            self._full_item_refresh()
-            return
-        self.delete(iid)
-        self._uid_to_iid.pop(id(item), None)
-        self._iid_to_uid.pop(iid, None)
+    def select_item(self, item : CapturedSpectrum | None):
+        """Select given item as current, or None"""
+        # First deselect
+        if self._current_iid is not None:
+            # First try targeted
+            ci = self._current_iid
+            if self.exists(ci):
+                tags = list(self.item(ci, 'tags'))
+                if self.CURRENT_TAG in tags:
+                    tags.remove(self.CURRENT_TAG)
+                    self.item(ci, tags=tags)
+                    self._current_iid = None
+            # Then global (if needed)
+            if self._current_iid is not None:
+                for child in self.get_children():
+                    tags = list(self.item(child, 'tags'))
+                    if self.CURRENT_TAG in tags:
+                        tags.remove(self.CURRENT_TAG)
+                    self.item(child, tags=tags)
+        # Now select (if any)
+        if item is not None:
+            iid = self._uid_to_iid.get(id(item), None)
+            if iid is not None and self.exists(iid):
+                tags = list(self.item(iid, 'tags'))
+                tags.append(self.CURRENT_TAG)
+                self.item(iid, tags=tags)
+                self._current_iid = iid
 
     # XXX: Breadcrumbs: tooltip probably needs <Motion> and <Leave> bindings

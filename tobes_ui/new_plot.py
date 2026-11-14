@@ -7,6 +7,7 @@ import pprint # pylint: disable=unused-import
 import sys
 import tkinter as tk
 from tkinter import ttk
+from typing import Literal
 
 import matplotlib
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -74,14 +75,7 @@ class PlotGUI(CommonGUI):
         if 'last_spectrum_button' in self._ui_elements:
             self._ui_elements.last_spectrum_button.disabled = True
 
-        evict_handler = None
-        if 'history_table' in self._ui_elements:
-            evict_handler = self._ui_elements.history_table.handle_eviction
-
-        self._history = SpectrumHistory(history_size, on_evict=evict_handler)
-
-        if 'history_table' in self._ui_elements:
-            self._ui_elements.history_table.container = self._history
+        self._history = SpectrumHistory(history_size, on_evict=self._handle_history_eviction)
 
         if initial_data:
             for file, spectrum in initial_data.items():
@@ -94,10 +88,6 @@ class PlotGUI(CommonGUI):
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
 
-        if 'history_table' in self._ui_elements:
-            if initial_data:
-                self._ui_elements.history_table.sync_index()
-
         # FIXME: file_template & maybe more here
 
         if 'refresh_toggle_button' in self._ui_elements:
@@ -105,6 +95,16 @@ class PlotGUI(CommonGUI):
                     refresh_type == RefreshType.CONTINUOUS)
         self._set_refresh_type(
                 refresh_type if spectrometer else RefreshType.DISABLED)
+
+    def _handle_history_eviction(self, entry : CapturedSpectrum):
+        """Handles history eviction of entry"""
+        LOGGER.debug('%s', id(entry))
+        if 'history_table' not in self._ui_elements:
+            LOGGER.debug('no history table, bail')
+            return
+
+        if self._ui_elements.history_table.delete_item(entry):
+            self.action_history_move(relative=0)  # active deleted -> choose new
 
     def _captured_spectrum_for(self, file, spectrum, dirty=False, locked=True):
         return CapturedSpectrum(
@@ -115,7 +115,7 @@ class PlotGUI(CommonGUI):
             locked=locked,
         )
 
-    def _add_to_history(self, item, select=True):
+    def _add_to_history(self, item : CapturedSpectrum, select=True) -> int:
         """Add item to history (and update history table).
 
         Returns the index.
@@ -123,7 +123,7 @@ class PlotGUI(CommonGUI):
         idx = self._history.add(item, select=select)
 
         if 'history_table' in self._ui_elements:
-            self._ui_elements.history_table.sync_add(idx)
+            self._ui_elements.history_table.add_item(item, select)
 
         self._update_history_label()
 
@@ -499,15 +499,15 @@ class PlotGUI(CommonGUI):
         if history_index is None:
             self._showing_live = True
             if 'history_table' in self._ui_elements:
-                self._ui_elements.history_table.clear_index()
+                self._ui_elements.history_table.select_item(None)  # deselect
             with Timer("Graph update (live)"):
                 self._graph.update(self._spectrum)  # FIXME: spectrum + history
         else:
             self._showing_live = False
             self._history.current_index = history_index
-            if 'history_table' in self._ui_elements:
-                self._ui_elements.history_table.sync_index()
             current_item = self._history.current
+            if 'history_table' in self._ui_elements:
+                self._ui_elements.history_table.select_item(current_item)
             with Timer(f"Graph update (cached@{history_index})"):
                 self._graph.update(current_item.spectrum)  # FIXME: index + history
 
@@ -521,9 +521,9 @@ class PlotGUI(CommonGUI):
             if self._spectrum is not None:
                 label = f'live (-)/{len(self._history)}'
             else:
-                label = 'no data'
+                label = f'none (-)/{len(self._history)}'
         else:
-            label = f'{self._history.current_index+1}/{len(self._history)}'
+            label = f'hist {self._history.current_index+1}/{len(self._history)}'
             if self._spectrum is not None:
                 label += '+L'
         self._ui_elements.history_label.config(text=label)
@@ -563,66 +563,54 @@ class PlotGUI(CommonGUI):
         """Event that runs when capture ist stopped in refresh loop."""
         self.action_set_refresh(self._refresh_type)  # Make sure the UI is consistent.
 
+    def action_show_live_capture(self):
+        """Show live capture"""
+        self._update_graph_to(None)
+
     def action_history_move(self, relative=None, absolute=None):
-        """Move in history by relative amount or to absolute idx. If neither, then to live."""
+        """Move in history by relative amount or to absolute idx."""
         if relative is None and absolute is None:
-            if self._spectrum is not None:
-                if not self._showing_live:
-                    self._update_graph_to(None)
-                return
-            LOGGER.debug('no spectrum, nothing to do')
+            LOGGER.debug('neither relative, nor absolute; nothing to do')
             return
 
         if relative is not None and absolute is not None:
-            LOGGER.debug('bug: history move by both relative and absolute')
-
-        if relative == 0:
-            return # no-op (no delta)
+            LOGGER.debug('bug: history move by both: %s,%s', relative, absolute)
 
         # If showing live, then relative moves to last index (if any)
         if self._showing_live and relative is not None:
-            idx = self._history.current_index
-            if idx == -1:
-                LOGGER.debug('nothing to switch to')
-                return
-            self._update_graph_to(idx)
-            return
+            relative = 0
 
         cur = self._history.current_index
         if relative is not None:
             # Relative
             target = cur+relative
-            direction_up = relative > 0
+            direction_up = relative >= 0
         else:
             # Absolute
             target = absolute if absolute >= 0 else len(self._history)+absolute
             direction_up = absolute >= 0
             # d.u. could be also based on current index vs target, but that seems weirder
 
-        # FIXME: keeping this makes history table misbehave; solve the issue
-        #if target == cur:
-        #    return # no-op (same)
-
         if not 0 <= target < len(self._history):
             return # no-op (oob)
 
-        # Do the move
+        # Try doing the move
         visible = self._history.indexed(predicate=lambda e: e.visible)
         if direction_up:
             new = next((i for (i, x) in visible if i >= target), None)
-            if new is None:
-                vis_idx = [i for (i, x) in visible]
-                LOGGER.debug("no visible next: cur:%d, tgt:%d (up), vis:%s", cur, target, vis_idx)
-                return
         else:
             new = next((i for (i, x) in reversed(visible) if i <= target), None)
-            if new is None:
-                vis_idx = [i for (i, x) in visible]
-                LOGGER.debug("no visible prev: cur:%d, tgt:%d (down), vis:%s", cur, target, vis_idx)
-                return
 
-        self._update_graph_to(new)
+        # Last resort -- last visible
+        if new is None and visible:
+            new = visible[-1][0]
 
+        if new is not None:
+            self._update_graph_to(new)
+            return
+
+        LOGGER.debug('no visible history -- live?')
+        self._update_graph_to(None)
 
     def action_snapshot_current_spectrum(self):
         """Snapshot current spectrum as an entry in history."""
@@ -756,70 +744,110 @@ class PlotGUI(CommonGUI):
         # FIXME: disable xaxis_zoom for locus-based graphs (somehow, possibly by checking class constant)
         # FIXME: reset zoom controller between switches?
 
-    def update_status(self, message):
-        """Update status (public method)"""
-        self._update_status(message)
+    def action_visibility_change(self, uids : list[int], mode : Literal['toggle'] = 'toggle'):
+        """Change visible status for a list of uids, in given mode"""
+        if not isinstance(uids, Container):
+            uids = [uids]
+        LOGGER.debug("%s", uids)
 
-    def action_toggle_visible(self, indexes):
-        """Toggle visible status for history index"""
-        if not isinstance(indexes, Container):
-            indexes = [indexes]
-        LOGGER.debug("%s", indexes)
+        if 'history_table' not in self._ui_elements:
+            return
+        ht = self._ui_elements.history_table
 
-        ht = None
-        if 'history_table' in self._ui_elements:
-            ht = self._ui_elements.history_table
-        for idx in indexes:
-            self._history[idx].visible = not self._history[idx].visible
-            if ht is not None:
-                ht.sync_item(idx)
+        current_index = None
+        if not self._showing_live:
+            current_index = self._history.current_index
 
-    def action_toggle_locked(self, indexes):
-        """Toggle locked status for history indexes"""
-        if not isinstance(indexes, Container):
-            indexes = [indexes]
-        LOGGER.debug("%s", indexes)
+        for i, e in self._history.indexed(predicate=lambda entry: id(entry) in uids):
+            if i == current_index:
+                continue  # do not invis the current entry
+            match mode:
+                case 'toggle':
+                    e.visible = not e.visible
+                case _:
+                    LOGGER.debug('bug: unhandled mode %s', mode)
+            ht.update_item(e)
 
-        ht = None
-        if 'history_table' in self._ui_elements:
-            ht = self._ui_elements.history_table
-        for idx in indexes:
-            self._history.set_locked(idx, not self._history[idx].locked)
-            if ht is not None:
-                ht.sync_item(idx)
+        self.action_history_move(relative=0)
 
-    def action_save(self, indexes):
-        """Save given history indexes as raw tobes json"""
-        if not isinstance(indexes, Container):
-            indexes = [indexes]
-        LOGGER.debug("%s", indexes)
+    def action_locked_change(self, uids : list[int], mode : Literal['toggle'] = 'toggle'):
+        """Change locked status for a list of uids, in given mode"""
+        if not isinstance(uids, Container):
+            uids = [uids]
+        LOGGER.debug("%s", uids)
+
+        if 'history_table' not in self._ui_elements:
+            return
+        ht = self._ui_elements.history_table
+
+        for i, e in self._history.indexed(predicate=lambda entry: id(entry) in uids):
+            match mode:
+                case 'toggle':
+                    self._history.set_locked(i, not e.locked)
+                case _:
+                    LOGGER.debug('bug: unhandled mode %s', mode)
+            ht.update_item(e)
+
+    def action_save(self, uids : list[int]):
+        """Save given uids as raw tobes json"""
+        if not isinstance(uids, Container):
+            uids = [uids]
+        LOGGER.debug("%s", uids)
         # FIXME: implement
 
-    def action_plot_save(self, index):
-        """Save given history index (plot) as png"""
-        LOGGER.debug("%s", index)
+    def action_plot_save(self, uids : list[int]):
+        """Save given uids (plots) as png"""
+        LOGGER.debug("%s", uids)
         # FIXME: implement
 
-    def action_rename(self, index):
-        """Rename given history index"""
-        LOGGER.debug("%s", index)
+    def action_rename(self, uids : list[int]):
+        """Rename given uids"""
+        if len(uids) != 1:
+            self._update_status('Need exactly one item to rename')
+            return
+
+        LOGGER.debug("%s", uids)
         # FIXME: implement
 
-    def action_delete(self, indexes):
-        """Delete given history indexes"""
-        if 'current' == indexes:
-            # FIXME: current should be according to history table, not according to _history(!)
-            if self._history.current_index == -1:
-                indexes = []
+    def action_select(self, uids : list[int]):
+        """Select given uids"""
+        if len(uids) != 1:
+            self._update_status('Need exactly one item to select')
+            return
+
+        uid = uids[0]
+        idx, entry = next(((i, x) for (i, x) in
+                           self._history.indexed( predicate=lambda e: id(e) == uid)),
+                          (None, None))
+        if idx is None or entry is None:
+            LOGGER.debug('no entry with uid %d', uid)
+            return
+
+        # Ensure visibility
+        if not entry.visible:
+            entry.visible = True
+            if 'history_table' in self._ui_elements:
+                self._ui_elements.history_table.update_item(entry)
+
+        self._update_graph_to(idx)
+
+
+    def action_delete(self, uids : list[int] | Literal['current', 'all']):
+        """Delete given uids"""
+        if 'current' == uids:
+            # FIXME: current should prolly be according to history table, not according to _history
+            if self._showing_live or self._history.current_index == -1:
+                uids = []
             else:
                 # FIXME: maybe "unsaved" dialog?
-                indexes = [self._history.current_index]
-        elif 'all' == indexes:
+                uids = [id(self._history.current)]
+        elif 'all' == uids:
             # FIXME: definitely "unsaved" dialog.
-            indexes = list(range(0, len(self._history)))
-        if not isinstance(indexes, Container):
-            indexes = [indexes]
-        LOGGER.debug("%s", indexes)
+            uids = [id(e) for e in self._history.entries()]
+        if not isinstance(uids, Container):
+            uids = [uids]
+
+        indexes = [i for i, _x in self._history.indexed(predicate=lambda e: id(e) in uids)]
 
         ht = None
         if 'history_table' in self._ui_elements:
@@ -827,10 +855,8 @@ class PlotGUI(CommonGUI):
         for idx in sorted(indexes, reverse=True):
             if 0 <= idx < len(self._history):
                 if ht is not None:
-                    ht.sync_delete(idx)
+                    ht.delete_item(self._history[idx])
                 self._history.remove(idx, force=True)
-
-        # FIXME: I bet there's a better way to track what's current etc. Find it.
 
         if self._showing_live:
             self._update_history_label()
@@ -841,7 +867,7 @@ class PlotGUI(CommonGUI):
             # No data -> move to 'live' (if available)
             self._update_graph_to(None)
         else:
-            self._update_graph_to(ci)
+            self.action_history_move(relative=0)
 
 if __name__ == "__main__":
     # pylint: disable=duplicate-code

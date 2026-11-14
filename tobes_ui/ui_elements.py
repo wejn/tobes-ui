@@ -624,6 +624,6 @@ class HistoryLastSpectrumButton(Button):
 
     def _action(self):
         if self._plot_window:
-            self._plot_window.action_history_move(relative=None, absolute=None)  # to live!
+            self._plot_window.action_show_live_capture()
         else:
             LOGGER.debug("no-op (no window)")
