@@ -62,7 +62,7 @@ class PlotGUI(CommonGUI):
         if not initial_data:
             initial_data = []
 
-        self._showing_live = False  # Whether showing live (self._live_spectrum) on the graph
+        self._current_item : None | CapturedSpectrum = None  # Currently shown on the graph
 
         super().__init__(root, spectrometer, "Plot window")
 
@@ -90,6 +90,7 @@ class PlotGUI(CommonGUI):
         if 'graph_type_dropdown' in self._ui_elements:
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
+        self._update_history_label()
 
         # FIXME: file_template & maybe more here
 
@@ -131,6 +132,9 @@ class PlotGUI(CommonGUI):
 
         if 'history_table' in self._ui_elements:
             self._ui_elements.history_table.add_item(item, select)
+
+        if select:
+            self._current_item = self._history.current
 
         self._update_history_label()
 
@@ -510,25 +514,34 @@ class PlotGUI(CommonGUI):
             history_index = None
 
         if history_index is None:
-            self._showing_live = True
-            current_item = self._live_spectrum
-            descriptor = 'live'
+            if self._spectrum is not None:
+                current_item = self._live_spectrum
+                descriptor = 'live'
+            else:
+                current_item = None
+                descriptor = 'none'
         else:
-            self._showing_live = False
             self._history.current_index = history_index
             current_item = self._history.current
             descriptor = f'cached@{history_index}'
 
+        # New current item
+        self._current_item = current_item
+
         # Ensure visibility + selection
         if 'history_table' in self._ui_elements:
             ht = self._ui_elements.history_table
-            if not current_item.visible:
+            if current_item is not None and not current_item.visible:
                 current_item.visible = True
                 ht.update_item(current_item)
             ht.select_item(current_item)
 
+        # Graph it
         with Timer(f"Graph update ({descriptor})"):
-            self._graph.update(current_item.spectrum)  # FIXME: index + history
+            if current_item is None:
+                self._graph.update(None)  # FIXME: index + history
+            else:
+                self._graph.update(current_item.spectrum)  # FIXME: index + history
 
         self._update_history_label()
 
@@ -536,11 +549,10 @@ class PlotGUI(CommonGUI):
         if 'history_label' not in self._ui_elements:
             return
 
-        if self._showing_live:
-            if self._spectrum is not None:
-                label = f'live (-)/{len(self._history)}'
-            else:
-                label = f'none (-)/{len(self._history)}'
+        if self._current_item is None:
+            label = f'none (-)/{len(self._history)}'
+        elif self._current_item.live:
+            label = f'live (-)/{len(self._history)}'
         else:
             label = f'hist {self._history.current_index+1}/{len(self._history)}'
             if self._spectrum is not None:
@@ -567,7 +579,7 @@ class PlotGUI(CommonGUI):
         LOGGER.debug(data)
         super()._apply_sampling_ctrl(data)
 
-        if self._showing_live:
+        if self._current_item and self._current_item.live:
             self._update_graph_to(None) # switch to updated live spectrum
 
     def _apply_smoothing_ctrl(self, data):
@@ -575,7 +587,7 @@ class PlotGUI(CommonGUI):
         LOGGER.debug(data)
         super()._apply_smoothing_ctrl(data)
 
-        if self._showing_live:
+        if self._current_item and self._current_item.live:
             self._update_graph_to(None) # switch to updated live spectrum
 
     def _on_capture_stop(self):
@@ -600,7 +612,7 @@ class PlotGUI(CommonGUI):
             LOGGER.debug('bug: history move by both: %s,%s', relative, absolute)
 
         # If showing live, then relative moves to last index (if any)
-        if self._showing_live and relative is not None:
+        if self._current_item and self._current_item.live and relative is not None:
             relative = 0
 
         cur = self._history.current_index
@@ -750,11 +762,8 @@ class PlotGUI(CommonGUI):
 
         # Set up new
         spectrum = None
-        if self._showing_live:
-            spectrum = self._spectrum
-        else:
-            if len(self._history) > 0:
-                spectrum = self._history.current.spectrum # FIXME: not like this, Trinity (index+history)
+        if self._current_item is not None:
+            spectrum = self._current_item.spectrum
 
         self._graph = graph_class_for_type(value)(
                         canvas=self._ui_elements.plot_canvas,
@@ -777,7 +786,7 @@ class PlotGUI(CommonGUI):
         ht = self._ui_elements.history_table
 
         current_index = None
-        if not self._showing_live:
+        if self._current_item and not self._current_item.live:
             current_index = self._history.current_index
 
         items = self._history.indexed(predicate=lambda entry: id(entry) in uids)
@@ -798,7 +807,7 @@ class PlotGUI(CommonGUI):
                     LOGGER.debug('bug: unhandled mode %s', mode)
             ht.update_item(e)
 
-        if self._showing_live and self._spectrum is not None:
+        if self._current_item and self._current_item.live:
             return
 
         self.action_history_move(relative=0)
@@ -836,20 +845,42 @@ class PlotGUI(CommonGUI):
                     LOGGER.debug('bug: unhandled mode %s', mode)
             ht.update_item(entry)
 
-    def action_save(self, uids : list[int] | Literal['current']):
-        """Save given uids as raw tobes json"""
+    def _normalize_uids(self, uids : list[int] | Literal['current', 'all'],
+                        allow_all=False, allow_current_live=False) -> list[int]:
+        """Normalizes list of uids"""
+        if 'current' == uids:
+            if self._current_item:
+                if not allow_current_live and self._current_item.live:
+                    uids = []
+                else:
+                    uids = [id(self._current_item)]
+            else:
+                uids = []
+        elif 'all' == uids:
+            if allow_all:
+                uids = [id(e) for e in self._history.entries()]
+            else:
+                uids = []
         if not isinstance(uids, Container):
             uids = [uids]
+
+        return uids
+
+    def action_save(self, uids : list[int] | Literal['current']):
+        """Save given uids as raw tobes json"""
+        uids = self._normalize_uids(uids, allow_current_live=True)
         LOGGER.debug("%s", uids)
         # FIXME: implement
 
     def action_plot_save(self, uids : list[int] | Literal['current']):
         """Save given uids (plots) as png"""
+        uids = self._normalize_uids(uids, allow_current_live=True)
         LOGGER.debug("%s", uids)
         # FIXME: implement
 
     def action_rename(self, uids : list[int] | Literal['current']):
         """Rename given uids"""
+        uids = self._normalize_uids(uids, allow_current_live=True)
         if len(uids) != 1:
             self._update_status(f'Need exactly one item to rename, got {len(uids)}')
             return
@@ -859,6 +890,7 @@ class PlotGUI(CommonGUI):
 
     def action_select(self, uids : list[int]):
         """Select given uids"""
+        uids = self._normalize_uids(uids, allow_current_live=True)
         if len(uids) != 1:
             self._update_status(f'Need exactly one item to select, got {len(uids)}')
             return
@@ -879,18 +911,13 @@ class PlotGUI(CommonGUI):
 
     def action_delete(self, uids : list[int] | Literal['current', 'all']):
         """Delete given uids"""
-        if 'current' == uids:
-            # FIXME: current should prolly be according to history table, not according to _history
-            if self._showing_live or self._history.current_index == -1:
-                uids = []
-            else:
-                # FIXME: maybe "unsaved" dialog?
-                uids = [id(self._history.current)]
-        elif 'all' == uids:
-            # FIXME: definitely "unsaved" dialog.
-            uids = [id(e) for e in self._history.entries()]
-        if not isinstance(uids, Container):
-            uids = [uids]
+        uids = self._normalize_uids(uids, allow_all=True)
+
+        if uids == []:
+            self._update_status('Nothing to delete.')
+            return
+
+        # FIXME: "unsaved" dialog? (especially for > 1)
 
         indexes = [i for i, _x in self._history.indexed(predicate=lambda e: id(e) in uids)]
 
@@ -903,9 +930,9 @@ class PlotGUI(CommonGUI):
                     ht.delete_item(self._history[idx])
                 self._history.remove(idx, force=True)
 
-        if self._showing_live:
-            self._update_history_label()
-            return # no need to do anything else
+        if self._current_item and self._current_item.live:
+            self._update_graph_to(None)
+            return
 
         ci = self._history.current_index
         if ci == -1:
