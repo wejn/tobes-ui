@@ -5,6 +5,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import wraps
+from typing import Literal
 
 import tkinter as tk
 from tkinter import ttk
@@ -207,24 +208,26 @@ class HistoryTreeview(ttk.Treeview):
             tags.append(self.NOT_VISIBLE_TAG)
         return tags
 
-    def _append(self, item):
-        """Append given item to treeview"""
-        iid=self.insert('', 'end',
-                        values=self._values_for(item),
-                        tags=self._tags_for(item))
-        LOGGER.debug("item: %s -> %s", id(item), iid)
-        self._uid_to_iid[id(item)] = iid
-        self._iid_to_uid[iid] = id(item)
-
     def __len__(self):
         return len(self.get_children())
 
     def __iter__(self):
         return iter([self._iid_to_uid[c] for c in self.get_children()])
 
-    def add_item(self, item : CapturedSpectrum, select=False):
-        """Add item into the treeview, optionally selecting it"""
-        self._append(item)
+    def add_item(self, item : CapturedSpectrum, select=False,
+                 position : int | Literal['end'] = 'end'):
+        """Add item into the treeview at given position, optionally selecting it"""
+        if id(item) in self._uid_to_iid:
+            LOGGER.debug('item %s already on the list, bail', id(item))
+            return
+
+        iid=self.insert('', position,
+                        values=self._values_for(item),
+                        tags=self._tags_for(item))
+        LOGGER.debug("item: %s -> %s", id(item), iid)
+        self._uid_to_iid[id(item)] = iid
+        self._iid_to_uid[iid] = id(item)
+
         if select:
             self.select_item(item)
 
