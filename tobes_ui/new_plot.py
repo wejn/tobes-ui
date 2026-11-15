@@ -844,7 +844,7 @@ class PlotGUI(CommonGUI):
 
         for uid in uids:
             idx, entry = next(((i, x) for (i, x) in
-                               self._history.indexed( predicate=lambda e: id(e) == uid)),
+                               self._history.indexed(predicate=lambda e, uid=uid: id(e) == uid)),
                               (None, None))
             if self._live_spectrum is not None and uid == id(self._live_spectrum):
                 continue  # do not touch last acquisition (not in history table anyway)
