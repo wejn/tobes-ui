@@ -49,12 +49,14 @@ class HistoryTreeview(ttk.Treeview):
                                 reader=lambda e: '✓' if e.locked else '·'),
         'dirty': HistoryColumn(text='D', anchor='center', width=24, stretch=False,
                                reader=lambda e: '!' if e.dirty else '·'),
-        'name': HistoryColumn(text='Name', anchor='w', width=120, stretch=True,
-                              reader=lambda e: str(e.spectrum.graph_title())),
+        'name': HistoryColumn(
+            text='Name', anchor='w', width=120, stretch=True,
+            reader=lambda e: 'Last acquisition' if e.live else str(e.spectrum.graph_title())),
     }
 
     CURRENT_TAG = 'current'
     NOT_VISIBLE_TAG = 'notvisible'
+    LIVE_TAG = 'live'
 
     def __init__(self, parent, plot_window=None, **kwargs):
         self._plot_window = plot_window
@@ -80,6 +82,7 @@ class HistoryTreeview(ttk.Treeview):
         bold_font.configure(weight='bold')
         self.tag_configure(self.CURRENT_TAG, font=bold_font, background='lightgray')
         self.tag_configure(self.NOT_VISIBLE_TAG, foreground='lightgray')
+        self.tag_configure(self.LIVE_TAG, foreground='green')
 
         self.bind('<Delete>', self._on_delete)
         self.bind('<KeyPress-Delete>', self._on_delete)
@@ -202,6 +205,8 @@ class HistoryTreeview(ttk.Treeview):
     def _tags_for(self, item, is_current=False):
         """Give treeview tags for given item"""
         tags = []
+        if item.live:
+            tags.append(self.LIVE_TAG)
         if is_current:
             tags.append(self.CURRENT_TAG)
         if not item.visible:
@@ -257,7 +262,6 @@ class HistoryTreeview(ttk.Treeview):
         self.item(iid,
                   values=self._values_for(item),
                   tags=self._tags_for(item, is_current=self._current_iid==iid))
-
 
     def select_item(self, item : CapturedSpectrum | None):
         """Select given item as current, or None"""
