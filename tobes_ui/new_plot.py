@@ -797,7 +797,7 @@ class PlotGUI(CommonGUI):
         """Change visible status for a list of uids, in given mode"""
         if not isinstance(uids, Container):
             uids = [uids]
-        LOGGER.debug("%s", uids)
+        LOGGER.debug("%s, %s", mode, uids)
 
         if 'history_table' not in self._ui_elements:
             return
@@ -836,7 +836,7 @@ class PlotGUI(CommonGUI):
         """Change locked status for a list of uids, in given mode"""
         if not isinstance(uids, Container):
             uids = [uids]
-        LOGGER.debug("%s", uids)
+        LOGGER.debug("%s, %s", mode, uids)
 
         if 'history_table' not in self._ui_elements:
             return
