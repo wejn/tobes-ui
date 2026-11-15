@@ -6,7 +6,7 @@ from datetime import datetime
 import pprint # pylint: disable=unused-import
 import sys
 import tkinter as tk
-from tkinter import ttk
+from tkinter import simpledialog, ttk
 from typing import Literal
 
 import matplotlib
@@ -492,10 +492,13 @@ class PlotGUI(CommonGUI):
         if 'last_spectrum_button' in self._ui_elements:
             self._ui_elements.last_spectrum_button.disabled = False
 
+        ht = None
+        if 'history_table' in self._ui_elements:
+            ht = self._ui_elements.history_table
+
         if not self._live_spectrum_in_history:
-            if 'history_table' in self._ui_elements:
-                self._ui_elements.history_table.add_item(
-                        self._live_spectrum, position=0, select=False)
+            if ht is not None:
+                ht.add_item(self._live_spectrum, position=0, select=False)
                 self._live_spectrum_in_history = True
 
         new_index = None  # None = live
@@ -504,6 +507,12 @@ class PlotGUI(CommonGUI):
                     self._captured_spectrum_for(
                         file=None, spectrum=spectrum, dirty=True, locked=False),
                     select=False)
+            self._live_spectrum.dirty = False
+        else:
+            self._live_spectrum.dirty = True
+
+        if ht is not None and self._live_spectrum_in_history:
+            ht.update_item(self._live_spectrum)
 
         self._update_graph_to(new_index)
 
@@ -528,6 +537,12 @@ class PlotGUI(CommonGUI):
         # New current item
         self._current_item = current_item
 
+        self._redraw_graph('-> ' + descriptor)
+
+    def _redraw_graph(self, descriptor='generic update'):
+        """Redraws graph (and history label), citing given descriptor"""
+        current_item = self._current_item
+
         # Ensure visibility + selection
         if 'history_table' in self._ui_elements:
             ht = self._ui_elements.history_table
@@ -540,6 +555,7 @@ class PlotGUI(CommonGUI):
         with Timer(f"Graph update ({descriptor})"):
             if current_item is None:
                 self._graph.update(None)  # FIXME: index + history
+                self._graph.redraw()  # forced redraw (empty graphs don't do it by default)
             else:
                 self._graph.update(current_item.spectrum)  # FIXME: index + history
 
@@ -580,7 +596,7 @@ class PlotGUI(CommonGUI):
         super()._apply_sampling_ctrl(data)
 
         if self._current_item and self._current_item.live:
-            self._update_graph_to(None) # switch to updated live spectrum
+            self._redraw_graph('sampling ctrl')
 
     def _apply_smoothing_ctrl(self, data):
         """Applies Smoothing Control data"""
@@ -588,7 +604,7 @@ class PlotGUI(CommonGUI):
         super()._apply_smoothing_ctrl(data)
 
         if self._current_item and self._current_item.live:
-            self._update_graph_to(None) # switch to updated live spectrum
+            self._redraw_graph('smoothing ctrl')
 
     def _on_capture_stop(self):
         """Event that runs when capture ist stopped in refresh loop."""
@@ -660,6 +676,10 @@ class PlotGUI(CommonGUI):
                 self._captured_spectrum_for(
                     file=None, spectrum=spectrum, dirty=True, locked=False),
                 select=False)
+        if self._live_spectrum_in_history:
+            self._live_spectrum.dirty = False
+            if 'history_table' in self._ui_elements:
+                self._ui_elements.history_table.update_item(self._live_spectrum)
 
     def action_auto_capture_into_history(self, capture):
         """Automatically capture newly acquired spectra into history."""
@@ -761,18 +781,16 @@ class PlotGUI(CommonGUI):
         self._ui_elements.plot_canvas.figure.axes[0].set_aspect('auto')
 
         # Set up new
-        spectrum = None
-        if self._current_item is not None:
-            spectrum = self._current_item.spectrum
-
         self._graph = graph_class_for_type(value)(
                         canvas=self._ui_elements.plot_canvas,
                         axis=None,
-                        spectrum=spectrum)
+                        spectrum=None)
         self._graph_type = value
 
         # FIXME: disable xaxis_zoom for locus-based graphs (somehow, possibly by checking class constant)
         # FIXME: reset zoom controller between switches?
+
+        self._redraw_graph('type switch')
 
     def action_visibility_change(self, uids : list[int],
                                  mode : Literal['set', 'toggle', 'unset'] = 'toggle'):
@@ -808,6 +826,7 @@ class PlotGUI(CommonGUI):
             ht.update_item(e)
 
         if self._current_item and self._current_item.live:
+            self._redraw_graph('vis change')
             return
 
         self.action_history_move(relative=0)
@@ -866,6 +885,26 @@ class PlotGUI(CommonGUI):
 
         return uids
 
+    def _uid_to_item(self, uid : int) -> CapturedSpectrum:
+        """Finds item for given uid, either in live or history"""
+        # Current
+        if uid == id(self._current_item):
+            return self._current_item
+
+        # Live
+        if self._live_spectrum and uid == id(self._live_spectrum):
+            return self._live_spectrum
+
+        # History
+        entry = next((x for _i, x in
+                      self._history.indexed( predicate=lambda e: id(e) == uid)),
+                     None)
+        if entry is None:
+            LOGGER.debug('no entry with uid %d', uid)
+            return None
+
+        return entry
+
     def action_save(self, uids : list[int] | Literal['current']):
         """Save given uids as raw tobes json"""
         uids = self._normalize_uids(uids, allow_current_live=True)
@@ -885,8 +924,21 @@ class PlotGUI(CommonGUI):
             self._update_status(f'Need exactly one item to rename, got {len(uids)}')
             return
 
-        LOGGER.debug("%s", uids)
-        # FIXME: implement
+        uid = uids[0]
+        item = self._uid_to_item(uid)
+        if item is None:
+            return
+
+        result = simpledialog.askstring("Plot name", "Plot name:",
+                                        parent=self._root,
+                                        initialvalue=item.spectrum.name)
+        if result is not None:
+            item.spectrum.name = result
+            item.dirty = True
+            if 'history_table' in self._ui_elements:
+                self._ui_elements.history_table.update_item(item)
+            if item.visible:
+                self._redraw_graph('name change')
 
     def action_select(self, uids : list[int]):
         """Select given uids"""
@@ -931,7 +983,7 @@ class PlotGUI(CommonGUI):
                 self._history.remove(idx, force=True)
 
         if self._current_item and self._current_item.live:
-            self._update_graph_to(None)
+            self._redraw_graph('deletes')
             return
 
         ci = self._history.current_index
