@@ -47,7 +47,7 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
         if not expanded_path.is_file():
             raise ValueError("Non-file entities are not a good json source")
         try:
-            self._data = Loader.load('json:' + str(expanded_path))
+            self._data, _fn = Loader.load('json:' + str(expanded_path))
         except (OSError, ValueError, json.decoder.JSONDecodeError) as exc:
             raise ValueError(f"Couldn't load json: {exc}") from exc
 

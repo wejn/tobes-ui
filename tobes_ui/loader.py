@@ -29,8 +29,11 @@ class Loader(ABC):
             Loader._loader_types[type_] = cls
 
     @classmethod
-    def load(cls, file: str) -> 'Spectrum':
-        """Method for loading Specrum in a generic fashion"""
+    def load(cls, file: str) -> ('Spectrum', str):
+        """Method for loading Specrum in a generic fashion.
+
+        Returns Spectrum and canonical file name (type:filename).
+        """
         import tobes_ui.loaders # pylint: disable=import-outside-toplevel, unused-import
 
         if ':' in file:
@@ -40,8 +43,8 @@ class Loader(ABC):
                 LOGGER.debug("Trying loader type=%s with id=%s", type_, file_id)
                 try:
                     spectrum = Loader._loader_types[type_].load(file_id)
-                    LOGGER.debug("Success: %s", spectrum)
-                    return spectrum
+                    LOGGER.debug("Success with type: %s", type_)
+                    return (spectrum, file)
                 except Exception as ex:  # pylint: disable=broad-exception-caught
                     LOGGER.debug("Loader type=%s doesn't work: %s", type_, ex)
                     raise ValueError(f"Couldn't initialize loadr {type_}: {ex})") from ex
@@ -54,8 +57,12 @@ class Loader(ABC):
             LOGGER.debug("Trying loader class: %s", loader_cls)
             try:
                 spectrum = loader_cls.load(file)
-                LOGGER.debug("Success: %s", spectrum)
-                return spectrum
+                type_ = next((t for t, c in Loader._loader_types.items() if c == loader_cls), None)
+                if type_ is None:  # shouldn't happen
+                    LOGGER.warning('BUG: No idea what type "%s" is -- native?', file)
+                    type_ = 'garble'
+                LOGGER.debug("Success with class: %s (type: %s)", loader_cls, type_)
+                return (spectrum, f'{type_}:{file}')
             except Exception as ex:  # pylint: disable=broad-exception-caught
                 LOGGER.debug("Loader type=%s doesn't work: %s", loader_cls, ex)
 

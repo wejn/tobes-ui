@@ -364,7 +364,8 @@ def main():  # pylint: disable=too-many-locals
                 files.extend([file_pattern])
         for filename in files:
             try:
-                data[filename] = Loader.load(filename)
+                spectrum, fn = Loader.load(filename)
+                data[fn] = spectrum
             except (OSError, ValueError, json.decoder.JSONDecodeError) as exc:
                 print(f"File '{filename}' couldn't be parsed, skipping: {exc}")
 
