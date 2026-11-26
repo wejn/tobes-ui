@@ -100,6 +100,12 @@ class HistoryTreeview(ttk.Treeview):
         self.bind('<Button-1>', self._on_click)
         self.bind('<Button-2>', self._on_click)
         self.bind('<Button-3>', self._on_click)
+        self.bind('<Control-a>', self._on_select_all)
+        self.bind('<Control-A>', self._on_focus_out)
+
+    def _on_select_all(self, _event):
+        """Select all"""
+        self.selection_set(self.get_children())
 
     def _on_focus_out(self, _event):
         """Clear selection on focus out"""
