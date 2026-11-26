@@ -907,7 +907,7 @@ class PlotGUI(CommonGUI):
 
         return entry
 
-    def _path_from_template(self, filetype, item : CapturedSpectrum):
+    def _path_from_template(self, filetype, item : CapturedSpectrum, with_graph_type = True):
         snap_time = item.spectrum.ts if item is not None else time.time()
         if not filetype.startswith('.'):
             filetype = '.' + filetype
@@ -920,7 +920,7 @@ class PlotGUI(CommonGUI):
                 name = 'spectrum'
             template_values = {
                     'name': name,
-                    'graph_type': '-' + str(self._graph_type),
+                    'graph_type': f'-{self._graph_type}' if with_graph_type else '',
                     'timestamp': str(int(snap_time.timestamp())),
                     'timestamp_full': str(snap_time.timestamp()),
                     'timestamp_human': str(snap_time),
@@ -932,7 +932,82 @@ class PlotGUI(CommonGUI):
         """Save given uids as raw tobes json"""
         uids = self._normalize_uids(uids, allow_current_live=True)
         LOGGER.debug("%s", uids)
-        # FIXME: implement
+
+        ht = None
+        if 'history_table' in self._ui_elements:
+            ht = self._ui_elements.history_table
+
+        if not uids:
+            self._update_status('Nothing to save.')
+
+        invalid = 0  # no item for uid
+        no_filename = 0  # no filename given
+        not_dirty = 0  # not dirty
+        saved = 0  # actually saved
+        for uid in uids:
+            item = self._uid_to_item(uid)
+            if item is None:
+                invalid += 1
+                continue
+
+            if not item.dirty:
+                not_dirty += 1
+                continue
+
+            # FIXME: Broken when not tobes-native or when with prefix
+            if not item.file_name:
+                path = self._path_from_template('json', item, with_graph_type=False)
+                if item.spectrum.name:
+                    name = f'"{item.spectrum.name}"'
+                else:
+                    name = 'plot'
+                filename = filedialog.asksaveasfilename(
+                        title=f'Save {name} as...',
+                        defaultextension='.json',
+                        filetypes=[
+                            ('JSON files', '*.json'),
+                            ('All files', '*.*')
+                            ],
+                        initialfile=path.name,
+                        initialdir=path.parent,
+                        confirmoverwrite=True,  # FIXME: app-setting?
+                )
+
+                if not filename:
+                    no_filename += 1
+                    continue
+
+                item.file_name = filename
+
+            with open(item.file_name, 'w', encoding='utf-8') as file:
+                file.write(item.spectrum.to_json())
+            item.dirty=False
+            saved += 1
+            if ht is not None:
+                ht.update_item(item)
+
+        if len(uids) == 1:
+            if saved > 0:
+                self._update_status(f'Saved as: {item.file_name}')
+            elif invalid > 0:
+                self._update_status('Not saved: invalid item.')
+            elif no_filename > 0:
+                self._update_status('Not saved.')
+            elif not_dirty > 0:
+                self._update_status('Not saved: not dirty.')
+            else:
+                self._update_status('Not saved: dunno why.')
+        else:
+            reasons = []
+            if saved > 0:
+                reasons.append(f'ok={saved}')
+            if not_dirty > 0:
+                reasons.append(f'not dirty={not_dirty}')
+            if no_filename > 0:
+                reasons.append(f'no filename={no_filename}')
+            if invalid > 0:
+                reasons.append(f'invalid={invalid}')
+            self._update_status(f'Multi-save {saved}/{len(uids)}: {", ".join(reasons)}')
 
     def action_plot_save(self):
         """Save current plot as png"""
