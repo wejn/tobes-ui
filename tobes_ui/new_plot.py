@@ -940,7 +940,7 @@ class PlotGUI(CommonGUI):
         if not uids:
             self._update_status('Nothing to save.')
 
-        invalid = 0  # no item for uid
+        invalid = 0  # no item for uid, or invalid filetype
         no_filename = 0  # no filename given
         not_dirty = 0  # not dirty
         saved = 0  # actually saved
@@ -954,13 +954,19 @@ class PlotGUI(CommonGUI):
                 not_dirty += 1
                 continue
 
-            # FIXME: Broken when not tobes-native or when with prefix
-            if not item.file_name:
-                path = self._path_from_template('json', item, with_graph_type=False)
+            if not item.file_name or not item.file_name.startswith('json:'):
+                if not item.file_name:
+                    # No filename yet
+                    path = self._path_from_template('json', item, with_graph_type=False)
+                else:
+                    # Non-native file type -> add json
+                    type_, file_id = item.file_name.split(':', 2)
+                    path = Path(file_id + '.json')
+
                 if item.spectrum.name:
                     name = f'"{item.spectrum.name}"'
                 else:
-                    name = 'plot'
+                    name = 'spectrum'
                 filename = filedialog.asksaveasfilename(
                         title=f'Save {name} as...',
                         defaultextension='.json',
@@ -977,9 +983,15 @@ class PlotGUI(CommonGUI):
                     no_filename += 1
                     continue
 
-                item.file_name = filename
+                item.file_name = 'json:' + filename
 
-            with open(item.file_name, 'w', encoding='utf-8') as file:
+            type_, file_id = item.file_name.split(':', 2)
+            if type_ != 'json':
+                LOGGER.debug('invalid filetype to save: %s (uid %s)', item.file_name, uid)
+                invalid += 1
+                continue
+
+            with open(file_id, 'w', encoding='utf-8') as file:
                 file.write(item.spectrum.to_json())
             item.dirty=False
             saved += 1
