@@ -3,10 +3,12 @@
 
 from collections.abc import Container
 from datetime import datetime
+from pathlib import Path
 import pprint # pylint: disable=unused-import
 import sys
+import time
 import tkinter as tk
-from tkinter import simpledialog, ttk
+from tkinter import filedialog, simpledialog, ttk
 from typing import Literal
 
 import matplotlib
@@ -92,7 +94,7 @@ class PlotGUI(CommonGUI):
         self.action_set_graph_type(graph_type)
         self._update_history_label()
 
-        # FIXME: file_template & maybe more here
+        self._file_template = file_template
 
         if 'refresh_toggle_button' in self._ui_elements:
             self._ui_elements.refresh_toggle_button.set_state(
@@ -905,17 +907,67 @@ class PlotGUI(CommonGUI):
 
         return entry
 
+    def _path_from_template(self, filetype, item : CapturedSpectrum):
+        snap_time = item.spectrum.ts if item is not None else time.time()
+        if not filetype.startswith('.'):
+            filetype = '.' + filetype
+        if self._file_template is None:
+            filename = f'spectrum-{time.time()}' + filetype
+        else:
+            if item is not None and item.spectrum.name is not None:
+                name = item.spectrum.name
+            else:
+                name = 'spectrum'
+            template_values = {
+                    'name': name,
+                    'graph_type': '-' + str(self._graph_type),
+                    'timestamp': str(int(snap_time.timestamp())),
+                    'timestamp_full': str(snap_time.timestamp()),
+                    'timestamp_human': str(snap_time),
+            }
+            filename = self._file_template.format(**template_values) + filetype
+        return Path(filename)
+
     def action_save(self, uids : list[int] | Literal['current']):
         """Save given uids as raw tobes json"""
         uids = self._normalize_uids(uids, allow_current_live=True)
         LOGGER.debug("%s", uids)
         # FIXME: implement
 
-    def action_plot_save(self, uids : list[int] | Literal['current']):
-        """Save given uids (plots) as png"""
-        uids = self._normalize_uids(uids, allow_current_live=True)
-        LOGGER.debug("%s", uids)
-        # FIXME: implement
+    def action_plot_save(self):
+        """Save current plot as png"""
+        if self._current_item is None:
+            self._update_status('Nothing to save (yet).')
+            return
+        if 'plot_canvas' not in self._ui_elements:
+            LOGGER.debug('no canvas')
+            return
+
+        path = self._path_from_template('png', self._current_item)
+        if self._current_item.spectrum.name:
+            name = f'"{self._current_item.spectrum.name}"'
+        else:
+            name = 'plot'
+        filename = filedialog.asksaveasfilename(
+                title=f'Save {name} as...',
+                defaultextension='.png',
+                filetypes=[
+                    ('PNG Images', '*.png'),
+                    ('All files', '*.*')
+                    ],
+                initialfile=path.name,
+                initialdir=path.parent,
+                confirmoverwrite=True,  # FIXME: app-setting?
+        )
+
+        if not filename:
+            LOGGER.debug('no filename, skip')
+            return
+
+        canvas = self._ui_elements.plot_canvas
+        fig = canvas.figure
+        fig.savefig(filename, format='png', dpi=300)  # FIXME: app-setting?
+        self._update_status(f'Saved as {filename}')
 
     def action_rename(self, uids : list[int] | Literal['current']):
         """Rename given uids"""

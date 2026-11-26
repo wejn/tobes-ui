@@ -252,7 +252,7 @@ class PlotSaveButton(Button):
 
     def _action(self):
         if self._plot_window:
-            self._plot_window.action_plot_save('current')
+            self._plot_window.action_plot_save()
         else:
             LOGGER.debug("no-op (no window)")
 
