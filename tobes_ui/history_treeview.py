@@ -143,8 +143,7 @@ class HistoryTreeview(ttk.Treeview):
 
         region = self.identify_region(event.x, event.y)
         if region == 'nothing':
-            LOGGER.debug('empty space clicked')
-            # FIXME: empty space -> add spectra
+            self._plot_window.action_add_more_saved_files()
         elif region == 'heading':
             self._on_click(event)
         elif region == 'cell':

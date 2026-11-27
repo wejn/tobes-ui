@@ -3,6 +3,7 @@
 
 from collections.abc import Container
 from datetime import datetime
+import json
 from pathlib import Path
 import pprint # pylint: disable=unused-import
 import sys
@@ -26,6 +27,7 @@ from tobes_ui.common import Timer
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.history_treeview import HistoryTreeview
+from tobes_ui.loader import Loader
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
 from tobes_ui.spectrum_history import SpectrumHistory
@@ -611,6 +613,38 @@ class PlotGUI(CommonGUI):
     def _on_capture_stop(self):
         """Event that runs when capture ist stopped in refresh loop."""
         self.action_set_refresh(self._refresh_type)  # Make sure the UI is consistent.
+
+    def action_add_more_saved_files(self):
+        """Add more saved files to the history."""
+
+        file_paths = filedialog.askopenfilenames(
+                title='Load more saved files',
+                filetypes=[
+                    ('JSON files', '*.json'),
+                    ('CSV files', '*.csv'),
+                    ('OHS files', '*.ohs'),
+                    ('All files', '*.*'),
+                ],
+        )
+
+        if not file_paths:
+            return
+
+        data = {}
+        invalid = 0
+        success = 0
+        for path in file_paths:
+            try:
+                spectrum, fn = Loader.load(path)
+                data[fn] = spectrum
+                success += 1
+            except (OSError, ValueError, json.decoder.JSONDecodeError) as exc:
+                LOGGER.debug("File '%s' couldn't be parsed, skipping: %s", path, exc)
+                invalid += 1
+
+        for file, spectrum in data.items():
+            self._add_to_history(self._captured_spectrum_for(file, spectrum))
+        self._update_status(f'File load: success={success}, invalid={invalid}')
 
     def action_show_live_capture(self):
         """Show live capture"""
