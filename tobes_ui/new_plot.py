@@ -341,14 +341,18 @@ class PlotGUI(CommonGUI):
 
         fig.set_layout_engine('compressed')
 
+        canvas.mpl_connect('scroll_event', self._on_plot_scroll)
         # FIXME: enable these when ready
-        #canvas.mpl_connect('scroll_event', self._on_plot_scroll)
         #canvas.mpl_connect('motion_notify_event', self._on_motion)
         #canvas.mpl_connect('key_press_event', self._on_keypress)
 
         self._ui_elements.plot_canvas = canvas
 
         return canvas.get_tk_widget()
+
+    def _on_plot_scroll(self, event):
+        if 'xaxis_zoom' in self._ui_elements:
+            self._ui_elements.xaxis_zoom.scroll_handler(event)
 
     def _setup_capture_options_frame(self, parent):
         cof_outer = tk.Frame(parent)
@@ -569,7 +573,13 @@ class PlotGUI(CommonGUI):
                 self._graph.update(spectrum=current_item.spectrum,
                                    additional_items=additional_items)
 
+        # Update label
         self._update_history_label()
+
+        # Update zoom controller
+        if 'xaxis_zoom' in self._ui_elements and self._graph.zoomable:
+            xaz = self._ui_elements.xaxis_zoom
+            xaz.update_limits(reset_zoom=xaz.showing_all, redraw=True)  # FIXME: need the redraw?
 
     def _update_history_label(self):
         if 'history_label' not in self._ui_elements:
@@ -815,6 +825,10 @@ class PlotGUI(CommonGUI):
         if value == self._graph_type:
             return
 
+        xaz = None
+        if 'xaxis_zoom' in self._ui_elements:
+            xaz = self._ui_elements.xaxis_zoom
+
         # Clean up old
         if self._graph is not None:
             self._graph.destroy()
@@ -828,9 +842,8 @@ class PlotGUI(CommonGUI):
                         spectrum=None,
                         additional_items=None)
         self._graph_type = value
-
-        # FIXME: disable xaxis_zoom for locus-based graphs (somehow, possibly by checking class constant)
-        # FIXME: reset zoom controller between switches?
+        if xaz is not None:
+            xaz.disabled = not self._graph.zoomable
 
         self._redraw_graph('type switch')
 

@@ -57,6 +57,7 @@ class Graph(ABC):
         self._canvas = canvas
         self._fig = canvas.figure
         self._axis = self._fig.axes[0]
+        self._zoomable = True  # Default
 
     @abstractmethod
     def update(self, spectrum, additional_items):
@@ -70,6 +71,11 @@ class Graph(ABC):
     @abstractmethod
     def destroy(self):
         """Clean-up on the way out."""
+
+    @property
+    def zoomable(self):
+        """Is the graph zoomable?"""
+        return self._zoomable
 
 
 class GraphLine(Graph):
@@ -207,6 +213,7 @@ class LocusGraph(Graph):
 
     def __init__(self, canvas, spectrum=None, additional_items=None):
         super().__init__(canvas, spectrum, additional_items)
+        self._zoomable = False  # NOT zoomable
 
         self._kwargs = {
                 'annotate_kwargs': {'annotate':False},
@@ -289,6 +296,7 @@ class GraphTM3018(Graph):
 
     def __init__(self, canvas, spectrum=None, additional_items=None):
         super().__init__(canvas, spectrum, additional_items)
+        self._zoomable = False
 
         self._kwargs = {
                 'annotate_kwargs': {'annotate':False},

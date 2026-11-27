@@ -23,6 +23,9 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
 
     def update_limits(self, xlim=None, reset_zoom=False, redraw=False):
         """Update limits of the graph. If xlim not given, it's taken from the ax."""
+        if self._disabled:
+            return
+
         if xlim is None:
             xlim = self._ax.get_xlim()
 
@@ -157,11 +160,16 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
         self._ax.set_xlim(self._current_xlim)
         self._canvas.draw_idle()
 
+    @property
+    def showing_all(self):
+        """Showing everything (maximally zoomed out)?"""
+        return self._current_width >= self._full_width * 0.999
+
     def _update_controls_state(self):
         full_width = self._full_width
         current_width = self._current_width
 
-        if self._disabled or current_width >= full_width * 0.999:
+        if self._disabled or self.showing_all:
             self._zoom_out_btn.state(['disabled'])
 
             self._scrollbar.configure(from_=0, to=0)
