@@ -149,7 +149,7 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
         full_width = self._full_width
         current_width = self._current_width
 
-        if current_width >= full_width:
+        if current_width >= full_width * 0.999:
             self._scrollbar.configure(from_=0, to=0)
             self._scrollbar.set(0)
         else:
