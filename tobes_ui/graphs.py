@@ -53,13 +53,13 @@ from .types import GraphType
 class Graph(ABC):
     """Common ancestor for graphs."""
 
-    def __init__(self, canvas, axis, _spectrum=None):
+    def __init__(self, canvas, spectrum=None, additional_items=None):
         self._canvas = canvas
         self._fig = canvas.figure
-        self._axis = axis if axis is not None else self._fig.axes[0]
+        self._axis = self._fig.axes[0]
 
     @abstractmethod
-    def update(self, spectrum):
+    def update(self, spectrum, additional_items):
         """Update the graph & redraw."""
 
     def redraw(self):
@@ -75,8 +75,8 @@ class Graph(ABC):
 class GraphLine(Graph):
     """Line graph, the most basic of them all."""
 
-    def __init__(self, canvas, axis, spectrum=None):
-        super().__init__(canvas, axis, spectrum)
+    def __init__(self, canvas, spectrum=None, additional_items=None):
+        super().__init__(canvas, spectrum, additional_items)
 
         self._line, = self._axis.plot([380, 780], [0, 0], 'b-', linewidth=1)
         self._axis.set_ylim(bottom=0, top=1000*1.02)
@@ -86,9 +86,9 @@ class GraphLine(Graph):
         self._axis.grid(True, alpha=0.3)
         self._axis.set_aspect('auto')
 
-        self.update(spectrum)
+        self.update(spectrum, additional_items)
 
-    def update(self, spectrum):
+    def update(self, spectrum, additional_items):
         """Update the graph & redraw."""
         if spectrum is None:
             return
@@ -113,8 +113,8 @@ class GraphSpectrum(Graph):
 
     Y_MARGIN = 1.05 # 5% above ymax
 
-    def __init__(self, canvas, axis, spectrum=None):
-        super().__init__(canvas, axis, spectrum)
+    def __init__(self, canvas, spectrum=None, additional_items=None):
+        super().__init__(canvas, spectrum, additional_items)
 
         self._range = None
         self._y_max = 1000 # YOLO
@@ -145,9 +145,9 @@ class GraphSpectrum(Graph):
         self._axis.set_title('Spectral Data')
         self._axis.grid(True, alpha=0.3)
 
-        self.update(spectrum)
+        self.update(spectrum, additional_items)
 
-    def update(self, spectrum):
+    def update(self, spectrum, additional_items):
         """Update the graph & redraw."""
         if spectrum is None:
             return
@@ -205,8 +205,8 @@ class LocusGraph(Graph):
                     f"{cls.__name__} must define {name}"
                 )
 
-    def __init__(self, canvas, axis, spectrum=None):
-        super().__init__(canvas, axis, spectrum)
+    def __init__(self, canvas, spectrum=None, additional_items=None):
+        super().__init__(canvas, spectrum, additional_items)
 
         self._kwargs = {
                 'annotate_kwargs': {'annotate':False},
@@ -225,10 +225,10 @@ class LocusGraph(Graph):
 
         self._point = None  # no point (yet)
 
-        self.update(spectrum)
+        self.update(spectrum, additional_items)
 
 
-    def update(self, spectrum):
+    def update(self, spectrum, additional_items):
         """Update the graph & redraw."""
 
         if spectrum is not None:
@@ -287,8 +287,8 @@ class GraphCIE1976UCS(LocusGraph):
 class GraphTM3018(Graph):
     """TM3018 graph."""
 
-    def __init__(self, canvas, axis, spectrum=None):
-        super().__init__(canvas, axis, spectrum)
+    def __init__(self, canvas, spectrum=None, additional_items=None):
+        super().__init__(canvas, spectrum, additional_items)
 
         self._kwargs = {
                 'annotate_kwargs': {'annotate':False},
@@ -306,9 +306,9 @@ class GraphTM3018(Graph):
         self._axis.axis('off')
         self._axis.set_aspect('auto')
 
-        self.update(spectrum)
+        self.update(spectrum, additional_items)
 
-    def update(self, spectrum):
+    def update(self, spectrum, additional_items):
         """Update the graph & redraw."""
         if spectrum is None:
             return

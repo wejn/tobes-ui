@@ -555,13 +555,19 @@ class PlotGUI(CommonGUI):
                 ht.update_item(current_item)
             ht.select_item(current_item)
 
+        # Get additional visible items (not the current one)
+        additional_items = self._history.filter(
+                predicate=lambda e: e.visible and id(e) != id(current_item))
+
         # Graph it
         with Timer(f"Graph update ({descriptor})"):
             if current_item is None:
-                self._graph.update(None)  # FIXME: index + history
+                self._graph.update(spectrum=None,
+                                   additional_items=[])  # No current item, no vegan powers!
                 self._graph.redraw()  # forced redraw (empty graphs don't do it by default)
             else:
-                self._graph.update(current_item.spectrum)  # FIXME: index + history
+                self._graph.update(spectrum=current_item.spectrum,
+                                   additional_items=additional_items)
 
         self._update_history_label()
 
@@ -819,8 +825,8 @@ class PlotGUI(CommonGUI):
         # Set up new
         self._graph = graph_class_for_type(value)(
                         canvas=self._ui_elements.plot_canvas,
-                        axis=None,
-                        spectrum=None)
+                        spectrum=None,
+                        additional_items=None)
         self._graph_type = value
 
         # FIXME: disable xaxis_zoom for locus-based graphs (somehow, possibly by checking class constant)
