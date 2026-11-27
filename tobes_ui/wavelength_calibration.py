@@ -726,10 +726,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
     def _on_plot_scroll(self, event):
         """Callback on scroll events."""
         if self._ui_elements.xaxis_zoom is not None:
-            if event.button == 'up':
-                self._ui_elements.xaxis_zoom.zoom_in(center=event.xdata)
-            elif event.button == 'down':
-                self._ui_elements.xaxis_zoom.zoom_out(center=event.xdata)
+            self._ui_elements.xaxis_zoom.scroll_handler(event)
         self._on_motion(event=None)
 
     def _setup_plot(self, parent):

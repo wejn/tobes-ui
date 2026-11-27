@@ -13,6 +13,7 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
         self._canvas = canvas
         self._ax = ax
         self._zoom_factor = zoom_factor
+        self._disabled = False
 
         self._full_xlim = self._ax.get_xlim()
         self._current_xlim = list(self._full_xlim)
@@ -29,28 +30,27 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
             self._full_xlim = xlim
             self._current_xlim = list(self._full_xlim)
         else:
-            old_full_width = self._full_width
-            zoom_level = self._current_width / old_full_width
-
-            center = self._center
-            if old_full_width > 0:
-                center_ratio = (center - self._full_xlim[0]) / old_full_width
-            else:
-                center_ratio = 0.5
-
             self._full_xlim = xlim
-            new_full_width = self._full_width
-
-            new_width = new_full_width * zoom_level
-            new_center = self._full_xlim[0] + center_ratio * new_full_width
-
-            self._current_xlim[0] = new_center - new_width / 2
-            self._current_xlim[1] = new_center + new_width / 2
+            self._current_xlim[0] = max(xlim[0], self._current_xlim[0])
+            self._current_xlim[1] = min(xlim[1], self._current_xlim[1])
+            if self._current_xlim[0] >= self._current_xlim[1]:
+                self._current_xlim = list(self._full_xlim)
 
         self._clamp_limits()
         self._update_controls_state()
         if redraw:
             self._update_plot()
+
+    @property
+    def disabled(self):
+        """Getter for disabled"""
+        return self._disabled
+
+    @disabled.setter
+    def disabled(self, val):
+        """Setter for disabled"""
+        self._disabled = val
+        self._update_controls_state()
 
     @property
     def _full_width(self):
@@ -103,17 +103,29 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
 
     def zoom_in(self, center=None):
         """Zooms in (increase magnification)."""
+        if self._disabled:
+            return
+
         self._apply_zoom(1.0 / self._zoom_factor, center)
 
     def zoom_out(self, center=None):
         """Zooms out (decrease magnification)."""
+        if self._disabled:
+            return
+
         self._apply_zoom(self._zoom_factor, center)
 
     def scroll_by(self, delta):
         """Applies scroll delta"""
+        if self._disabled:
+            return
+
         self._scrollbar.set(self._scrollbar.get() + delta)
 
     def _on_scroll(self, value):
+        if self._disabled:
+            return
+
         value = float(value)
         current_width = self._current_width # must cache, changing _current_xlim!
 
@@ -145,27 +157,47 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
         self._ax.set_xlim(self._current_xlim)
         self._canvas.draw_idle()
 
-    def _update_scrollbar(self):
+    def _update_controls_state(self):
         full_width = self._full_width
         current_width = self._current_width
 
-        if current_width >= full_width * 0.999:
+        if self._disabled or current_width >= full_width * 0.999:
+            self._zoom_out_btn.state(['disabled'])
+
             self._scrollbar.configure(from_=0, to=0)
             self._scrollbar.set(0)
         else:
+            self._zoom_out_btn.state(['!disabled'])
+
             self._scrollbar.configure(from_=0, to=100)
             offset = self._current_xlim[0] - self._full_xlim[0]
             scroll_range = full_width - current_width
             value = (offset / scroll_range) * 100 if scroll_range > 0 else 0
             self._scrollbar.set(value)
 
-    def _update_controls_state(self):
-        if self._current_width >= self._full_width * 0.999:
-            self._zoom_out_btn.state(['disabled'])
+        if self._disabled:
+            self._zoom_in_btn.state(['disabled'])
         else:
-            self._zoom_out_btn.state(['!disabled'])
+            self._zoom_in_btn.state(['!disabled'])
 
-        self._update_scrollbar()
+    def scroll_handler(self, event):
+        """Scroll handler to use with mpl_connect"""
+        if self._disabled:
+            return
+
+        if event.xdata is not None:
+            if event.button == 'up':
+                if event.key == 'shift':
+                    quarter_w = (self._current_width / self._full_width) * (100/4)
+                    self.scroll_by(quarter_w)
+                else:
+                    self.zoom_in(center=event.xdata)
+            elif event.button == 'down':
+                if event.key == 'shift':
+                    quarter_w = (self._current_width / self._full_width) * (100/4)
+                    self.scroll_by(-quarter_w)
+                else:
+                    self.zoom_out(center=event.xdata)
 
 
 if __name__ == "__main__":
@@ -199,35 +231,45 @@ if __name__ == "__main__":
         zoom_control = XAxisZoomControl(root, canvas, ax)
         zoom_control.grid(row=1, column=0, sticky='ew', padx=5, pady=5)
 
-        def on_scroll(event):
-            if event.xdata is not None:
-                if event.button == 'up':
-                    zoom_control.zoom_in(center=event.xdata)
-                elif event.button == 'down':
-                    zoom_control.zoom_out(center=event.xdata)
+        canvas.mpl_connect('scroll_event', zoom_control.scroll_handler)
 
-        canvas.mpl_connect('scroll_event', on_scroll)
-
-        def update_plot(reset_zoom=False):
-            new_x = np.linspace(0, 200, 1000)
+        def update_plot(min_=0, max_=200, reset_zoom=False):
+            new_x = np.linspace(min_, max_, 1000)
             new_y = np.sin(new_x / 5) * np.exp(-new_x / 50)
             line.set_data(new_x, new_y)
             ax.relim()
             ax.autoscale_view()
-            zoom_control.update_limits(xlim=(0, 200), reset_zoom=reset_zoom, redraw=True)
+            zoom_control.update_limits(xlim=(min_, max_), reset_zoom=reset_zoom, redraw=True)
 
         button_frame = tk.Frame(root)
         button_frame.grid(row=2, column=0, padx=10, pady=10)
 
-        update_btn = ttk.Button(button_frame,
-                                text="Update Plot (0-200)",
-                                command=update_plot)
-        update_btn.grid(row=0, column=0, padx=5, pady=5)
+        col = 0
 
-        update2_btn = ttk.Button(button_frame,
-                                 text="Update Plot (0-200) + Reset zoom",
-                                 command=lambda: update_plot(True))
-        update2_btn.grid(row=0, column=1, padx=5, pady=5)
+        ttk.Button(button_frame,
+                   text="Disable",
+                   command=lambda: setattr(zoom_control, 'disabled', True)
+        ).grid(row=0, column=col, padx=5, pady=5)
+        col += 1
+
+        ttk.Button(button_frame,
+                   text="Enable",
+                   command=lambda: setattr(zoom_control, 'disabled', False)
+        ).grid(row=0, column=col, padx=5, pady=5)
+        col += 1
+
+        for (mi,ma) in [(0,200), (100,200), (0,100)]:
+            ttk.Button(button_frame,
+                       text=f"({mi}-{ma})",
+                       command=lambda mi=mi, ma=ma: update_plot(min_=mi, max_=ma)
+            ).grid(row=0, column=col, padx=5, pady=5)
+            col += 1
+
+            ttk.Button(button_frame,
+                       text=f"({mi}-{ma}) + RZ",
+                       command=lambda mi=mi, ma=ma: update_plot(min_=mi, max_=ma, reset_zoom=True)
+            ).grid(row=0, column=col, padx=5, pady=5)
+            col += 1
 
         root.columnconfigure(0, weight=1)
         root.rowconfigure(0, weight=1)
