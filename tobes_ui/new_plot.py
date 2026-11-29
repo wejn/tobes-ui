@@ -94,7 +94,7 @@ class PlotGUI(CommonGUI):
         if 'graph_type_dropdown' in self._ui_elements:
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
-        self._update_history_label()
+        self._update_bottom_labels()
 
         self._file_template = file_template
 
@@ -140,7 +140,7 @@ class PlotGUI(CommonGUI):
         if select:
             self._current_item = self._history.current
 
-        self._update_history_label()
+        self._update_bottom_labels()
 
         return idx
 
@@ -493,10 +493,6 @@ class PlotGUI(CommonGUI):
                     " skip.")
             return
         self._update_status(f"[@{now_str}] A new {spectrum.status} spectra appears.")
-        if 'acquisition_label' in self._ui_elements:
-            self._ui_elements.acquisition_label.config(text=spectrum.status)
-        if 'integration_label' in self._ui_elements:
-            self._ui_elements.integration_label.config(text=f'{spectrum.time} ms')
         if 'last_spectrum_button' in self._ui_elements:
             self._ui_elements.last_spectrum_button.disabled = False
 
@@ -574,14 +570,14 @@ class PlotGUI(CommonGUI):
                                    additional_items=additional_items)
 
         # Update label
-        self._update_history_label()
+        self._update_bottom_labels()
 
         # Update zoom controller
         if 'xaxis_zoom' in self._ui_elements and self._graph.zoomable:
             xaz = self._ui_elements.xaxis_zoom
             xaz.update_limits(reset_zoom=xaz.showing_all, redraw=True)  # FIXME: need the redraw?
 
-    def _update_history_label(self):
+    def _update_bottom_labels(self):
         if 'history_label' not in self._ui_elements:
             return
 
@@ -594,6 +590,20 @@ class PlotGUI(CommonGUI):
             if self._spectrum is not None:
                 label += '+L'
         self._ui_elements.history_label.config(text=label)
+
+        spectrum = None
+        if self._current_item is not None:
+            spectrum = self._current_item.spectrum
+        if 'acquisition_label' in self._ui_elements:
+            if spectrum:
+                self._ui_elements.acquisition_label.config(text=spectrum.status)
+            else:
+                self._ui_elements.acquisition_label.config(text='n/a')
+        if 'integration_label' in self._ui_elements:
+            if spectrum:
+                self._ui_elements.integration_label.config(text=f'{spectrum.time} ms')
+            else:
+                self._ui_elements.integration_label.config(text='n/a')
 
     def _apply_capture_ctrl(self, data):
         """Applies capture control data to spectrometer"""
