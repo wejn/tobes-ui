@@ -41,6 +41,7 @@ class ExposureStatus(Enum):
     NORMAL = 0x00
     OVER = 0x01
     UNDER = 0x02
+    MIXED = 0x03
 
     def __str__(self):
         """Convert to readable string"""

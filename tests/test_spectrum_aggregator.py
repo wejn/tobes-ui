@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from tobes_ui.common import SpectrumAggregator
+from tobes_ui.spectrometer import ExposureStatus
 
 
 @dataclass
@@ -14,14 +15,16 @@ class Spectrum:
     spd: dict[int, float]
     spd_raw: list[float]
     y_axis: str
+    status: ExposureStatus
 
 
-def spectrum(spd_data, spd_raw, y_axis='bar'):
+def spectrum(spd_data, spd_raw, y_axis='bar', status=ExposureStatus.NORMAL):
     """Convenience method to spin up the proper shape of Spectrum"""
     return Spectrum(
             spd=dict(zip(list(range(0,len(spd_data))), spd_data)),
             spd_raw=spd_raw,
             y_axis=y_axis,
+            status=status,
     )
 
 
@@ -198,3 +201,24 @@ class TestSpectrumAggregator:
 
         np.testing.assert_array_equal(list(result.spd.values()), [5.0, 6.0])
         np.testing.assert_array_equal(result.spd_raw, [7.0, 8.0])
+
+    def test_status_same_for_same(self):
+        agg = SpectrumAggregator(window_size=3, func="mdn")
+        for _ in range(4):
+            result = agg.add(spectrum([1.0, 2.0], [3.0, 4.0]))
+            assert result.status == ExposureStatus.NORMAL
+
+    def test_status_mixed_for_different(self):
+        agg = SpectrumAggregator(window_size=3, func="avg")
+
+        # First different
+        for _ in range(100):
+            agg.add(spectrum([1.0, 2.0], [3.0, 4.0], status=ExposureStatus.OVER))
+            agg.add(spectrum([5.0, 6.0], [7.0, 8.0], status=ExposureStatus.NORMAL))
+        assert agg.last().status == ExposureStatus.MIXED
+
+        # WS=3 -> recover to 'OVER'
+        agg.add(spectrum([1.0, 2.0], [3.0, 4.0], status=ExposureStatus.OVER))
+        agg.add(spectrum([5.0, 6.0], [7.0, 8.0], status=ExposureStatus.OVER))
+        agg.add(spectrum([1.0, 2.0], [3.0, 4.0], status=ExposureStatus.OVER))
+        assert agg.last().status == ExposureStatus.OVER

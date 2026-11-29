@@ -10,7 +10,7 @@ import numpy as np
 from scipy.ndimage import convolve1d
 
 from tobes_ui.logger import LOGGER
-from tobes_ui.spectrometer import Spectrum
+from tobes_ui.spectrometer import ExposureStatus, Spectrum
 
 
 
@@ -331,12 +331,96 @@ class Aggregator:
         return self._aggregate()
 
 
+class ExposureStatusAggregator:
+    """(Sort of) Aggregates ExposureStatus readings over a sliding window.
+
+    Either returns one ExposureStatus (if the entire window has it), or "mixed".
+    """
+
+    def __init__(self, window_size: int, func: str):
+        if window_size < 1:
+            raise ValueError("window_size must be positive")
+
+        self._window_size = window_size
+        self._func = func
+
+        self._data = []
+        self._size = 0
+
+    @property
+    def window_size(self) -> int:
+        """Get current window size."""
+        return self._window_size
+
+    @window_size.setter
+    def window_size(self, value: int):
+        """Resize the window, retaining the newest values."""
+        if value < 1:
+            raise ValueError("window_size must be positive")
+
+        if value == self._window_size:
+            return
+
+        # No data yet: just change the configured capacity.
+        self._window_size = value
+        self._rightsize()
+
+    def _rightsize(self):
+        self._data = self._data[-self._window_size:]
+        self._size = len(self._data)
+
+    @property
+    def func(self) -> str:
+        """Get current func."""
+        return self._func
+
+    @func.setter
+    def func(self, value: str):
+        """Set aggregating func to use."""
+        self._func = value
+
+    def clear(self):
+        """Clear all buffers while retaining configuration."""
+        self._size = 0
+        self._data = []
+
+    def add(self, instance):
+        """Add a reading and return the processed result."""
+
+        instance = instance.item()  # back to scalar
+
+        self._data.append(instance)
+        self._size += 1
+
+        if self._size >= max(100, self._window_size*2):
+            self._rightsize()
+
+        return self._aggregate()
+
+    def _aggregate(self):
+        ds = set(self._data[-self._window_size:])
+        if len(ds) < 2:
+            return next(iter(ds), None)
+        return ExposureStatus.MIXED
+
+    def describe(self):
+        """Describe currently active aggregation function"""
+        if self._size == self._window_size:
+            return f"(es-agg:{self._func}, win:{self._size})"
+        return f"(es-agg:{self._func}, win:{self._size}/{self._window_size})"
+
+    def last(self):
+        """Return last value for current aggregator (what add() would)"""
+        return self._aggregate()
+
+
 class SpectrumProcessor:
     """Processes spectrum readings over given window_size with given func"""
 
     _VALID_FUNCS = {}
     _PROCESSOR = None  # Provide!
     _MIN_ACTIVE_WINDOW = 1  # min window with which the processing is active
+    _WITH_STATUS = False
 
     def __init__(self, window_size: int, func: str):
         if func not in self._VALID_FUNCS:
@@ -347,6 +431,10 @@ class SpectrumProcessor:
                 'spd': self._PROCESSOR(window_size, func),  # pylint: disable=not-callable
                 'spd_raw': self._PROCESSOR(window_size, func),  # pylint: disable=not-callable
         }
+        if self._WITH_STATUS:
+            self._buffers.update({
+                'status': ExposureStatusAggregator(window_size, func),
+            })
         self._func = func
         self._window_size = window_size
         self._items = 0
@@ -416,6 +504,8 @@ class SpectrumProcessor:
             instance.spd_raw = update['spd_raw']
             instance.spd = dict(zip(instance.spd.keys(), update['spd']))
             instance.y_axis = f"{instance.y_axis} {self._buffers['spd'].describe()}"
+            if 'status' in update:
+                instance.status = update['status']
             # FIXME: mark transformation in metadata
 
         return instance
@@ -439,6 +529,7 @@ class SpectrumAggregator(SpectrumProcessor):
     _VALID_FUNCS = {"avg", "max", "mdn"}
     _PROCESSOR = Aggregator
     _MIN_ACTIVE_WINDOW = 2
+    _WITH_STATUS = True
 
     def __init__(self, window_size: int, func: Literal["avg", "max", "mdn"] = "avg"):
         super().__init__(window_size, func)
