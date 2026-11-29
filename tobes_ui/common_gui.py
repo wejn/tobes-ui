@@ -73,7 +73,7 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
         """Setup UI, inserting elements into self._ui_elements as needed."""
         # Use self._root, insert addressable elements into self._ui_elements
 
-    def _process_spectrum(self, spectrum, usable):  # pylint: disable=unused-argument
+    def _process_spectrum(self, spectrum, usable):
         """Processes captured spectrum, runs in main thread.
 
         Extend (subclass) this to process retrieved spectrum, in any way you see fit.
@@ -81,7 +81,8 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
         """
         if 'integration_control' in self._ui_elements:
             self._ui_elements.integration_control.integration_time = spectrum.time
-        self._spectrum = self._spectrum_agg_sm.add(spectrum)
+        if usable:
+            self._spectrum = self._spectrum_agg_sm.add(spectrum)
 
     @abstractmethod
     def _on_capture_stop(self):
