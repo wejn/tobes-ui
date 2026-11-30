@@ -486,6 +486,9 @@ class PlotGUI(CommonGUI):
         """Processes captured spectrum"""
         super()._process_spectrum(spectrum, usable)
 
+        # Note: Don't use `spectrum` directly for graphing.
+        # Use this._spectrum (that was passed through agg).
+
         now_str = str(datetime.now()).split(' ')[1]
         if not usable:
             self._update_status(
@@ -509,7 +512,7 @@ class PlotGUI(CommonGUI):
         if self._auto_capture_history:
             new_index = self._add_to_history(
                     self._captured_spectrum_for(
-                        file=None, spectrum=spectrum, dirty=True, locked=False),
+                        file=None, spectrum=self._spectrum, dirty=True, locked=False),
                     select=False)
             self._live_spectrum.dirty = False
         else:
