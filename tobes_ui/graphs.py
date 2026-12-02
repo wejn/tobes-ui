@@ -58,10 +58,12 @@ class Graph(ABC):
         self._fig = canvas.figure
         self._axis = self._fig.axes[0]
         self._zoomable = True  # Default
+        self._xlim = None  # Default (boom)
+        self._ylim = None  # Default (boom)
 
     @abstractmethod
     def update(self, spectrum, additional_items):
-        """Update the graph & redraw."""
+        """Update the graph, but do not redraw."""
 
     def redraw(self):
         """Redraw the graph."""
@@ -77,15 +79,35 @@ class Graph(ABC):
         """Is the graph zoomable?"""
         return self._zoomable
 
+    @property
+    def xlim(self):
+        """Intended X axis limits (min, max)."""
+        if self._xlim is None:
+            raise RuntimeError("BUG: self._xlim not set")
+        return self._xlim
+
+    @property
+    def ylim(self):
+        """Intended Y axis limits (min, max)."""
+        if self._ylim is None:
+            raise RuntimeError("BUG: self._ylim not set")
+        return self._ylim
+
 
 class GraphLine(Graph):
     """Line graph, the most basic of them all."""
 
+    Y_MARGIN = 1.05 # 5% above ymax
+
     def __init__(self, canvas, spectrum=None, additional_items=None):
         super().__init__(canvas, spectrum, additional_items)
 
+        self._xlim = (380, 780)
+        self._ylim = (0, 1020)
+
         self._line, = self._axis.plot([380, 780], [0, 0], 'b-', linewidth=1)
-        self._axis.set_ylim(bottom=0, top=1000*1.02)
+        self._axis.set_xlim(*self._xlim)
+        self._axis.set_ylim(*self._ylim)
         self._axis.set_xlabel('Wavelength $\\lambda$ (nm)')
         self._axis.set_ylabel('Counts')
         self._axis.set_title('Spectral Data')
@@ -95,7 +117,7 @@ class GraphLine(Graph):
         self.update(spectrum, additional_items)
 
     def update(self, spectrum, additional_items):
-        """Update the graph & redraw."""
+        """Update the graph, but do not redraw."""
         if spectrum is None:
             return
 
@@ -105,14 +127,12 @@ class GraphLine(Graph):
         self._axis.set_ylabel(spectrum.y_axis)
         self._axis.set_title(spectrum.graph_title())
 
-        # FIXME: update X / Y limits
-        self._axis.set_xlim(spd.wavelengths[0], spd.wavelengths[-1])  # FIXME
-        self._axis.set_ylim(bottom=0, top=max(spd.values)*1.02)  # FIXME
-
-        self.redraw()
+        self._xlim = (spd.wavelengths[0], spd.wavelengths[-1])
+        self._ylim = (0, spd.values.max() * self.Y_MARGIN)
 
     def destroy(self):
         """Clean-up on the way out."""
+
 
 class GraphSpectrum(Graph):
     """Spectrum graph, the pretty rainbow."""
@@ -125,17 +145,21 @@ class GraphSpectrum(Graph):
         self._range = None
         self._y_max = 1000 # YOLO
 
+        self._xlim = (380, 780)
+        self._ylim = (0, self._y_max * self.Y_MARGIN)
+
         self._im = self._axis.imshow(
                 [[0,0,0],[0,0,0]],
                 aspect='auto',
                 extent=[
-                    380, 780,
-                    0, self._y_max * self.Y_MARGIN],
+                    *self._xlim,
+                    *self._ylim,
+                ],
                 origin='lower',
                 zorder=0)
 
         self._patch = PathPatch(
-                Path([(380,0), (780,0)]),
+                Path([(self._xlim[0], 0), (self._xlim[1], 0)]),
                 transform=self._axis.transData,
                 facecolor='none',
                 edgecolor='none')
@@ -143,9 +167,10 @@ class GraphSpectrum(Graph):
         self._axis.add_patch(self._patch)
         self._im.set_clip_path(self._patch)
 
-        self._line, = self._axis.plot([380, 780], [0, 0], 'k-', linewidth=1)
+        self._line, = self._axis.plot(self._xlim, [0, 0], 'k-', linewidth=1)
 
-        self._axis.set_ylim(bottom=0, top=self._y_max*self.Y_MARGIN)
+        self._axis.set_xlim(*self._xlim)
+        self._axis.set_ylim(*self._ylim)
         self._axis.set_xlabel('Wavelength $\\lambda$ (nm)')
         self._axis.set_ylabel('Counts')
         self._axis.set_title('Spectral Data')
@@ -154,7 +179,7 @@ class GraphSpectrum(Graph):
         self.update(spectrum, additional_items)
 
     def update(self, spectrum, additional_items):
-        """Update the graph & redraw."""
+        """Update the graph, but do not redraw."""
         if spectrum is None:
             return
 
@@ -179,16 +204,13 @@ class GraphSpectrum(Graph):
             self._range.start,
             self._range.stop,
             0,
-            y_max * 1.05])
+            y_max * self.Y_MARGIN])
 
         self._axis.set_ylabel(spectrum.y_axis)
         self._axis.set_title(spectrum.graph_title())
 
-        # FIXME: update X / Y limits
-        self._axis.set_xlim(spd.wavelengths[0], spd.wavelengths[-1])  # FIXME
-        self._axis.set_ylim(bottom=0, top=max(spd.values)*1.02)  # FIXME
-
-        self.redraw()
+        self._xlim = (spd.wavelengths[0], spd.wavelengths[-1])
+        self._ylim = (0, y_max * self.Y_MARGIN)
 
     def destroy(self):
         """Clean-up on the way out."""
@@ -231,12 +253,14 @@ class LocusGraph(Graph):
                     **self._kwargs)
 
         self._point = None  # no point (yet)
+        self._xlim = self._axis.get_xlim()
+        self._ylim = self._axis.get_ylim()
 
         self.update(spectrum, additional_items)
 
 
     def update(self, spectrum, additional_items):
-        """Update the graph & redraw."""
+        """Update the graph, but do not redraw."""
 
         if spectrum is not None:
             spd = spectrum.to_spectral_distribution()
@@ -256,7 +280,8 @@ class LocusGraph(Graph):
 
             self._axis.set_title(spectrum.graph_title())
 
-        self.redraw()
+            self._xlim = self._axis.get_xlim()
+            self._ylim = self._axis.get_ylim()
 
     def destroy(self):
         """Clean-up on the way out."""
@@ -314,10 +339,13 @@ class GraphTM3018(Graph):
         self._axis.axis('off')
         self._axis.set_aspect('auto')
 
+        self._xlim = (-1.5, 1.5)
+        self._ylim = (-1.5, 1.5)
+
         self.update(spectrum, additional_items)
 
     def update(self, spectrum, additional_items):
-        """Update the graph & redraw."""
+        """Update the graph, but do not redraw."""
         if spectrum is None:
             return
 
@@ -342,12 +370,6 @@ class GraphTM3018(Graph):
                 self._axis.set_title(spectrum.graph_title())
                 spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
                 plot_colour_vector_graphic(spec_full, **self._kwargs)
-
-                # Enforce sane x/y limits... even if the graph is messed up
-                self._axis.set_xlim(-1.5, 1.5)
-                self._axis.set_ylim(-1.5, 1.5)
-
-        self.redraw()
 
     def destroy(self):
         """Clean-up on the way out."""

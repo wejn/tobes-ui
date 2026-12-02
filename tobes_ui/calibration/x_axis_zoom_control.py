@@ -56,6 +56,11 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
         self._update_controls_state()
 
     @property
+    def xlim(self):
+        """Current X limit"""
+        return self._current_xlim
+
+    @property
     def _full_width(self):
         """Full width of the x-axis range."""
         return self._full_xlim[1] - self._full_xlim[0]

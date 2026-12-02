@@ -567,7 +567,6 @@ class PlotGUI(CommonGUI):
             if current_item is None:
                 self._graph.update(spectrum=None,
                                    additional_items=[])  # No current item, no vegan powers!
-                self._graph.redraw()  # forced redraw (empty graphs don't do it by default)
             else:
                 self._graph.update(spectrum=current_item.spectrum,
                                    additional_items=additional_items)
@@ -575,10 +574,29 @@ class PlotGUI(CommonGUI):
         # Update label
         self._update_bottom_labels()
 
-        # Update zoom controller
+        canvas = None
+        if 'plot_canvas' in self._ui_elements:
+            canvas = self._ui_elements.plot_canvas
+        else:
+            LOGGER.debug('BUG: canvas; what am I doing here?')
+
+        # Update X axis limits (either via zoom controller, or standalone)
         if 'xaxis_zoom' in self._ui_elements and self._graph.zoomable:
             xaz = self._ui_elements.xaxis_zoom
-            xaz.update_limits(reset_zoom=xaz.showing_all, redraw=True)  # FIXME: need the redraw?
+            xaz.update_limits(xlim=self._graph.xlim, reset_zoom=xaz.showing_all)
+        else:
+            if canvas is not None:
+                axis = canvas.figure.axes[0]
+                axis.set_xlim(*self._graph.xlim)
+
+        # Update Y axis limits
+        if canvas is not None:
+            axis = canvas.figure.axes[0]
+            axis.set_ylim(*self._graph.ylim)
+
+        # Redraw it
+        with Timer(f"Graph redraw ({descriptor})"):
+            self._graph.redraw()
 
     def _update_bottom_labels(self):
         if 'history_label' not in self._ui_elements:
