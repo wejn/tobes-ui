@@ -122,13 +122,18 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
 
         match rt:
             case RefreshType.CONTINUOUS:
+                self._spectrum_agg_sm.clear()
                 self._update_status('Starting capture...')
 
             case RefreshType.NONE:
                 self._update_status('Stopping capture...')
 
             case RefreshType.ONESHOT:
-                self._update_status('Starting single capture...')
+                if self._refresh_type == RefreshType.CONTINUOUS:
+                    self._update_status('Switching to single capture...')
+                else:
+                    self._spectrum_agg_sm.clear()
+                    self._update_status('Starting single capture...')
 
             case RefreshType.DISABLED:
                 self._update_status('Disabling capture...')

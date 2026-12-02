@@ -373,7 +373,6 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
                 # Start capture
                 LOGGER.debug("Starting capture...")
                 self._clear_peaks()
-                self._spectrum_agg_sm.clear()
                 self._set_refresh_type(RefreshType.CONTINUOUS)
                 self._ui_elements.capture_button.config(text="Freeze")
 
