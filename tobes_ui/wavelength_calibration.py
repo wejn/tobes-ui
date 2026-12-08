@@ -427,7 +427,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
             if self._x_axis_limits is None or self._x_axis_limits != x_axis_limits:
                 axis.set_xlim(*x_axis_limits)
                 if 'xaxis_zoom' in self._ui_elements:
-                    self._ui_elements.xaxis_zoom.update_limits(xlim=x_axis_limits)
+                    self._ui_elements.xaxis_zoom.update_limits(xlim=x_axis_limits, reset_zoom=True)
                 self._x_axis_limits = x_axis_limits
                 references = True  # redraw references on xlimit change
 
