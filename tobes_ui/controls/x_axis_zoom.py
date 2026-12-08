@@ -43,6 +43,8 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
         self._update_controls_state()
         if redraw:
             self._update_plot()
+        else:
+            self._ax.set_xlim(self._current_xlim)
 
     @property
     def disabled(self):
