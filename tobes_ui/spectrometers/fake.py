@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import pprint
+import random
 import struct
 import time
 from typing import Callable
@@ -32,6 +33,8 @@ class FakeProperties(SpectrometerProperties):
     auto_min_exposure_time = IntProperty(min_value=1, max_value=5000000) # ditto
 
     max_fps = FloatProperty(min_value=0, max_value=1000) # 0.5 is fine
+
+    randomize_by = FloatProperty(min_value=0, max_value=1) # percent
 
 
 class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrometer']):
@@ -65,6 +68,7 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
             exposure_time=int(self._data.time),
             # auto_min_exposure_time, auto_max_exposure_time not set on purpose
             max_fps=0.5,
+            randomize_by=0.05,
         )
         self._props.configure("exposure_time",
                               min_value=exp_lim[0],
@@ -133,6 +137,15 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
             spectrum=copy.deepcopy(self._data)
             spectrum.name=None
             spectrum.ts=datetime.now()
+            rp = max(0.0, min(1.0, self._props.randomize_by))
+            spectrum.spd_raw = [
+                    x * random.uniform(1 - rp, 1 + rp)
+                    for x in spectrum.spd_raw
+            ]
+            spectrum.spd = {
+                    k: v * random.uniform(1 - rp, 1 + rp)
+                    for k, v in spectrum.spd.items()
+            }
 
             if where_to:
                 cont = where_to(spectrum, True)
