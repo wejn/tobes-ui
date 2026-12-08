@@ -18,7 +18,7 @@ except ImportError as iex:
     raise ImportError("Missing ocean dependencies. "
                       "Install them via: pip/pipx install tobes-ui[ocean]") from iex
 
-from tobes_ui.calibration.common import float_to_string
+from tobes_ui.common import float_to_string
 from tobes_ui.common import AttrDict
 from tobes_ui.logger import SUB_LOGGER
 from tobes_ui.spectrometer import (BasicInfo, CaptureError, ExposureMode, ExposureStatus,

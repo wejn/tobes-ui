@@ -6,7 +6,7 @@ from tkinter.simpledialog import Dialog
 
 import numpy as np
 
-from tobes_ui.calibration.common import float_to_string
+from tobes_ui.common import float_to_string
 
 
 class WavelengthCalibrationSaveDialog(Dialog):

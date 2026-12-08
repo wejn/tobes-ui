@@ -15,7 +15,6 @@ from typing import Callable
 import numpy as np
 from scipy.interpolate import interp1d
 
-from tobes_ui.calibration.common import float_to_string
 from tobes_ui.common import AttrDict
 from tobes_ui.loader import Loader
 import tobes_ui.loaders
