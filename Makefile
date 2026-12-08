@@ -7,10 +7,10 @@ oo:
 	python3 -m tobes_ui.main oo: -e auto -o -q
 
 wlc:
-	python3 -m tobes_ui.main oo: -m wlc
+	python3 -m tobes_ui.main -m wlc fake:examples/cali-sample.json
 
 np:
-	python3 -m tobes_ui.main oo: -e auto -q -m plot_new -l debug
+	python3 -m tobes_ui.main fake:examples/cali-sample.json -e auto -q -m plot_new -l debug
 
 help:
 	@COLUMNS=94 python3 -m tobes_ui.main -h
