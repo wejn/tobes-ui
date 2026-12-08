@@ -3,10 +3,11 @@
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.calibration.common import (CalibrationControlPanel, ClampedSpinbox, ToolTip)
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
+from tobes_ui.tooltip import ToolTip
 
 
-class XAxisControl(CalibrationControlPanel):  # pylint: disable=too-many-ancestors
+class XAxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
     """Control for X-axis display mode."""
 
     def __init__(self, parent, **kwargs):

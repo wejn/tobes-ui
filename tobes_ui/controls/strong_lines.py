@@ -5,10 +5,12 @@
 import tkinter as tk
 from tkinter import ttk
 
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
 from tobes_ui.strong_lines import STRONG_LINES
-from tobes_ui.calibration.common import (CalibrationControlPanel, ClampedSpinbox, ToolTip)
+from tobes_ui.tooltip import ToolTip
 
-class StrongLinesControl(CalibrationControlPanel):
+
+class StrongLinesControl(ControlPanel):
     """Control panel for strong lines."""
 
     def __init__(self, parent, max_cols=5, on_change=None, **kwargs):

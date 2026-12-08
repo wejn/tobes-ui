@@ -1,9 +1,10 @@
 """Panel with peak detection controls."""
 
-from tobes_ui.calibration.common import (CalibrationControlPanel, ClampedSpinbox, ToolTip)
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
+from tobes_ui.tooltip import ToolTip
 
 
-class PeakDetectionControl(CalibrationControlPanel):  # pylint: disable=too-many-ancestors
+class PeakDetectionControl(ControlPanel):  # pylint: disable=too-many-ancestors
     """Control for peak detection parameters."""
 
     def __init__(self, parent, **kwargs):

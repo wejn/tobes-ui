@@ -3,7 +3,7 @@
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.calibration.common import ToolTip
+from tobes_ui.tooltip import ToolTip
 
 # pylint: disable=too-many-instance-attributes
 

@@ -6,7 +6,7 @@ from tkinter.simpledialog import Dialog
 
 import numpy as np
 
-from tobes_ui.calibration.common import ClampedSpinbox
+from tobes_ui.controls.common import ClampedSpinbox
 
 
 class WavelengthEditor(Dialog):

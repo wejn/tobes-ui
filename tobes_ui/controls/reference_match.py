@@ -1,8 +1,10 @@
 """Panel with reference match controls."""
 
-from tobes_ui.calibration.common import (CalibrationControlPanel, ClampedSpinbox, ToolTip)
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
+from tobes_ui.tooltip import ToolTip
 
-class ReferenceMatchControl(CalibrationControlPanel):  # pylint: disable=too-many-ancestors
+
+class ReferenceMatchControl(ControlPanel):  # pylint: disable=too-many-ancestors
     """Control for reference matching parameters."""
 
     def __init__(self, parent, **kwargs):

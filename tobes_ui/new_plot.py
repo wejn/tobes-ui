@@ -16,12 +16,12 @@ import matplotlib
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
-from tobes_ui.calibration.common import ToolTip
-from tobes_ui.calibration.capture_control import CaptureControl
-from tobes_ui.calibration.integration_control import IntegrationControl
-from tobes_ui.calibration.sampling_control import SamplingControl
-from tobes_ui.calibration.smoothing_control import SmoothingControl
-from tobes_ui.calibration.x_axis_zoom_control import XAxisZoomControl
+from tobes_ui.tooltip import ToolTip
+from tobes_ui.controls.capture import CaptureControl
+from tobes_ui.controls.integration import IntegrationControl
+from tobes_ui.controls.sampling import SamplingControl
+from tobes_ui.controls.smoothing import SmoothingControl
+from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
 from tobes_ui.captured_spectrum import (CapturedSpectrum, LiveCapturedSpectrum)
 from tobes_ui.common import Timer
 from tobes_ui.common_gui import CommonGUI

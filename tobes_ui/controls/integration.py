@@ -3,12 +3,13 @@
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.calibration.common import (CalibrationControlPanel, ClampedSpinbox, ToolTip)
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
+from tobes_ui.tooltip import ToolTip
 
 # pylint: disable=too-many-instance-attributes
 
 
-class IntegrationControl(CalibrationControlPanel):  # pylint: disable=too-many-ancestors
+class IntegrationControl(ControlPanel):  # pylint: disable=too-many-ancestors
     """Integration time control."""
 
     def __init__(self, parent, initial_ic=None, disabled_minmax=False, **kwargs):

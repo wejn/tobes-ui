@@ -3,10 +3,11 @@
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.calibration.common import (CalibrationControlPanel, ClampedSpinbox, ToolTip)
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
+from tobes_ui.tooltip import ToolTip
 
 
-class SamplingControl(CalibrationControlPanel):  # pylint: disable=too-many-ancestors
+class SamplingControl(ControlPanel):  # pylint: disable=too-many-ancestors
     """Control for sampling."""
 
     def __init__(self, parent, **kwargs):

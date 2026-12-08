@@ -7,7 +7,7 @@ import os
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.calibration.common import ToolTip
+from tobes_ui.tooltip import ToolTip
 from tobes_ui.icon_dropdown import IconDropdown
 from tobes_ui.logger import LOGGER
 from tobes_ui.types import GraphType, RefreshType

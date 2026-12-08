@@ -1,14 +1,13 @@
 """Panel with capture controls."""
 
-# Technically not "Calibration" CP.
-
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.calibration.common import (CalibrationControlPanel, ClampedSpinbox, ToolTip)
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
+from tobes_ui.tooltip import ToolTip
 
 
-class CaptureControl(CalibrationControlPanel):  # pylint: disable=too-many-ancestors
+class CaptureControl(ControlPanel):  # pylint: disable=too-many-ancestors
     """Control for capture control."""
 
     def __init__(self, parent, initial_data=None, **kwargs):

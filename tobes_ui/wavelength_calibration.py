@@ -14,17 +14,17 @@ from matplotlib.figure import Figure
 import matplotlib.patches as mpatches
 from scipy.signal import find_peaks
 
-from tobes_ui.calibration.common import ToolTip
-from tobes_ui.calibration.strong_lines_control import StrongLinesControl
-from tobes_ui.calibration.integration_control import IntegrationControl
-from tobes_ui.calibration.sampling_control import SamplingControl
-from tobes_ui.calibration.smoothing_control import SmoothingControl
-from tobes_ui.calibration.peak_detection_control import PeakDetectionControl
-from tobes_ui.calibration.reference_match_control import ReferenceMatchControl
+from tobes_ui.tooltip import ToolTip
 from tobes_ui.calibration.wavelength_editor import WavelengthEditor
 from tobes_ui.calibration.wavelength_save_dialog import WavelengthCalibrationSaveDialog
 from tobes_ui.calibration.x_axis_control import XAxisControl
-from tobes_ui.calibration.x_axis_zoom_control import XAxisZoomControl
+from tobes_ui.controls.strong_lines import StrongLinesControl
+from tobes_ui.controls.integration import IntegrationControl
+from tobes_ui.controls.sampling import SamplingControl
+from tobes_ui.controls.smoothing import SmoothingControl
+from tobes_ui.controls.peak_detection import PeakDetectionControl
+from tobes_ui.controls.reference_match import ReferenceMatchControl
+from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
 from tobes_ui.common import (AttrDict, SlidingMax)
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
