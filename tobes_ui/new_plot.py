@@ -16,21 +16,22 @@ import matplotlib
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
-from tobes_ui.tooltip import ToolTip
 from tobes_ui.controls.capture import CaptureControl
 from tobes_ui.controls.integration import IntegrationControl
 from tobes_ui.controls.sampling import SamplingControl
 from tobes_ui.controls.smoothing import SmoothingControl
 from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
 from tobes_ui.captured_spectrum import (CapturedSpectrum, LiveCapturedSpectrum)
-from tobes_ui.common import Timer
+from tobes_ui.common import (AttrDict, Timer)
 from tobes_ui.common_gui import CommonGUI
+from tobes_ui.graph_options import options_class_for_type
 from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.history_treeview import HistoryTreeview
 from tobes_ui.loader import Loader
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
 from tobes_ui.spectrum_history import SpectrumHistory
+from tobes_ui.tooltip import ToolTip
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
         AppOptionsButton,
@@ -91,6 +92,7 @@ class PlotGUI(CommonGUI):
 
         self._graph_type : GraphType = None  # current GraphType in use
         self._graph = None  # current tobes_ui.graphs.Graph in use
+        self._graph_options = None  # current tobes_ui.graph_options.Options in use
         if 'graph_type_dropdown' in self._ui_elements:
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
@@ -243,7 +245,7 @@ class PlotGUI(CommonGUI):
         plot_and_opt_frame.grid(row=0, column=0, sticky="nsew")
         uie.plot_and_opt_frame = plot_and_opt_frame
 
-        uie.graph_options_frame = tk.Frame(plot_and_opt_frame, bg="lightgreen", height=200)  # FIXME
+        uie.graph_options_frame = self._setup_graph_options_frame(plot_and_opt_frame)
         uie.capture_options_frame = self._setup_capture_options_frame(plot_and_opt_frame)
         uie.plot_frame = self._setup_plot_frame(plot_and_opt_frame)
 
@@ -353,6 +355,23 @@ class PlotGUI(CommonGUI):
     def _on_plot_scroll(self, event):
         if 'xaxis_zoom' in self._ui_elements:
             self._ui_elements.xaxis_zoom.scroll_handler(event)
+
+    def _setup_graph_options_frame(self, parent):
+        outer = tk.Frame(parent)
+        # do NOT call grid(), this is managed by CollapsiblePanedWindow
+        outer.grid_columnconfigure(0, weight=1)
+        outer.grid_rowconfigure(1, weight=1)
+
+        vsep = Separator(outer, orient="horizontal")
+        vsep.grid(row=0, column=0, sticky='ew')
+
+        inner = tk.Frame(outer)
+        inner.grid_columnconfigure(0, weight=1)
+        inner.grid_rowconfigure(0, weight=1)
+        inner.grid(row=1, column=0, sticky='nsew')
+        self._ui_elements.graph_options_inner_frame = inner
+
+        return outer
 
     def _setup_capture_options_frame(self, parent):
         cof_outer = tk.Frame(parent)
@@ -864,14 +883,21 @@ class PlotGUI(CommonGUI):
         if self._graph is not None:
             self._graph.destroy()
             self._graph = None
+        if self._graph_options is not None:
+            self._graph_options.destroy()
+            self._graph_options = None
         self._ui_elements.plot_canvas.figure.axes[0].clear() # FIXME: maybe clear all axes etc?
         self._ui_elements.plot_canvas.figure.axes[0].set_aspect('auto')
 
         # Set up new
         self._graph = graph_class_for_type(value)(
-                        canvas=self._ui_elements.plot_canvas,
-                        spectrum=None,
-                        additional_items=None)
+                canvas=self._ui_elements.plot_canvas,
+                spectrum=None,
+                additional_items=None)
+        if 'graph_options_inner_frame' in self._ui_elements:
+            self._graph_options = options_class_for_type(value)(
+                    parent=self._ui_elements.graph_options_inner_frame,
+                    options=AttrDict())  # FIXME: actual options would be nice
         self._graph_type = value
         if xaz is not None:
             xaz.disabled = not self._graph.zoomable
