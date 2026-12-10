@@ -12,7 +12,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
 
     VISIBLE_SPECTRUM = (380, 750)
 
-    def __init__(self, axis, parent, **kwargs):
+    def __init__(self, parent, **kwargs):
         self._suppress_on_change = True
         self._lim_fetcher = kwargs.pop('lim_fetcher', None)
         self._allow_float = kwargs.pop('allow_float', True)
@@ -21,7 +21,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
         self._absolute_limits = kwargs.pop('absolute_limits', al)
         if not callable(self._lim_fetcher):
             self._lim_fetcher = None
-        super().__init__(parent, text=f'{axis}-Axis', **kwargs)
+        super().__init__(parent, **kwargs)
 
     def _setup_gui(self):
         """Setup GUI elements for the control."""

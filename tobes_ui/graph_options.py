@@ -37,7 +37,7 @@ class Options:
                 return  # no-op
             self._options.x_axis = val
             self._callbacks.on_change(self._options)
-        return AxisControl(axis='X',
+        return AxisControl(text='X-Axis',
                            parent=self._parent,
                            on_change=on_change,
                            lim_fetcher=self._callbacks.xlim,
@@ -52,7 +52,7 @@ class Options:
                 return  # no-op
             self._options.y_axis = val
             self._callbacks.on_change(self._options)
-        return AxisControl(axis='Y',
+        return AxisControl(text='Y-Axis',
                            parent=self._parent,
                            on_change=on_change,
                            lim_fetcher=self._callbacks.ylim,
