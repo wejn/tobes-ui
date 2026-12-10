@@ -7,7 +7,7 @@ from typing import Callable
 
 from .common import AttrDict
 from .types import GraphType
-from .controls.y_axis_control import YAxisControl
+from .controls.axis_control import AxisControl
 
 
 @dataclass
@@ -31,16 +31,33 @@ class Options:
         """Clean-up on the way out."""
         self._parent.destroy()
 
+    def _x_axis_control(self):
+        def on_change(val):
+            if 'x_axis' in self._options and self._options.x_axis == val:
+                return  # no-op
+            self._options.x_axis = val
+            self._callbacks.on_change(self._options)
+        return AxisControl(axis='X',
+                           parent=self._parent,
+                           on_change=on_change,
+                           lim_fetcher=self._callbacks.xlim,
+                           data=self._options.get('x_axis', {}),
+                           show_vis=True,
+                           allow_float=False,
+                           absolute_limits=(0, 10000))
+
     def _y_axis_control(self):
         def on_change(val):
             if 'y_axis' in self._options and self._options.y_axis == val:
                 return  # no-op
             self._options.y_axis = val
             self._callbacks.on_change(self._options)
-        return YAxisControl(parent=self._parent,
-                            on_change=on_change,
-                            ylim_fetcher=self._callbacks.ylim,
-                            data=self._options.get('y_axis', {}))
+        return AxisControl(axis='Y',
+                           parent=self._parent,
+                           on_change=on_change,
+                           lim_fetcher=self._callbacks.ylim,
+                           data=self._options.get('y_axis', {}),
+                           absolute_limits=(0.0, 65535.0))
 
 
 class OptionsLine(Options):
@@ -48,10 +65,11 @@ class OptionsLine(Options):
 
     def __init__(self, parent, options : AttrDict, callbacks):
         super().__init__(parent, options, callbacks)
-        self._parent.grid_columnconfigure(0, weight=1)
-        self._parent.grid_rowconfigure(0, weight=1)
+        #self._parent.grid_columnconfigure(0, weight=1)
+        #self._parent.grid_rowconfigure(0, weight=1)
         #ttk.Label(self._parent, text="Line options").grid(row=0, column=0, sticky="ew", padx=2)
-        self._y_axis_control().grid()  # FIXME: positioning
+        self._x_axis_control().grid(row=0, column=0)  # FIXME: positioning
+        self._y_axis_control().grid(row=0, column=1)  # FIXME: positioning
 
 
 class OptionsSpectrum(Options):
@@ -59,10 +77,11 @@ class OptionsSpectrum(Options):
 
     def __init__(self, parent, options : AttrDict, callbacks):
         super().__init__(parent, options, callbacks)
-        self._parent.grid_columnconfigure(0, weight=1)
-        self._parent.grid_rowconfigure(0, weight=1)
+        #self._parent.grid_columnconfigure(0, weight=1)
+        #self._parent.grid_rowconfigure(0, weight=1)
         #ttk.Label(self._parent, text="Spectrum options").grid(row=0, column=0, sticky="ew", padx=2)
-        self._y_axis_control().grid()  # FIXME: positioning
+        self._x_axis_control().grid(row=0, column=0)  # FIXME: positioning
+        self._y_axis_control().grid(row=0, column=1)  # FIXME: positioning
 
 
 class LocusOptions(Options):
