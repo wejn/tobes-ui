@@ -1,49 +1,75 @@
 """Option panes for the graphs plotted by the new plot."""
 
+from dataclasses import dataclass
 import tkinter as tk
 from tkinter import ttk
+from typing import Callable
 
 from .common import AttrDict
 from .types import GraphType
+from .controls.y_axis_control import YAxisControl
+
+
+@dataclass
+class OptionsCallbacks:
+    """Callbacks for Options classes."""
+    xlim: Callable[[], tuple[int, int]]
+    ylim: Callable[[], tuple[int, int]]
+    on_change: Callable[[AttrDict], None]
+
 
 class Options:
     """Common ancestor for all graphs."""
 
-    def __init__(self, parent, options : AttrDict):
+    def __init__(self, parent, options : AttrDict, callbacks : OptionsCallbacks):
         self._parent = tk.Frame(parent)
         self._parent.grid(row=0, column=0, sticky='nsew')
         self._options = options
+        self._callbacks = callbacks
 
     def destroy(self):
         """Clean-up on the way out."""
         self._parent.destroy()
 
+    def _y_axis_control(self):
+        def on_change(val):
+            if 'y_axis' in self._options and self._options.y_axis == val:
+                return  # no-op
+            self._options.y_axis = val
+            self._callbacks.on_change(self._options)
+        return YAxisControl(parent=self._parent,
+                            on_change=on_change,
+                            ylim_fetcher=self._callbacks.ylim,
+                            data=self._options.get('y_axis', {}))
+
 
 class OptionsLine(Options):
     """Line graph options."""
 
-    def __init__(self, parent, options : AttrDict):
-        super().__init__(parent, options)
+    def __init__(self, parent, options : AttrDict, callbacks):
+        super().__init__(parent, options, callbacks)
         self._parent.grid_columnconfigure(0, weight=1)
         self._parent.grid_rowconfigure(0, weight=1)
-        ttk.Label(self._parent, text="Line options").grid(row=0, column=0, sticky="ew", padx=2)
+        #ttk.Label(self._parent, text="Line options").grid(row=0, column=0, sticky="ew", padx=2)
+        self._y_axis_control().grid()  # FIXME: positioning
 
 
 class OptionsSpectrum(Options):
     """Spectrum graph (the pretty rainbow) options."""
 
-    def __init__(self, parent, options : AttrDict):
-        super().__init__(parent, options)
+    def __init__(self, parent, options : AttrDict, callbacks):
+        super().__init__(parent, options, callbacks)
         self._parent.grid_columnconfigure(0, weight=1)
         self._parent.grid_rowconfigure(0, weight=1)
-        ttk.Label(self._parent, text="Spectrum options").grid(row=0, column=0, sticky="ew", padx=2)
+        #ttk.Label(self._parent, text="Spectrum options").grid(row=0, column=0, sticky="ew", padx=2)
+        self._y_axis_control().grid()  # FIXME: positioning
 
 
 class LocusOptions(Options):
     """Generic locus graph opts."""
 
-    def __init__(self, parent, options : AttrDict):
-        super().__init__(parent, options)
+    def __init__(self, parent, options : AttrDict, callbacks):
+        super().__init__(parent, options, callbacks)
         #self._parent.grid_columnconfigure(0, weight=1)
         self._parent.grid_rowconfigure(0, weight=1)
         ttk.Label(self._parent, text="Locus options").grid(row=0, column=0, sticky="ew", padx=2)
@@ -64,8 +90,8 @@ class OptionsCIE1976UCS(LocusOptions):
 class OptionsTM3018(Options):
     """TM3018 graph."""
 
-    def __init__(self, parent, options : AttrDict):
-        super().__init__(parent, options)
+    def __init__(self, parent, options : AttrDict, callbacks):
+        super().__init__(parent, options, callbacks)
         self._parent.grid_columnconfigure(0, weight=1)
         self._parent.grid_rowconfigure(0, weight=1)
         ttk.Label(self._parent, text="TM3018 options").grid(row=0, column=0, sticky="ew", padx=2)

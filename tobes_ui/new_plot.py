@@ -24,7 +24,7 @@ from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
 from tobes_ui.captured_spectrum import (CapturedSpectrum, LiveCapturedSpectrum)
 from tobes_ui.common import (AttrDict, Timer)
 from tobes_ui.common_gui import CommonGUI
-from tobes_ui.graph_options import options_class_for_type
+from tobes_ui.graph_options import (options_class_for_type, OptionsCallbacks)
 from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.history_treeview import HistoryTreeview
 from tobes_ui.loader import Loader
@@ -93,6 +93,11 @@ class PlotGUI(CommonGUI):
         self._graph_type : GraphType = None  # current GraphType in use
         self._graph = None  # current tobes_ui.graphs.Graph in use
         self._graph_options = None  # current tobes_ui.graph_options.Options in use
+        self._graph_options_dict = AttrDict()  # current graph options
+        self._graph_options_callbacks = OptionsCallbacks(
+                xlim=self._xlim,
+                ylim=self._ylim,
+                on_change=lambda opts: LOGGER.debug("GOC: %s", opts))  # FIXME: implement
         if 'graph_type_dropdown' in self._ui_elements:
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
@@ -680,6 +685,18 @@ class PlotGUI(CommonGUI):
         """Event that runs when capture ist stopped in refresh loop."""
         self.action_set_refresh(self._refresh_type)  # Make sure the UI is consistent.
 
+    def _xlim(self):
+        """X axis limits on current graph (min, max)"""
+        if self._graph is not None:
+            return self._graph.xlim
+        return None
+
+    def _ylim(self):
+        """Y axis limits on current graph (min, max)"""
+        if self._graph is not None:
+            return self._graph.ylim
+        return None
+
     def action_add_more_saved_files(self):
         """Add more saved files to the history."""
 
@@ -897,7 +914,8 @@ class PlotGUI(CommonGUI):
         if 'graph_options_inner_frame' in self._ui_elements:
             self._graph_options = options_class_for_type(value)(
                     parent=self._ui_elements.graph_options_inner_frame,
-                    options=AttrDict())  # FIXME: actual options would be nice
+                    options=self._graph_options_dict,
+                    callbacks=self._graph_options_callbacks)
         self._graph_type = value
         if xaz is not None:
             xaz.disabled = not self._graph.zoomable

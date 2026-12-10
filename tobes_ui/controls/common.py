@@ -159,10 +159,10 @@ class ControlPanel(ttk.LabelFrame, abc.ABC):  # pylint: disable=too-many-ancesto
     """Control panel template."""
 
     def __init__(self, parent, text=None, on_change=None, **kwargs):
+        self._data = kwargs.pop('data', {})
         super().__init__(parent, text=text or f'{self.__class__.__name__}', pad=5, **kwargs)
 
         self.on_change = on_change
-        self._data = {}
         self._setup_gui()
 
     @abc.abstractmethod
