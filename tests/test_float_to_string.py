@@ -1,7 +1,7 @@
 import math
 import pytest
 
-from tobes_ui.calibration.common import float_to_string
+from tobes_ui.common import float_to_string
 
 test_numbers = [
     123.456789,      # Regular positive number
