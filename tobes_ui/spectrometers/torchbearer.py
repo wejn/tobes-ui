@@ -70,7 +70,6 @@ from tobes_ui.logger import SUB_LOGGER
 from tobes_ui.spectrometer import (BasicInfo, CaptureError, ExposureMode, ExposureStatus,
                                    Spectrometer, SpectrometerError, SpectrometerProperties,
                                    Spectrum)
-from tobes_ui.properties import EnumProperty, IntProperty
 
 LOGGER = SUB_LOGGER('torchbearer')
 
@@ -736,7 +735,7 @@ class TorchBearerSpectrometer(Spectrometer, registered_types = ['tb', 'torchbear
                     except CaptureError:
                         LOGGER.warning("failed to stop device or apply settings",
                                        exc_info=True)
-                    except Exception:
+                    except Exception:  # pylint: disable=broad-exception-caught
                         LOGGER.warning("nested exception", exc_info=True)
 
         LOGGER.debug("done")

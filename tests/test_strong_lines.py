@@ -4,7 +4,7 @@
 
 import unittest
 
-from tobes_ui.strong_lines import (Flag, STRONG_LINES)
+from tobes_ui.strong_lines import Flag, STRONG_LINES
 
 
 class TestStrongLines(unittest.TestCase):

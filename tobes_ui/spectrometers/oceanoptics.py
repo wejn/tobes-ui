@@ -23,7 +23,7 @@ from tobes_ui.common import AttrDict
 from tobes_ui.logger import SUB_LOGGER
 from tobes_ui.spectrometer import (BasicInfo, CaptureError, ExposureMode, ExposureStatus,
                                    Spectrometer, SpectrometerProperties, Spectrum)
-from tobes_ui.properties import BoolProperty, EnumProperty, FloatProperty, IntProperty
+from tobes_ui.properties import BoolProperty, FloatProperty, IntProperty
 
 LOGGER = SUB_LOGGER('oceanoptics')
 
@@ -381,9 +381,11 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
                 mode = self._props.exposure_mode
                 LOGGER.debug("Getting spectrum...")
                 if mode == ExposureMode.AUTOMATIC:
-                    exp_time, wavelengths, intensities = self._spd_with_auto(self._props.exposure_time)
+                    exp_time, wavelengths, intensities = self._spd_with_auto(
+                            self._props.exposure_time)
                     if self._props.exposure_mode == ExposureMode.AUTOMATIC:  # if still in auto...
-                        self._props.exposure_time = exp_time  # in auto mode, remember the exposure time
+                        # in auto mode, remember the exposure time
+                        self._props.exposure_time = exp_time
                 else:
                     self._set_integration_time(self._props.exposure_time)
                     wavelengths, intensities = self._spectrometer.spectrum()

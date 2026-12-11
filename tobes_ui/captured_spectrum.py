@@ -1,7 +1,6 @@
 """CapturedSpectrum entries for history panel."""
 
 from dataclasses import dataclass
-from typing import Callable
 
 from .spectrometer import Spectrum
 
@@ -16,6 +15,7 @@ class CapturedSpectrum:
 
     @property
     def live(self):
+        """Is this live spectrum? (not from a file)"""
         return False
 
 class LiveCapturedSpectrum(CapturedSpectrum):
@@ -34,8 +34,8 @@ class LiveCapturedSpectrum(CapturedSpectrum):
     @spectrum.setter
     def spectrum(self, _value):
         """Setter -- ignored"""
-        pass
 
     @property
     def live(self):
+        """Is this live spectrum? (not from a file)"""
         return True

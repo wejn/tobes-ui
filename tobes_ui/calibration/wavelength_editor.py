@@ -123,8 +123,7 @@ class WavelengthEditor(Dialog):
 
         if self._pixel:
             return entry
-        else:
-            return pixel_spinbox.spinbox()
+        return pixel_spinbox.spinbox()
 
     def _validate_float(self, value_if_allowed):
         """Validation command for the entry widget."""

@@ -25,7 +25,7 @@ from tobes_ui.controls.smoothing import SmoothingControl
 from tobes_ui.controls.peak_detection import PeakDetectionControl
 from tobes_ui.controls.reference_match import ReferenceMatchControl
 from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
-from tobes_ui.common import (AttrDict, SlidingMax)
+from tobes_ui.common import AttrDict, SlidingMax
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import ExposureMode, Spectrometer

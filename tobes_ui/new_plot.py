@@ -21,10 +21,10 @@ from tobes_ui.controls.integration import IntegrationControl
 from tobes_ui.controls.sampling import SamplingControl
 from tobes_ui.controls.smoothing import SmoothingControl
 from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
-from tobes_ui.captured_spectrum import (CapturedSpectrum, LiveCapturedSpectrum)
-from tobes_ui.common import (AttrDict, Timer)
+from tobes_ui.captured_spectrum import CapturedSpectrum, LiveCapturedSpectrum
+from tobes_ui.common import AttrDict, Timer
 from tobes_ui.common_gui import CommonGUI
-from tobes_ui.graph_options import (options_class_for_type, OptionsCallbacks)
+from tobes_ui.graph_options import options_class_for_type, OptionsCallbacks
 from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.history_treeview import HistoryTreeview
 from tobes_ui.loader import Loader

@@ -57,8 +57,6 @@ class WavelengthCalibrationSaveDialog(Dialog):
         master.grid_columnconfigure(0, weight=1)
         master.grid_columnconfigure(1, weight=1)
 
-        return None  # no initial focus
-
     def _create_text_box(self, master):
         text = tk.Text(master, height=4, width=20, wrap="none")
         text.configure(state="disabled")

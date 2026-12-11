@@ -5,6 +5,7 @@ import logging
 
 LOGGER_NAME = 'tobes-ui'
 LOGGER = logging.getLogger(LOGGER_NAME)
+# pylint: disable=unnecessary-lambda-assignment
 SUB_LOGGER = lambda name: logging.getLogger(f"{LOGGER_NAME}.{name}")
 
 class LogLevel(Enum):

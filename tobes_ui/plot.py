@@ -15,9 +15,7 @@ from colour.plotting import (
     plot_planckian_locus_in_chromaticity_diagram_CIE1960UCS,
     plot_planckian_locus_in_chromaticity_diagram_CIE1976UCS,
 )
-from colour.plotting.tm3018.components import (
-    plot_colour_vector_graphic
-)
+from colour.plotting.tm3018.components import plot_colour_vector_graphic
 from colour.quality import colour_fidelity_index_ANSIIESTM3018
 from matplotlib import pyplot as plt
 from matplotlib.backend_bases import KeyEvent

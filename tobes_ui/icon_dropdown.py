@@ -54,7 +54,7 @@ class IconDropdown(ttk.Frame):  # pylint: disable=too-many-ancestors
             takefocus=False,
         )
         self.button.grid(row=0, column=0, sticky="nsew")
-        if any([i.get('tooltip', None) for i in self._items]):
+        if any(i.get('tooltip', None) for i in self._items):
             ToolTip(self.button, lambda: self.selected.get('tooltip', '...'))
 
         self.grid_rowconfigure(0, weight=1)

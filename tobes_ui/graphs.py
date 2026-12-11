@@ -33,15 +33,13 @@ import warnings
 
 import colour
 from colour.colorimetry import sd_to_XYZ
-from colour.models import (XYZ_to_xy, xy_to_Luv_uv, xy_to_UCS_uv)
+from colour.models import XYZ_to_xy, xy_to_Luv_uv, xy_to_UCS_uv
 from colour.plotting import (
     plot_planckian_locus_in_chromaticity_diagram_CIE1931,
     plot_planckian_locus_in_chromaticity_diagram_CIE1960UCS,
     plot_planckian_locus_in_chromaticity_diagram_CIE1976UCS,
 )
-from colour.plotting.tm3018.components import (
-    plot_colour_vector_graphic
-)
+from colour.plotting.tm3018.components import plot_colour_vector_graphic
 from colour.quality import colour_fidelity_index_ANSIIESTM3018
 from matplotlib.path import Path
 from matplotlib.patches import PathPatch

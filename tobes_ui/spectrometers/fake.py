@@ -5,24 +5,17 @@
 import copy
 from datetime import datetime
 import json
-import os
 from pathlib import Path
 import pprint
 import random
-import struct
 import time
 from typing import Callable
 
-import numpy as np
-from scipy.interpolate import interp1d
-
 from tobes_ui.common import AttrDict
 from tobes_ui.loader import Loader
-import tobes_ui.loaders
 from tobes_ui.logger import SUB_LOGGER
-from tobes_ui.spectrometer import (BasicInfo, ExposureMode, ExposureStatus, Spectrometer,
-                                   SpectrometerProperties, Spectrum)
-from tobes_ui.properties import BoolProperty, EnumProperty, FloatProperty, IntProperty
+from tobes_ui.spectrometer import BasicInfo, Spectrometer, SpectrometerProperties, Spectrum
+from tobes_ui.properties import FloatProperty, IntProperty
 
 LOGGER = SUB_LOGGER('fakespectrometer')
 
@@ -109,7 +102,6 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
 
     def cleanup(self):
         """Cleanup function to ensure proper shutdown"""
-        pass
 
     @property
     def device_id(self):
@@ -171,7 +163,7 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
     def supports_wavelength_calibration(self):
         """Introspection method to check whether the spectrometer supports WL calibration."""
         needed_constants = ['wavelength_calibration', 'dark_pixels', 'first_pixel', 'num_pixels']
-        return all([c in self._consts for c in needed_constants])
+        return all(c in self._consts for c in needed_constants)
 
     def read_wavelength_calibration(self):
         """Read WL calibration: [a3, a2, a1, a0] for polynomial a3*x^3 + a2*x^2 + a1*x + a0."""
