@@ -15,7 +15,7 @@ class CaptureControl(ControlPanel):  # pylint: disable=too-many-ancestors
     INITIAL_MAX_FPS = 0.8
 
     @classproperty
-    def default_data(cls):
+    def default_data(cls):  # pylint: disable=no-self-argument
         """Default data, if none passed in."""
         return {
                 'correct_dark_counts': cls.INITIAL_CDC,

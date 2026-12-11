@@ -8,17 +8,21 @@ from tkinter import ttk
 from tobes_ui.common import classproperty
 
 
-class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors
+class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-instance-attributes
     """Spinbox that holds a number clamped to min_val, max_val range (inclusive)."""
 
-    def __init__(self, parent, min_val=0, max_val=10, initial=None, label_text="", on_change=None,
-                 allow_float=False, increment=1, **kwargs):  # pylint: disable=too-many-arguments
+    def __init__(self, parent, **kwargs):
+        self._min_val = kwargs.pop('min_val', 0)
+        self._max_val = kwargs.pop('max_val', 10)
+        self._allow_float = kwargs.pop('allow_float', False)
+        self._on_change = kwargs.pop('on_change', None)
+
+        initial = kwargs.pop('initial', None)
+        increment = kwargs.pop('increment', 1)
+        label_text = kwargs.pop('label_text', "")
+
         super().__init__(parent, **kwargs)
 
-        self._min_val = min_val
-        self._max_val = max_val
-        self._on_change = on_change
-        self._allow_float = allow_float
         self._value_var = tk.StringVar(value=str(initial if initial is not None else self.min_val))
         self._last_valid = self._value_var.get()
         self._last_emitted = None
@@ -162,7 +166,7 @@ class ControlPanel(ttk.LabelFrame, abc.ABC):  # pylint: disable=too-many-ancesto
 
     @classproperty
     @abc.abstractmethod
-    def default_data(cls):
+    def default_data(cls):  # pylint: disable=no-self-argument
         """Default data, if none passed in."""
 
     def __init__(self, parent, text=None, on_change=None, **kwargs):

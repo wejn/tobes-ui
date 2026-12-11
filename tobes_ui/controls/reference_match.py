@@ -11,7 +11,7 @@ class ReferenceMatchControl(ControlPanel):  # pylint: disable=too-many-ancestors
     INIT_PLUS = 3
 
     @classproperty
-    def default_data(cls):
+    def default_data(cls):  # pylint: disable=no-self-argument
         """Default data, if none passed in."""
         return {
                 'delta_plus': cls.INIT_PLUS,

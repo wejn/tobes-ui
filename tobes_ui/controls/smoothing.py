@@ -14,7 +14,7 @@ class SmoothingControl(ControlPanel):  # pylint: disable=too-many-ancestors
     INIT_WIDTH = 0
 
     @classproperty
-    def default_data(cls):
+    def default_data(cls):  # pylint: disable=no-self-argument
         """Default data, if none passed in."""
         return {
                 'mode': cls.DEFAULT_MODE,
@@ -40,7 +40,8 @@ class SmoothingControl(ControlPanel):  # pylint: disable=too-many-ancestors
                                              initial=self._data.get('width', self.INIT_WIDTH),
                                              on_change=self._change_cb)
         self._width_spinbox.grid(row=0, column=0, columnspan=3, sticky='w', padx=5, pady=2)
-        ToolTip(self._width_spinbox, "Width for the smoothing\n(number of pixels on each side to consider)")
+        ToolTip(self._width_spinbox,
+                "Width for the smoothing\n(number of pixels on each side to consider)")
 
         box_radio = ttk.Radiobutton(self, text="Box", variable=self._mode, value='boxcar')
         ToolTip(box_radio, "Boxcar (uniform weights)")

@@ -12,7 +12,7 @@ class PeakDetectionControl(ControlPanel):  # pylint: disable=too-many-ancestors
     INIT_WINDOW = 20
 
     @classproperty
-    def default_data(cls):
+    def default_data(cls):  # pylint: disable=no-self-argument
         """Default data, if none passed in."""
         return {
                 'prominence': cls.INIT_PROMINENCE,

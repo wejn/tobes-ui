@@ -1,7 +1,15 @@
-import pytest
+"""Tests for classproperty."""
+
 from abc import ABC, abstractmethod
+import pytest
 
 from tobes_ui.common import classproperty
+
+# Yeah, pylint doesn't have much clue here...
+#
+# pylint: disable=missing-class-docstring,missing-function-docstring
+# pylint: disable=too-few-public-methods,no-self-argument,abstract-class-instantiated
+# pylint: disable=pointless-statement,comparison-with-callable
 
 
 class Foo:

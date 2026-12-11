@@ -8,14 +8,14 @@ from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
 from tobes_ui.tooltip import ToolTip
 
 
-class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
+class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-instance-attributes
     """Control for given axis display mode."""
 
     VISIBLE_SPECTRUM = (380, 750)
     DEFAULT_MODE = 'auto'
 
     @classproperty
-    def default_data(cls):
+    def default_data(cls):  # pylint: disable=no-self-argument
         """Default data, if none passed in."""
         return {'mode': cls.DEFAULT_MODE}
 

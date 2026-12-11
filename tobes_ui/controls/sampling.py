@@ -14,7 +14,7 @@ class SamplingControl(ControlPanel):  # pylint: disable=too-many-ancestors
     INIT_SAMPLES = 1
 
     @classproperty
-    def default_data(cls):
+    def default_data(cls):  # pylint: disable=no-self-argument
         """Default data, if none passed in."""
         return {
                 'mode': cls.DEFAULT_MODE,

@@ -14,7 +14,7 @@ class StrongLinesControl(ControlPanel):
     """Control panel for strong lines."""
 
     @classproperty
-    def default_data(cls):
+    def default_data(cls):  # pylint: disable=no-self-argument
         """Default data, if none passed in."""
         return {}
 

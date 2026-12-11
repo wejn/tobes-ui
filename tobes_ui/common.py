@@ -1,6 +1,5 @@
 """Common utility classes for various use-cases."""
 
-from abc import abstractmethod
 from collections import deque
 import copy
 import sys
@@ -15,7 +14,7 @@ from tobes_ui.logger import LOGGER
 from tobes_ui.spectrometer import ExposureStatus, Spectrum
 
 
-class classproperty(property):
+class classproperty(property):  # pylint: disable=invalid-name
     """classmethod meets property, py 3.11+"""
 
     def __get__(self, instance, owner=None):
@@ -23,7 +22,7 @@ class classproperty(property):
             if instance is None:
                 return self
             owner = type(instance)
-        if self.__isabstractmethod__:
+        if self.__isabstractmethod__:  # pylint: disable=using-constant-test
             frame = sys._getframe(1)
             if (
                 frame.f_globals.get("__name__") in ("abc", "_py_abc")
