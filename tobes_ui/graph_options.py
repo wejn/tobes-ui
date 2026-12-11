@@ -1,11 +1,12 @@
 """Option panes for the graphs plotted by the new plot."""
 
+from abc import abstractmethod
 from dataclasses import dataclass
 import tkinter as tk
 from tkinter import ttk
 from typing import Callable
 
-from .common import AttrDict
+from .common import AttrDict, classproperty
 from .types import GraphType
 from .controls.axis_control import AxisControl
 
@@ -30,6 +31,11 @@ class Options:
     def destroy(self):
         """Clean-up on the way out."""
         self._parent.destroy()
+
+    @classproperty
+    @abstractmethod
+    def default_options(cls):  # pylint: disable=no-self-argument
+        """Default otions for this graph type."""
 
     def _x_axis_control(self):
         def on_change(val):
@@ -71,6 +77,14 @@ class OptionsLine(Options):
         self._x_axis_control().grid(row=0, column=0)  # FIXME: positioning
         self._y_axis_control().grid(row=0, column=1)  # FIXME: positioning
 
+    @classproperty
+    def default_options(cls):  # pylint: disable=no-self-argument
+        """Default otions for line graph type."""
+        return {
+                'x_axis': AxisControl.default_data,
+                'y_axis': AxisControl.default_data,
+        }
+
 
 class OptionsSpectrum(Options):
     """Spectrum graph (the pretty rainbow) options."""
@@ -83,6 +97,14 @@ class OptionsSpectrum(Options):
         self._x_axis_control().grid(row=0, column=0)  # FIXME: positioning
         self._y_axis_control().grid(row=0, column=1)  # FIXME: positioning
 
+    @classproperty
+    def default_options(cls):  # pylint: disable=no-self-argument
+        """Default otions for line graph type."""
+        return {
+                'x_axis': AxisControl.default_data,
+                'y_axis': AxisControl.default_data,
+        }
+
 
 class LocusOptions(Options):
     """Generic locus graph opts."""
@@ -92,6 +114,11 @@ class LocusOptions(Options):
         #self._parent.grid_columnconfigure(0, weight=1)
         self._parent.grid_rowconfigure(0, weight=1)
         ttk.Label(self._parent, text="Locus options").grid(row=0, column=0, sticky="ew", padx=2)
+
+    @classproperty
+    def default_options(cls):  # pylint: disable=no-self-argument
+        """Default otions for line graph type."""
+        return {}
 
 
 class OptionsCIE1931(LocusOptions):
@@ -114,6 +141,14 @@ class OptionsTM3018(Options):
         self._parent.grid_columnconfigure(0, weight=1)
         self._parent.grid_rowconfigure(0, weight=1)
         ttk.Label(self._parent, text="TM3018 options").grid(row=0, column=0, sticky="ew", padx=2)
+
+    @classproperty
+    def default_options(cls):  # pylint: disable=no-self-argument
+        """Default otions for line graph type."""
+        return {
+                'x_axis': AxisControl.default_data,
+                'y_axis': AxisControl.default_data,
+        }
 
 
 def options_class_for_type(t : GraphType) -> type[Options]:  # pylint: disable=too-many-return-statements

@@ -97,7 +97,7 @@ class PlotGUI(CommonGUI):
         self._graph_options_callbacks = OptionsCallbacks(
                 xlim=self._xlim,
                 ylim=self._ylim,
-                on_change=lambda opts: LOGGER.debug("GOC: %s", opts))  # FIXME: implement
+                on_change=self._on_graph_options_update)
         if 'graph_type_dropdown' in self._ui_elements:
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
@@ -628,6 +628,9 @@ class PlotGUI(CommonGUI):
         with Timer(f"Graph redraw ({descriptor})"):
             self._graph.redraw()
 
+    def _on_graph_options_update(self, options):
+        LOGGER.debug("%s", options)  # FIXME: implement this
+
     def _update_bottom_labels(self):
         if 'history_label' not in self._ui_elements:
             return
@@ -918,7 +921,9 @@ class PlotGUI(CommonGUI):
                 spectrum=None,
                 additional_items=None)
         if 'graph_options_inner_frame' in self._ui_elements:
-            self._graph_options = options_class_for_type(value)(
+            opt_cls = options_class_for_type(value)
+            self._graph_options_dict = AttrDict(opt_cls.default_options | self._graph_options_dict)
+            self._graph_options = opt_cls(
                     parent=self._ui_elements.graph_options_inner_frame,
                     options=self._graph_options_dict,
                     callbacks=self._graph_options_callbacks)
