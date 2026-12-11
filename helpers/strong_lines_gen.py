@@ -19,7 +19,7 @@ requests_cache.install_cache(cache_path, expire_after=7*24*3600)
 
 ELEMENT_URLS = {
     "Ar": "https://physics.nist.gov/PhysRefData/Handbook/Tables/argontable2_a.htm",
-    "C": "https://www.physics.nist.gov/PhysRefData/Handbook/Tables/carbontable2_a.htm",
+    "C": "https://physics.nist.gov/PhysRefData/Handbook/Tables/carbontable2_a.htm",
     "H": "https://physics.nist.gov/PhysRefData/Handbook/Tables/hydrogentable2_a.htm",
     "He": "https://physics.nist.gov/PhysRefData/Handbook/Tables/heliumtable2_a.htm",
     "Hg": "https://physics.nist.gov/PhysRefData/Handbook/Tables/mercurytable2_a.htm",

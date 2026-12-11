@@ -45,7 +45,8 @@ class StrongLine:
 
     def __str__(self):
         """Convert to readable string"""
-        return f'{self.wavelength} ({self.element} {"I" * self.ionization}, {self.intensity}, {self.raw_flags})'
+        return (f'{self.wavelength} ({self.element} '
+                f'{"I" * self.ionization}, {self.intensity}, {self.raw_flags})')
 
 @dataclass(frozen=True)
 class StrongLines:
