@@ -5,13 +5,18 @@
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox, classproperty
 from tobes_ui.strong_lines import STRONG_LINES
 from tobes_ui.tooltip import ToolTip
 
 
 class StrongLinesControl(ControlPanel):
     """Control panel for strong lines."""
+
+    @classproperty
+    def default_data(cls):
+        """Default data, if none passed in."""
+        return {}
 
     def __init__(self, parent, max_cols=5, on_change=None, **kwargs):
         self.on_change = on_change

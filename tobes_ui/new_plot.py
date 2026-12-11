@@ -402,15 +402,20 @@ class PlotGUI(CommonGUI):
 
         sm = self._spectrometer
         if sm.property_get('exposure_mode') == ExposureMode.MANUAL:
-            initial_ic = sm.property_get('exposure_time') / 1000
+            initial_ic = {
+                    'mode': 'manual',
+                    'value': sm.property_get('exposure_time') / 1000,
+            }
         else:
-            initial_ic = None
+            initial_ic = {
+                    'mode': 'auto',
+            }
         smp = sm.properties()
         disabled_minmax = True
         if 'auto_max_exposure_time' in smp and 'auto_min_exposure_time' in smp:
             disabled_minmax = False
         controls = {
-            'integration_control': IntegrationControl(cof, initial_ic=initial_ic,
+            'integration_control': IntegrationControl(cof, data=initial_ic,
                                                       disabled_minmax=disabled_minmax,
                                                       on_change=self._apply_integration_ctrl),
             'sampling_control': SamplingControl(cof,
@@ -428,7 +433,8 @@ class PlotGUI(CommonGUI):
                     'max_fps': sm.property_getdef('max_fps', 1000),
             }
             controls.update({
-                'capture_control': CaptureControl(cof, initial_data=initial_cc,
+                'capture_control': CaptureControl(cof,
+                                                  data=initial_cc,
                                                   on_change=self._apply_capture_ctrl),
             })
 

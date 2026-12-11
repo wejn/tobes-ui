@@ -3,6 +3,7 @@
 import tkinter as tk
 from tkinter import ttk
 
+from tobes_ui.common import classproperty
 from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
 from tobes_ui.tooltip import ToolTip
 
@@ -11,6 +12,12 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
     """Control for given axis display mode."""
 
     VISIBLE_SPECTRUM = (380, 750)
+    DEFAULT_MODE = 'auto'
+
+    @classproperty
+    def default_data(cls):
+        """Default data, if none passed in."""
+        return {'mode': cls.DEFAULT_MODE}
 
     def __init__(self, parent, **kwargs):
         self._suppress_on_change = True
@@ -25,7 +32,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
 
     def _setup_gui(self):
         """Setup GUI elements for the control."""
-        self._mode = tk.StringVar(value=self._data.get('mode', 'auto'))
+        self._mode = tk.StringVar(value=self._data.get('mode', self.DEFAULT_MODE))
         if self._show_vis and self._mode.get() == 'fixed' and (
                 self._data.get('min', None) == self.VISIBLE_SPECTRUM[0] and
                 self._data.get('max', None) == self.VISIBLE_SPECTRUM[1]):

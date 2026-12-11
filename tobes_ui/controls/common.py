@@ -5,6 +5,8 @@ import abc
 import tkinter as tk
 from tkinter import ttk
 
+from tobes_ui.common import classproperty
+
 
 class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors
     """Spinbox that holds a number clamped to min_val, max_val range (inclusive)."""
@@ -158,8 +160,13 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors
 class ControlPanel(ttk.LabelFrame, abc.ABC):  # pylint: disable=too-many-ancestors
     """Control panel template."""
 
+    @classproperty
+    @abc.abstractmethod
+    def default_data(cls):
+        """Default data, if none passed in."""
+
     def __init__(self, parent, text=None, on_change=None, **kwargs):
-        self._data = kwargs.pop('data', {})
+        self._data = kwargs.pop('data', self.__class__.default_data)
         super().__init__(parent, text=text or f'{self.__class__.__name__}', pad=5, **kwargs)
 
         self.on_change = on_change

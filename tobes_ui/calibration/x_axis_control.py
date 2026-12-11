@@ -3,6 +3,7 @@
 import tkinter as tk
 from tkinter import ttk
 
+from tobes_ui.common import classproperty
 from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
 from tobes_ui.tooltip import ToolTip
 
@@ -10,14 +11,22 @@ from tobes_ui.tooltip import ToolTip
 class XAxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
     """Control for X-axis display mode."""
 
+    DEFAULT_MODE = 'init'
+    ABSOLUTE_LIMITS = (1.0, 2500.0)
+
+    @classproperty
+    def default_data(cls):
+        """Default data, if none passed in."""
+        return {'mode': cls.DEFAULT_MODE}
+
     def __init__(self, parent, **kwargs):
+        self._suppress_on_change = True
         self._new_radio = None
         super().__init__(parent, text='X-Axis', **kwargs)
 
     def _setup_gui(self):
         """Setup GUI elements for the control."""
-        self._initialized = False
-        self._mode = tk.StringVar(value='init')
+        self._mode = tk.StringVar(value=self._data.get('mode', self.DEFAULT_MODE))
 
         # --- Widgets ---
         old_radio = ttk.Radiobutton(self, text="Initial calibration", variable=self._mode,
@@ -30,14 +39,24 @@ class XAxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
         ToolTip(fixed_radio, "Use fixed min..max for X axis")
 
         fixed_widgets_frame = ttk.Frame(self)
-        self._fixed_min_spinbox = ClampedSpinbox(fixed_widgets_frame, min_val=1.0, max_val=2500.0,
-                                                 initial=380, allow_float=True,
+        initial_min = self._data.get('min', self.ABSOLUTE_LIMITS[0])
+        self._fixed_min_spinbox = ClampedSpinbox(fixed_widgets_frame,
+                                                 min_val=self.ABSOLUTE_LIMITS[0],
+                                                 max_val=self.ABSOLUTE_LIMITS[1],
+                                                 initial=initial_min,
+                                                 allow_float=True,
                                                  on_change=self._change_cb)
-        self._fixed_max_spinbox = ClampedSpinbox(fixed_widgets_frame, min_val=1.0, max_val=2500.0,
-                                                 initial=780, allow_float=True,
+        initial_max = self._data.get('max', self.ABSOLUTE_LIMITS[1])
+        self._fixed_max_spinbox = ClampedSpinbox(fixed_widgets_frame,
+                                                 min_val=self.ABSOLUTE_LIMITS[0],
+                                                 max_val=self.ABSOLUTE_LIMITS[1],
+                                                 initial=initial_max,
+                                                 allow_float=True,
                                                  on_change=self._change_cb)
-        self._fixed_min_spinbox.max_val = lambda: min(self._fixed_max_spinbox.get(), 2500) - 10
-        self._fixed_max_spinbox.min_val = lambda: max(self._fixed_min_spinbox.get(), 1) + 10
+        self._fixed_min_spinbox.max_val = lambda: min(self._fixed_max_spinbox.get(),
+                                                      self.ABSOLUTE_LIMITS[1]) - 10
+        self._fixed_max_spinbox.min_val = lambda: max(self._fixed_min_spinbox.get(),
+                                                      self.ABSOLUTE_LIMITS[0]) + 10
         self._fixed_min_spinbox.grid(row=0, column=0, sticky="w")
         ToolTip(self._fixed_min_spinbox, "Min for X axis (for first pixel)")
 
@@ -66,7 +85,7 @@ class XAxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
             self._change_cb()
         self._mode.trace_add('write', _toggle_enabled_state)
 
-        self._initialized = True
+        self._suppress_on_change = False
         _toggle_enabled_state()  # Set initial state & trigger first callback
 
     def new_enabled(self, enabled):
@@ -80,8 +99,7 @@ class XAxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
 
     def _change_cb(self, *_args):
         """Callback for when any control value changes."""
-        if not self._initialized:
-            self._data = {}
+        if self._suppress_on_change:
             return
         if self.on_change:
             mode = self._mode.get()
