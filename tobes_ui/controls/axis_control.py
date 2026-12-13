@@ -43,7 +43,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
                                     value='auto')
         ToolTip(auto_radio, "Use automatic range")
         fixed_radio = ttk.Radiobutton(self, text="Fixed:", variable=self._mode, value='fixed')
-        ToolTip(fixed_radio, "Use fixed min..max")
+        ToolTip(fixed_radio, "Use the min..max range from the auto mode\n(full, not current view)")
         global_radio = ttk.Radiobutton(self, text="Global", variable=self._mode,
                                           value='global')
         ToolTip(global_radio,
