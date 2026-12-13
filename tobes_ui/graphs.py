@@ -29,6 +29,8 @@ Deactivation just purges the elements (self.axes.clear()) and is done by new plo
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
+import copy
 import warnings
 
 import colour
@@ -41,41 +43,91 @@ from colour.plotting import (
 )
 from colour.plotting.tm3018.components import plot_colour_vector_graphic
 from colour.quality import colour_fidelity_index_ANSIIESTM3018
+from colour.utilities import ColourRuntimeWarning
 from matplotlib.path import Path
 from matplotlib.patches import PathPatch
 
 from .common import ColourBug1426Workaround
+from .controls.axis_control import AxisControl
+from .graph_options import OptionSpec
 from .rainbow import get_rainbow_for_range
 from .types import GraphType
+
+
+def _extract_spectrum(item):
+    """Return the underlying Spectrum from a CapturedSpectrum or raw Spectrum."""
+    return getattr(item, 'spectrum', item)
+
+
+def _spectrum_bounds(spectrum):
+    """Return ((min_wl, max_wl), (0.0, max_val)) for spectrum, or None if empty."""
+    if spectrum is None or not spectrum.spd:
+        return None
+    wls = spectrum.spd.keys()
+    vals = spectrum.spd.values()
+    return ((min(wls), max(wls)), (0.0, float(max(vals))))
+
 
 class Graph(ABC):
     """Common ancestor for graphs."""
 
-    def __init__(self, canvas, spectrum=None, additional_items=None):
+    OPTION_PANELS: tuple[OptionSpec, ...] = ()
+    ZOOMABLE: bool = False
+
+    def __init__(  # pylint: disable=unused-argument
+        self, canvas, spectrum=None, additional_items=None, options=None
+    ):
         self._canvas = canvas
         self._fig = canvas.figure
         self._axis = self._fig.axes[0]
-        self._zoomable = True  # Default
         self._xlim = None  # Default (boom)
         self._ylim = None  # Default (boom)
+        self._last_data = (None, [])
+        self._options = self._init_options(options)
+
+    @classmethod
+    def default_options(cls) -> dict[str, dict]:
+        """Return deep-copied default options for all declared OPTION_PANELS."""
+        return {spec.key: spec.default_data for spec in cls.OPTION_PANELS}
+
+    def _init_options(self, options: Mapping[str, dict] | None) -> dict[str, dict]:
+        resolved = self.default_options()
+        if options is not None:
+            for key, value in options.items():
+                resolved[key] = copy.deepcopy(dict(value))
+        return resolved
+
+    def update(self, spectrum, additional_items=None):
+        """Cache latest data and update the graph without redrawing."""
+        items = list(additional_items) if additional_items else []
+        self._last_data = (spectrum, items)
+        self._update(spectrum, items)
 
     @abstractmethod
-    def update(self, spectrum, additional_items):
-        """Update the graph, but do not redraw."""
+    def _update(self, spectrum, additional_items):
+        """Update the graph artists for the given spectrum and additional items."""
+
+    def apply_options(self, key: str, options: dict) -> bool:
+        """Store updated option values for key; return True if a redraw is needed."""
+        self._options[key] = copy.deepcopy(dict(options))
+        return False
 
     def redraw(self):
         """Redraw the graph."""
         if self._canvas is not None:
             self._canvas.draw_idle()
 
-    @abstractmethod
     def destroy(self):
         """Clean-up on the way out."""
+        for extra_ax in list(self._fig.axes[1:]):
+            extra_ax.remove()
+        self._axis.clear()
+        self._axis.set_aspect('auto')
 
     @property
     def zoomable(self):
         """Is the graph zoomable?"""
-        return self._zoomable
+        return self.ZOOMABLE
 
     @property
     def xlim(self):
@@ -92,62 +144,143 @@ class Graph(ABC):
         return self._ylim
 
 
-class GraphLine(Graph):
-    """Line graph, the most basic of them all."""
+class XYGraph(Graph, ABC):
+    """Base class for wavelength vs. intensity X/Y spectral graphs."""
 
-    Y_MARGIN = 1.05 # 5% above ymax
+    ZOOMABLE = True
+    Y_MARGIN = 1.05  # 5% above ymax
+    DEFAULT_XLIM = (380, 780)
+    DEFAULT_YLIM = (0.0, 1020.0)
 
-    def __init__(self, canvas, spectrum=None, additional_items=None):
-        super().__init__(canvas, spectrum, additional_items)
+    OPTION_PANELS = (
+        OptionSpec(
+            key='x_axis',
+            control_cls=AxisControl,
+            title='X-Axis',
+            kwargs={
+                'show_vis': True,
+                'allow_float': False,
+                'absolute_limits': (0, 10000),
+            },
+            lim_fetcher='xlim',
+            shared=True,
+            managed_keys=frozenset({'mode', 'min', 'max'}),
+        ),
+        OptionSpec(
+            key='y_axis',
+            control_cls=AxisControl,
+            title='Y-Axis',
+            kwargs={
+                'absolute_limits': (0.0, 65535.0),
+            },
+            lim_fetcher='ylim',
+            shared=True,
+            managed_keys=frozenset({'mode', 'min', 'max'}),
+        ),
+    )
 
-        self._xlim = (380, 780)
-        self._ylim = (0, 1020)
-
-        self._line, = self._axis.plot([380, 780], [0, 0], 'b-', linewidth=1)
-        self._axis.set_xlim(*self._xlim)
-        self._axis.set_ylim(*self._ylim)
+    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
+        super().__init__(canvas, spectrum, additional_items, options=options)
+        self._xlim = self.DEFAULT_XLIM
+        self._ylim = self.DEFAULT_YLIM
         self._axis.set_xlabel('Wavelength $\\lambda$ (nm)')
         self._axis.set_ylabel('Counts')
         self._axis.set_title('Spectral Data')
         self._axis.grid(True, alpha=0.3)
         self._axis.set_aspect('auto')
 
+    def _compute_axis_limits(self):
+        """Compute intended X and Y axis limits from options and cached data."""
+        spectrum, additional_items = self._last_data
+        self._xlim = self._resolve_limit(
+            self._options.get('x_axis', {}), 'x', spectrum, additional_items
+        )
+        self._ylim = self._resolve_limit(
+            self._options.get('y_axis', {}), 'y', spectrum, additional_items
+        )
+
+    def _resolve_limit(self, opt, axis, spectrum, additional_items):
+        """Resolve (min, max) for 'x' or 'y' from option dict and spectra."""
+        default_lim = self.DEFAULT_XLIM if axis == 'x' else self.DEFAULT_YLIM
+        mode = opt.get('mode', 'auto')
+
+        if mode == 'fixed':
+            lo, hi = opt.get('min'), opt.get('max')
+            if lo is not None and hi is not None and lo < hi:
+                return (lo, hi)
+            return default_lim
+
+        if mode == 'vis' and axis == 'x':
+            return AxisControl.VISIBLE_SPECTRUM
+
+        if mode == 'global':
+            spectra = [spectrum, *(_extract_spectrum(item) for item in additional_items)]
+        else:
+            spectra = [spectrum]
+
+        bounds = [b for s in spectra if (b := _spectrum_bounds(s)) is not None]
+        if not bounds:
+            return default_lim
+
+        if axis == 'x':
+            lo = min(b[0][0] for b in bounds)
+            hi = max(b[0][1] for b in bounds)
+            return (lo, hi) if lo < hi else (lo - 1, hi + 1)
+
+        lo = min(b[1][0] for b in bounds)
+        hi = max(b[1][1] for b in bounds)
+        return (lo, hi * self.Y_MARGIN) if hi > 0 else (0.0, 1.0)
+
+    def _apply_limits(self):
+        """Apply current X and Y limits to the matplotlib axis."""
+        self._axis.set_xlim(*self._xlim)
+        self._axis.set_ylim(*self._ylim)
+
+    def apply_options(self, key: str, options: dict) -> bool:
+        """Apply updated options; recompute limits for X/Y axis changes."""
+        super().apply_options(key, options)
+        if key in ('x_axis', 'y_axis'):
+            self._compute_axis_limits()
+            self._apply_limits()
+            return True
+        return False
+
+
+class GraphLine(XYGraph):
+    """Line graph, the most basic of them all."""
+
+    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
+        super().__init__(canvas, spectrum, additional_items, options=options)
+
+        self._line, = self._axis.plot(list(self._xlim), [0, 0], 'b-', linewidth=1)
+
         self.update(spectrum, additional_items)
 
-    def update(self, spectrum, additional_items):
+    def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
-        if spectrum is None:
-            return
+        if spectrum is not None and spectrum.spd:
+            pairs = sorted(spectrum.spd.items())
+            wavelengths = [wl for wl, _ in pairs]
+            values = [val for _, val in pairs]
 
-        spd = spectrum.to_spectral_distribution()
+            self._line.set_data(wavelengths, values)
+            self._axis.set_ylabel(spectrum.y_axis)
+            self._axis.set_title(spectrum.graph_title())
 
-        self._line.set_data(list(spd.wavelengths), list(spd.values))
-        self._axis.set_ylabel(spectrum.y_axis)
-        self._axis.set_title(spectrum.graph_title())
-
-        self._xlim = (spd.wavelengths[0], spd.wavelengths[-1])
-        self._ylim = (0, spd.values.max() * self.Y_MARGIN)
-
-    def destroy(self):
-        """Clean-up on the way out."""
+        self._compute_axis_limits()
+        self._apply_limits()
 
 
-class GraphSpectrum(Graph):
+class GraphSpectrum(XYGraph):
     """Spectrum graph, the pretty rainbow."""
 
-    Y_MARGIN = 1.05 # 5% above ymax
-
-    def __init__(self, canvas, spectrum=None, additional_items=None):
-        super().__init__(canvas, spectrum, additional_items)
+    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
+        super().__init__(canvas, spectrum, additional_items, options=options)
 
         self._range = None
-        self._y_max = 1000 # YOLO
-
-        self._xlim = (380, 780)
-        self._ylim = (0, self._y_max * self.Y_MARGIN)
 
         self._im = self._axis.imshow(
-                [[0,0,0],[0,0,0]],
+                [[0, 0, 0], [0, 0, 0]],
                 aspect='auto',
                 extent=[
                     *self._xlim,
@@ -167,51 +300,43 @@ class GraphSpectrum(Graph):
 
         self._line, = self._axis.plot(self._xlim, [0, 0], 'k-', linewidth=1)
 
-        self._axis.set_xlim(*self._xlim)
-        self._axis.set_ylim(*self._ylim)
-        self._axis.set_xlabel('Wavelength $\\lambda$ (nm)')
-        self._axis.set_ylabel('Counts')
-        self._axis.set_title('Spectral Data')
-        self._axis.grid(True, alpha=0.3)
-
         self.update(spectrum, additional_items)
 
-    def update(self, spectrum, additional_items):
+    def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
-        if spectrum is None:
-            return
+        if spectrum is not None and spectrum.spd:
+            pairs = sorted(spectrum.spd.items())
+            wavelengths = [wl for wl, _ in pairs]
+            values = [val for _, val in pairs]
 
-        spd = spectrum.to_spectral_distribution()
+            if self._range is None or self._range != spectrum.wavelength_range:
+                self._range = spectrum.wavelength_range
+                rainbow = get_rainbow_for_range(self._range.start, self._range.stop)
+                self._im.set_data(rainbow)
 
-        if self._range is None or self._range != spectrum.wavelength_range:
-            self._range = spectrum.wavelength_range
-            rainbow = get_rainbow_for_range(self._range.start, self._range.stop)
-            self._im.set_data(rainbow)
+            self._line.set_data(wavelengths, values)
 
-        self._line.set_data(list(spd.wavelengths), list(spd.values))
+            verts = [(wavelengths[0], 0)]
+            verts.extend(pairs)
+            verts.append((wavelengths[-1], 0))
+            verts.append((wavelengths[0], 0))
 
-        verts = [(spd.wavelengths[0], 0)]
-        verts.extend(zip(spd.wavelengths, spd.values))
-        verts.append((spd.wavelengths[-1], 0))
-        verts.append((spd.wavelengths[0], 0))
+            self._patch.set_path(Path(verts))
 
-        self._patch.set_path(Path(verts))
+            self._axis.set_ylabel(spectrum.y_axis)
+            self._axis.set_title(spectrum.graph_title())
 
-        y_max = spd.values.max()
-        self._im.set_extent([
-            self._range.start,
-            self._range.stop,
-            0,
-            y_max * self.Y_MARGIN])
+        self._compute_axis_limits()
+        self._apply_limits()
 
-        self._axis.set_ylabel(spectrum.y_axis)
-        self._axis.set_title(spectrum.graph_title())
-
-        self._xlim = (spd.wavelengths[0], spd.wavelengths[-1])
-        self._ylim = (0, y_max * self.Y_MARGIN)
-
-    def destroy(self):
-        """Clean-up on the way out."""
+    def _apply_limits(self):
+        """Sync rainbow image extent to effective Y limits before applying axis limits."""
+        if self._range is not None:
+            x0, x1 = self._range.start, self._range.stop
+        else:
+            x0, x1 = self._xlim
+        self._im.set_extent([x0, x1, self._ylim[0], self._ylim[1]])
+        super()._apply_limits()
 
 
 class LocusGraph(Graph):
@@ -231,9 +356,8 @@ class LocusGraph(Graph):
                     f"{cls.__name__} must define {name}"
                 )
 
-    def __init__(self, canvas, spectrum=None, additional_items=None):
-        super().__init__(canvas, spectrum, additional_items)
-        self._zoomable = False  # NOT zoomable
+    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
+        super().__init__(canvas, spectrum, additional_items, options=options)
 
         self._kwargs = {
                 'annotate_kwargs': {'annotate':False},
@@ -257,12 +381,14 @@ class LocusGraph(Graph):
         self.update(spectrum, additional_items)
 
 
-    def update(self, spectrum, additional_items):
+    def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
 
         if spectrum is not None:
             spd = spectrum.to_spectral_distribution()
-            xy_point = XYZ_to_xy(sd_to_XYZ(spd))
+            with warnings.catch_warnings():
+                warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
+                xy_point = XYZ_to_xy(sd_to_XYZ(spd))
             point = type(self).XY_TO_TGT(xy_point)  # pylint: disable=no-member
 
             if self._point is not None:
@@ -280,9 +406,6 @@ class LocusGraph(Graph):
 
             self._xlim = self._axis.get_xlim()
             self._ylim = self._axis.get_ylim()
-
-    def destroy(self):
-        """Clean-up on the way out."""
 
 
 def _xy_to_xy(xy):
@@ -317,9 +440,8 @@ class GraphCIE1976UCS(LocusGraph):
 class GraphTM3018(Graph):
     """TM3018 graph."""
 
-    def __init__(self, canvas, spectrum=None, additional_items=None):
-        super().__init__(canvas, spectrum, additional_items)
-        self._zoomable = False
+    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
+        super().__init__(canvas, spectrum, additional_items, options=options)
 
         self._kwargs = {
                 'annotate_kwargs': {'annotate':False},
@@ -330,10 +452,6 @@ class GraphTM3018(Graph):
                 'tight_layout': False,
         }
 
-        # TM30 on a crappy spectrum...
-        warnings.filterwarnings('ignore', 'Mean of empty slice .*')
-        warnings.filterwarnings('ignore', 'Correlated colour temperature must be in domain.*')
-
         self._axis.axis('off')
         self._axis.set_aspect('auto')
 
@@ -342,17 +460,22 @@ class GraphTM3018(Graph):
 
         self.update(spectrum, additional_items)
 
-    def update(self, spectrum, additional_items):
+    def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
         if spectrum is None:
             return
 
         spd = spectrum.to_spectral_distribution()
-        xy_point = XYZ_to_xy(sd_to_XYZ(spd))
 
         # FIXME: Can we do all this without full redraw (expensive)?
 
-        with ColourBug1426Workaround():
+        with warnings.catch_warnings(), ColourBug1426Workaround():
+            # TM30 on a crappy spectrum...
+            warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
+            warnings.filterwarnings('ignore', 'Mean of empty slice .*')
+            warnings.filterwarnings('ignore', 'Correlated colour temperature must be in domain.*')
+
+            xy_point = XYZ_to_xy(sd_to_XYZ(spd))
             cct = colour.temperature.xy_to_CCT(xy_point, method='daylight')
             spec = colour_fidelity_index_ANSIIESTM3018(spd)
 
@@ -363,14 +486,15 @@ class GraphTM3018(Graph):
                         0.5, 0.5,
                         f'$R_f$={spec:.2f} (need $\\geq 50$), CCT={cct:.0f} (need 1-10K)',
                         ha='center', va='center', fontsize=16, color='red',
+                        transform=self._axis.transAxes,
                         bbox={"facecolor": 'white', "alpha": 0.9, "pad": 20})
             else:
                 self._axis.set_title(spectrum.graph_title())
                 spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
                 plot_colour_vector_graphic(spec_full, **self._kwargs)
 
-    def destroy(self):
-        """Clean-up on the way out."""
+        self._axis.set_xlim(*self._xlim)
+        self._axis.set_ylim(*self._ylim)
 
 
 def graph_class_for_type(t : GraphType) -> type[Graph]:  # pylint: disable=too-many-return-statements

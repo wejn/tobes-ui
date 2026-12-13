@@ -1,174 +1,149 @@
-"""Option panes for the graphs plotted by the new plot."""
+"""Declarative option specs, persistence store, and UI panel for graphs."""
 
-from abc import abstractmethod
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+import copy
+from dataclasses import dataclass, field
 import tkinter as tk
 from tkinter import ttk
-from typing import Callable
-
-from .common import AttrDict, classproperty
-from .types import GraphType
-from .controls.axis_control import AxisControl
+from typing import Any, Literal
 
 
-@dataclass
-class OptionsCallbacks:
-    """Callbacks for Options classes."""
-    xlim: Callable[[], tuple[int, int]]
-    ylim: Callable[[], tuple[int, int]]
-    on_change: Callable[[AttrDict], None]
+@dataclass(frozen=True)
+class OptionSpec:  # pylint: disable=too-many-instance-attributes
+    """Declarative specification for a single graph option control panel."""
+
+    key: str
+    control_cls: type[Any]
+    title: str
+    kwargs: Mapping[str, Any] = field(default_factory=dict)
+    lim_fetcher: Literal['xlim', 'ylim'] | None = None
+    shared: bool = True
+    managed_keys: frozenset[str] | None = None
+    default: Mapping[str, Any] | None = None
+
+    @property
+    def default_data(self) -> dict[str, Any]:
+        """Return a deep-copied default option dictionary for this spec."""
+        base = self.default if self.default is not None else self.control_cls.default_data
+        return copy.deepcopy(dict(base))
 
 
-class Options:
-    """Common ancestor for all graphs."""
+class GraphOptionsStore:
+    """In-memory store of graph options supporting shared and per-type specs."""
 
-    def __init__(self, parent, options : AttrDict, callbacks : OptionsCallbacks):
-        self._parent = tk.Frame(parent)
-        self._parent.grid(row=0, column=0, sticky='nsew')
-        self._options = options
-        self._callbacks = callbacks
+    def __init__(self) -> None:
+        self._data: dict[Any, dict[str, Any]] = {}
 
-    def destroy(self):
-        """Clean-up on the way out."""
-        self._parent.destroy()
+    @staticmethod
+    def _store_key(graph_type: Any, spec: OptionSpec) -> Any:
+        return spec.key if spec.shared else (graph_type, spec.key)
 
-    @classproperty
-    @abstractmethod
-    def default_options(cls):  # pylint: disable=no-self-argument
-        """Default otions for this graph type."""
+    @staticmethod
+    def _effective_for(spec: OptionSpec, stored: Mapping[str, Any] | None) -> dict[str, Any]:
+        defaults = spec.default_data
+        if stored is None:
+            return defaults
+        if spec.managed_keys is not None:
+            projected = {k: v for k, v in stored.items() if k in spec.managed_keys}
+            return copy.deepcopy(defaults | projected)
+        return copy.deepcopy(defaults | dict(stored))
 
-    def _x_axis_control(self):
-        def on_change(val):
-            if 'x_axis' in self._options and self._options.x_axis == val:
-                return  # no-op
-            self._options.x_axis = val
-            self._callbacks.on_change(self._options)
-        return AxisControl(text='X-Axis',
-                           parent=self._parent,
-                           on_change=on_change,
-                           lim_fetcher=self._callbacks.xlim,
-                           data=self._options.get('x_axis', {}),
-                           show_vis=True,
-                           allow_float=False,
-                           absolute_limits=(0, 10000))
+    def get(self, graph_type: Any, spec: OptionSpec) -> dict[str, Any]:
+        """Return the effective deep-copied option dict for (graph_type, spec)."""
+        stored = self._data.get(self._store_key(graph_type, spec))
+        return self._effective_for(spec, stored)
 
-    def _y_axis_control(self):
-        def on_change(val):
-            if 'y_axis' in self._options and self._options.y_axis == val:
-                return  # no-op
-            self._options.y_axis = val
-            self._callbacks.on_change(self._options)
-        return AxisControl(text='Y-Axis',
-                           parent=self._parent,
-                           on_change=on_change,
-                           lim_fetcher=self._callbacks.ylim,
-                           data=self._options.get('y_axis', {}),
-                           absolute_limits=(0.0, 65535.0))
+    def options_for(
+        self, graph_type: Any, specs: Sequence[OptionSpec]
+    ) -> dict[str, dict[str, Any]]:
+        """Return effective option dicts keyed by spec.key for all specs."""
+        return {spec.key: self.get(graph_type, spec) for spec in specs}
 
+    def set(
+        self, graph_type: Any, spec: OptionSpec, value: Mapping[str, Any]
+    ) -> tuple[bool, dict[str, Any]]:
+        """Persist value for (graph_type, spec), preserving unmanaged sub-keys.
 
-class OptionsLine(Options):
-    """Line graph options."""
+        Returns ``(changed, effective_value_for_graph)``.
+        """
+        skey = self._store_key(graph_type, spec)
+        prev_effective = self.get(graph_type, spec)
+        existing = self._data.get(skey, {})
 
-    def __init__(self, parent, options : AttrDict, callbacks):
-        super().__init__(parent, options, callbacks)
-        #self._parent.grid_columnconfigure(0, weight=1)
-        #self._parent.grid_rowconfigure(0, weight=1)
-        #ttk.Label(self._parent, text="Line options").grid(row=0, column=0, sticky="ew", padx=2)
-        self._x_axis_control().grid(row=0, column=0)  # FIXME: positioning
-        self._y_axis_control().grid(row=0, column=1)  # FIXME: positioning
+        if spec.managed_keys is not None:
+            unmanaged = {
+                k: v for k, v in existing.items() if k not in spec.managed_keys
+            }
+            managed = {
+                k: v for k, v in value.items() if k in spec.managed_keys
+            }
+            new_stored = unmanaged | managed
+        else:
+            new_stored = dict(value)
 
-    @classproperty
-    def default_options(cls):  # pylint: disable=no-self-argument
-        """Default otions for line graph type."""
-        return {
-                'x_axis': AxisControl.default_data,
-                'y_axis': AxisControl.default_data,
-        }
+        new_effective = self._effective_for(spec, new_stored)
+        changed = new_effective != prev_effective
+        if changed:
+            self._data[skey] = copy.deepcopy(new_stored)
+
+        return changed, new_effective
 
 
-class OptionsSpectrum(Options):
-    """Spectrum graph (the pretty rainbow) options."""
+class GraphOptionsPanel:  # pylint: disable=too-few-public-methods
+    """Composition wrapper rendering a row of option control panels from specs."""
 
-    def __init__(self, parent, options : AttrDict, callbacks):
-        super().__init__(parent, options, callbacks)
-        #self._parent.grid_columnconfigure(0, weight=1)
-        #self._parent.grid_rowconfigure(0, weight=1)
-        #ttk.Label(self._parent, text="Spectrum options").grid(row=0, column=0, sticky="ew", padx=2)
-        self._x_axis_control().grid(row=0, column=0)  # FIXME: positioning
-        self._y_axis_control().grid(row=0, column=1)  # FIXME: positioning
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        parent: Any,
+        specs: Sequence[OptionSpec],
+        initial_options: Mapping[str, Mapping[str, Any]],
+        on_change: Callable[[str, dict[str, Any]], None] | None,
+        *,
+        lim_fetchers: Mapping[str, Callable[[], Any]] | None = None,
+        empty_text: str = "No options for this graph.",
+    ) -> None:
+        self._frame = tk.Frame(parent)
+        self._frame.grid(row=0, column=0, sticky='nsew')
+        self._on_change = on_change
+        self._initializing = True
+        self._controls: dict[str, Any] = {}
 
-    @classproperty
-    def default_options(cls):  # pylint: disable=no-self-argument
-        """Default otions for line graph type."""
-        return {
-                'x_axis': AxisControl.default_data,
-                'y_axis': AxisControl.default_data,
-        }
+        fetchers = lim_fetchers or {}
+        try:
+            if not specs:
+                self._frame.grid_columnconfigure(0, weight=1)
+                self._frame.grid_rowconfigure(0, weight=1)
+                ttk.Label(self._frame, text=empty_text).grid(
+                    row=0, column=0, sticky='ew', padx=2
+                )
+            else:
+                for col, spec in enumerate(specs):
+                    ctrl_kwargs = dict(spec.kwargs)
+                    if spec.lim_fetcher is not None and spec.lim_fetcher in fetchers:
+                        ctrl_kwargs['lim_fetcher'] = fetchers[spec.lim_fetcher]
+                    data = copy.deepcopy(
+                        dict(initial_options.get(spec.key, spec.default_data))
+                    )
+                    control = spec.control_cls(
+                        parent=self._frame,
+                        text=spec.title,
+                        data=data,
+                        on_change=self._make_handler(spec.key),
+                        **ctrl_kwargs,
+                    )
+                    control.grid(row=0, column=col)
+                    self._controls[spec.key] = control
+        finally:
+            self._initializing = False
 
+    def _make_handler(self, key: str) -> Callable[[dict[str, Any]], None]:
+        def _handle(value: dict[str, Any]) -> None:
+            if self._initializing:
+                return
+            if self._on_change is not None:
+                self._on_change(key, value)
+        return _handle
 
-class LocusOptions(Options):
-    """Generic locus graph opts."""
-
-    def __init__(self, parent, options : AttrDict, callbacks):
-        super().__init__(parent, options, callbacks)
-        #self._parent.grid_columnconfigure(0, weight=1)
-        self._parent.grid_rowconfigure(0, weight=1)
-        ttk.Label(self._parent, text="Locus options").grid(row=0, column=0, sticky="ew", padx=2)
-
-    @classproperty
-    def default_options(cls):  # pylint: disable=no-self-argument
-        """Default otions for line graph type."""
-        return {}
-
-
-class OptionsCIE1931(LocusOptions):
-    """CIE1931 locus graph."""
-
-
-class OptionsCIE1960UCS(LocusOptions):
-    """CIE1960UCS locus graph."""
-
-
-class OptionsCIE1976UCS(LocusOptions):
-    """CIE1976UCS locus graph."""
-
-
-class OptionsTM3018(Options):
-    """TM3018 graph."""
-
-    def __init__(self, parent, options : AttrDict, callbacks):
-        super().__init__(parent, options, callbacks)
-        self._parent.grid_columnconfigure(0, weight=1)
-        self._parent.grid_rowconfigure(0, weight=1)
-        ttk.Label(self._parent, text="TM3018 options").grid(row=0, column=0, sticky="ew", padx=2)
-
-    @classproperty
-    def default_options(cls):  # pylint: disable=no-self-argument
-        """Default otions for line graph type."""
-        return {}
-
-
-def options_class_for_type(t : GraphType) -> type[Options]:  # pylint: disable=too-many-return-statements
-    """Return the Options implementation for the given graph type.
-
-    Raises:
-      ValueError when given type isn't implemented.
-    """
-    match t:
-        case GraphType.LINE:
-            return OptionsLine
-        case GraphType.SPECTRUM:
-            return OptionsSpectrum
-        case GraphType.CIE1931:
-            return OptionsCIE1931
-        case GraphType.CIE1960UCS:
-            return OptionsCIE1960UCS
-        case GraphType.CIE1976UCS:
-            return OptionsCIE1976UCS
-        case GraphType.TM30:
-            return OptionsTM3018
-        #case GraphType.OVERLAY:  # FIXME: Missing
-        case _:
-            # FIXME: throw error when fully implemented
-            #raise ValueError(f"Unsupported graph type: {t!r}")
-            return OptionsLine
+    def destroy(self) -> None:
+        """Destroy the option panel frame and its child controls."""
+        self._frame.destroy()

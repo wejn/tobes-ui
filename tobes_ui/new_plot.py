@@ -22,9 +22,9 @@ from tobes_ui.controls.sampling import SamplingControl
 from tobes_ui.controls.smoothing import SmoothingControl
 from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
 from tobes_ui.captured_spectrum import CapturedSpectrum, LiveCapturedSpectrum
-from tobes_ui.common import AttrDict, Timer
+from tobes_ui.common import Timer
 from tobes_ui.common_gui import CommonGUI
-from tobes_ui.graph_options import options_class_for_type, OptionsCallbacks
+from tobes_ui.graph_options import GraphOptionsPanel, GraphOptionsStore
 from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.history_treeview import HistoryTreeview
 from tobes_ui.loader import Loader
@@ -92,12 +92,12 @@ class PlotGUI(CommonGUI):
 
         self._graph_type : GraphType = None  # current GraphType in use
         self._graph = None  # current tobes_ui.graphs.Graph in use
-        self._graph_options = None  # current tobes_ui.graph_options.Options in use
-        self._graph_options_dict = AttrDict()  # current graph options
-        self._graph_options_callbacks = OptionsCallbacks(
-                xlim=self._xlim,
-                ylim=self._ylim,
-                on_change=self._on_graph_options_update)
+        self._graph_options = None  # current tobes_ui.graph_options.GraphOptionsPanel in use
+        self._graph_options_store = GraphOptionsStore()
+        self._graph_lim_fetchers = {
+                'xlim': self._xlim,
+                'ylim': self._ylim,
+        }
         if 'graph_type_dropdown' in self._ui_elements:
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
@@ -604,32 +604,31 @@ class PlotGUI(CommonGUI):
         # Update label
         self._update_bottom_labels()
 
-        canvas = None
-        if 'plot_canvas' in self._ui_elements:
-            canvas = self._ui_elements.plot_canvas
-        else:
-            LOGGER.debug('BUG: canvas; what am I doing here?')
-
-        # Update X axis limits (either via zoom controller, or standalone)
+        # Sync zoom controller with graph's X axis limits
         if 'xaxis_zoom' in self._ui_elements and self._graph.zoomable:
             xaz = self._ui_elements.xaxis_zoom
             xaz.update_limits(xlim=self._graph.xlim, reset_zoom=xaz.showing_all)
-        else:
-            if canvas is not None:
-                axis = canvas.figure.axes[0]
-                axis.set_xlim(*self._graph.xlim)
-
-        # Update Y axis limits
-        if canvas is not None:
-            axis = canvas.figure.axes[0]
-            axis.set_ylim(*self._graph.ylim)
 
         # Redraw it
         with Timer(f"Graph redraw ({descriptor})"):
             self._graph.redraw()
 
-    def _on_graph_options_update(self, options):
-        LOGGER.debug("%s", options)  # FIXME: implement this
+    def _on_graph_option_change(self, key: str, value: dict):
+        """Handle an option change emitted by GraphOptionsPanel."""
+        if self._graph is None or self._graph_type is None:
+            return
+        spec = next((s for s in self._graph.OPTION_PANELS if s.key == key), None)
+        if spec is None:
+            return
+        changed, effective = self._graph_options_store.set(self._graph_type, spec, value)
+        if not changed:
+            return
+        LOGGER.debug("graph option %s -> %s", key, effective)
+        needs_redraw = self._graph.apply_options(key, effective)
+        if key == 'x_axis' and self._graph.zoomable and 'xaxis_zoom' in self._ui_elements:
+            self._ui_elements.xaxis_zoom.update_limits(xlim=self._graph.xlim, reset_zoom=True)
+        if needs_redraw:
+            self._graph.redraw()
 
     def _update_bottom_labels(self):
         if 'history_label' not in self._ui_elements:
@@ -912,21 +911,22 @@ class PlotGUI(CommonGUI):
         if self._graph_options is not None:
             self._graph_options.destroy()
             self._graph_options = None
-        self._ui_elements.plot_canvas.figure.axes[0].clear() # FIXME: maybe clear all axes etc?
-        self._ui_elements.plot_canvas.figure.axes[0].set_aspect('auto')
 
         # Set up new
-        self._graph = graph_class_for_type(value)(
+        graph_cls = graph_class_for_type(value)
+        initial_opts = self._graph_options_store.options_for(value, graph_cls.OPTION_PANELS)
+        self._graph = graph_cls(
                 canvas=self._ui_elements.plot_canvas,
                 spectrum=None,
-                additional_items=None)
+                additional_items=None,
+                options=initial_opts)
         if 'graph_options_inner_frame' in self._ui_elements:
-            opt_cls = options_class_for_type(value)
-            self._graph_options_dict = AttrDict(opt_cls.default_options | self._graph_options_dict)
-            self._graph_options = opt_cls(
+            self._graph_options = GraphOptionsPanel(
                     parent=self._ui_elements.graph_options_inner_frame,
-                    options=self._graph_options_dict,
-                    callbacks=self._graph_options_callbacks)
+                    specs=graph_cls.OPTION_PANELS,
+                    initial_options=initial_opts,
+                    on_change=self._on_graph_option_change,
+                    lim_fetchers=self._graph_lim_fetchers)
         self._graph_type = value
         if xaz is not None:
             xaz.disabled = not self._graph.zoomable

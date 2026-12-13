@@ -1,0 +1,574 @@
+"""Headless unit tests for OptionSpec, GraphOptionsStore, GraphOptionsPanel, and Graphs."""
+
+from datetime import datetime
+
+import matplotlib
+matplotlib.use('Agg')
+
+from matplotlib.figure import Figure  # pylint: disable=wrong-import-position
+import pytest  # pylint: disable=wrong-import-position
+
+from tobes_ui.captured_spectrum import (  # pylint: disable=wrong-import-position
+    CapturedSpectrum,
+    LiveCapturedSpectrum,
+)
+from tobes_ui.controls.axis_control import AxisControl  # pylint: disable=wrong-import-position
+from tobes_ui.graph_options import (  # pylint: disable=wrong-import-position
+    GraphOptionsPanel,
+    GraphOptionsStore,
+    OptionSpec,
+)
+from tobes_ui.graphs import (  # pylint: disable=wrong-import-position
+    GraphCIE1931,
+    GraphLine,
+    GraphSpectrum,
+    GraphTM3018,
+    XYGraph,
+)
+from tobes_ui.spectrometer import (  # pylint: disable=wrong-import-position
+    ExposureMode,
+    ExposureStatus,
+    Spectrum,
+)
+from tobes_ui.types import GraphType  # pylint: disable=wrong-import-position
+
+# pylint: disable=missing-function-docstring,missing-class-docstring,too-few-public-methods
+
+
+class _DummyCanvas:
+    """Minimal headless matplotlib canvas stub."""
+
+    def __init__(self):
+        self.figure = Figure()
+        self.axis = self.figure.add_subplot(111)
+        self.draw_idle_calls = 0
+
+    def draw_idle(self):
+        self.draw_idle_calls += 1
+
+
+class _StubControl:
+    """Fake control class for testing OptionSpec and GraphOptionsPanel without Tk."""
+
+    default_data = {'mode': 'auto', 'nested': {'a': 1}}
+
+    def __init__(self, parent, text=None, data=None, on_change=None, **kwargs):
+        self.parent = parent
+        self.text = text
+        self.data = data
+        self.on_change = on_change
+        self.kwargs = kwargs
+        self.grid_calls = []
+        # Mimic AxisControl emitting initial state during __init__
+        if self.on_change is not None:
+            self.on_change(dict(data))
+
+    def grid(self, **kwargs):
+        self.grid_calls.append(kwargs)
+
+
+def make_spectrum(
+    spd: dict[int, float],
+    name: str = 'test',
+    y_axis: str = 'Counts',
+    wl_range: range | None = None,
+) -> Spectrum:
+    if wl_range is None:
+        wl_range = range(min(spd), max(spd)) if spd else range(380, 780)
+    return Spectrum(
+        status=ExposureStatus.NORMAL,
+        exposure=ExposureMode.MANUAL,
+        time=10.0,
+        spd=dict(spd),
+        wavelength_range=wl_range,
+        wavelengths_raw=list(spd.keys()),
+        spd_raw=list(spd.values()),
+        ts=datetime(2026, 1, 1, 12, 0, 0),
+        name=name,
+        y_axis=y_axis,
+        device='fake',
+        meta={},
+    )
+
+
+def make_canvas() -> _DummyCanvas:
+    return _DummyCanvas()
+
+
+# ---- OptionSpec tests -------------------------------------------------------
+
+
+def test_option_spec_default_data_from_control_cls_is_deep_copied():
+    spec = OptionSpec(key='y_axis', control_cls=_StubControl, title='Y')
+    d1 = spec.default_data
+    d2 = spec.default_data
+    assert d1 == {'mode': 'auto', 'nested': {'a': 1}}
+    d1['mode'] = 'fixed'
+    d1['nested']['a'] = 999
+    assert d2 == {'mode': 'auto', 'nested': {'a': 1}}
+    assert _StubControl.default_data == {'mode': 'auto', 'nested': {'a': 1}}
+
+
+def test_option_spec_explicit_default_overrides_control_cls_and_is_deep_copied():
+    explicit = {'mode': 'global', 'tags': ['x']}
+    spec = OptionSpec(
+        key='x_axis', control_cls=_StubControl, title='X', default=explicit
+    )
+    d1 = spec.default_data
+    assert d1 == {'mode': 'global', 'tags': ['x']}
+    d1['tags'].append('y')
+    assert spec.default_data == {'mode': 'global', 'tags': ['x']}
+    assert explicit == {'mode': 'global', 'tags': ['x']}
+
+
+# ---- GraphOptionsStore tests ------------------------------------------------
+
+
+def test_store_shared_options_persist_across_graph_types():
+    store = GraphOptionsStore()
+    spec = OptionSpec(
+        key='x_axis',
+        control_cls=AxisControl,
+        title='X-Axis',
+        shared=True,
+        managed_keys=frozenset({'mode', 'min', 'max'}),
+    )
+
+    assert store.get(GraphType.LINE, spec) == {'mode': 'auto'}
+    changed, effective = store.set(
+        GraphType.LINE, spec, {'mode': 'fixed', 'min': 400, 'max': 700}
+    )
+    assert changed is True
+    assert effective == {'mode': 'fixed', 'min': 400, 'max': 700}
+    assert store.get(GraphType.SPECTRUM, spec) == {
+        'mode': 'fixed',
+        'min': 400,
+        'max': 700,
+    }
+
+
+def test_store_unshared_options_isolated_per_graph_type():
+    store = GraphOptionsStore()
+    spec = OptionSpec(
+        key='overlay_cfg',
+        control_cls=_StubControl,
+        title='Overlay',
+        shared=False,
+        default={'alpha': 0.5},
+    )
+
+    changed, effective = store.set(GraphType.LINE, spec, {'alpha': 0.8})
+    assert changed is True
+    assert effective == {'alpha': 0.8}
+    assert store.get(GraphType.LINE, spec) == {'alpha': 0.8}
+    assert store.get(GraphType.SPECTRUM, spec) == {'alpha': 0.5}
+
+
+def test_store_managed_keys_projection_and_non_clobbering_merge():
+    store = GraphOptionsStore()
+    line_y_spec = OptionSpec(
+        key='y_axis',
+        control_cls=AxisControl,
+        title='Y-Axis',
+        shared=True,
+        managed_keys=frozenset({'mode', 'min', 'max', 'scale'}),
+        default={'mode': 'auto', 'scale': 'linear'},
+    )
+    spectrum_y_spec = OptionSpec(
+        key='y_axis',
+        control_cls=AxisControl,
+        title='Y-Axis',
+        shared=True,
+        managed_keys=frozenset({'mode', 'min', 'max'}),
+        default={'mode': 'auto'},
+    )
+
+    # Line sets log scale + fixed range
+    changed, eff = store.set(
+        GraphType.LINE,
+        line_y_spec,
+        {'mode': 'fixed', 'min': 0.0, 'max': 1000.0, 'scale': 'log'},
+    )
+    assert changed is True
+    assert eff == {'mode': 'fixed', 'min': 0.0, 'max': 1000.0, 'scale': 'log'}
+
+    # Spectrum only sees its managed_keys (no 'scale')
+    assert store.get(GraphType.SPECTRUM, spectrum_y_spec) == {
+        'mode': 'fixed',
+        'min': 0.0,
+        'max': 1000.0,
+    }
+
+    # Spectrum edits max; unmanaged 'scale': 'log' must survive
+    changed, eff = store.set(
+        GraphType.SPECTRUM,
+        spectrum_y_spec,
+        {'mode': 'fixed', 'min': 0.0, 'max': 500.0},
+    )
+    assert changed is True
+    assert eff == {'mode': 'fixed', 'min': 0.0, 'max': 500.0}
+
+    # Back on Line: 'scale': 'log' is still intact and new max carried over
+    assert store.get(GraphType.LINE, line_y_spec) == {
+        'mode': 'fixed',
+        'min': 0.0,
+        'max': 500.0,
+        'scale': 'log',
+    }
+
+    # Spectrum switches back to auto; stale min/max removed, 'scale' still survives
+    changed, eff = store.set(GraphType.SPECTRUM, spectrum_y_spec, {'mode': 'auto'})
+    assert changed is True
+    assert eff == {'mode': 'auto'}
+    assert store.get(GraphType.LINE, line_y_spec) == {'mode': 'auto', 'scale': 'log'}
+
+
+def test_store_changed_flag_accuracy_and_deep_copy_isolation():
+    store = GraphOptionsStore()
+    spec = OptionSpec(
+        key='x_axis',
+        control_cls=AxisControl,
+        title='X-Axis',
+        managed_keys=frozenset({'mode', 'min', 'max'}),
+    )
+
+    # Redundant emit of default on untouched store -> False
+    changed, eff = store.set(GraphType.LINE, spec, {'mode': 'auto'})
+    assert changed is False
+    assert eff == {'mode': 'auto'}
+
+    # Genuine change -> True
+    changed, eff = store.set(GraphType.LINE, spec, {'mode': 'global'})
+    assert changed is True
+    assert eff == {'mode': 'global'}
+
+    # Mutating returned dict does not mutate store
+    eff['mode'] = 'corrupted'
+    assert store.get(GraphType.LINE, spec) == {'mode': 'global'}
+
+    # Redundant identical emit -> False
+    changed, eff = store.set(GraphType.LINE, spec, {'mode': 'global'})
+    assert changed is False
+    assert eff == {'mode': 'global'}
+
+    # Reverting back to default -> True
+    changed, eff = store.set(GraphType.LINE, spec, {'mode': 'auto'})
+    assert changed is True
+    assert eff == {'mode': 'auto'}
+
+    # options_for returns keyed map
+    opts = store.options_for(GraphType.LINE, (spec,))
+    assert opts == {'x_axis': {'mode': 'auto'}}
+
+
+# ---- GraphOptionsPanel tests (headless via monkeypatched tk/ttk) ------------
+
+
+def test_options_panel_suppresses_startup_emit_and_forwards_changes(monkeypatch):
+    frames_created = []
+
+    class _FakeFrame:
+        def __init__(self, parent):
+            self.parent = parent
+            self.destroyed = False
+            self.gridded = False
+            frames_created.append(self)
+
+        def grid(self, **_kwargs):
+            self.gridded = True
+
+        def grid_columnconfigure(self, *_args, **_kwargs):
+            pass
+
+        def grid_rowconfigure(self, *_args, **_kwargs):
+            pass
+
+        def destroy(self):
+            self.destroyed = True
+
+    labels_created = []
+
+    class _FakeLabel:
+        def __init__(self, parent, text=''):
+            self.parent = parent
+            self.text = text
+            labels_created.append(self)
+
+        def grid(self, **_kwargs):
+            pass
+
+    monkeypatch.setattr('tobes_ui.graph_options.tk.Frame', _FakeFrame)
+    monkeypatch.setattr('tobes_ui.graph_options.ttk.Label', _FakeLabel)
+
+    events = []
+    xlim_fn = lambda: (380, 780)  # pylint: disable=unnecessary-lambda-assignment
+    spec = OptionSpec(
+        key='x_axis',
+        control_cls=_StubControl,
+        title='X-Axis',
+        kwargs={'allow_float': False},
+        lim_fetcher='xlim',
+    )
+
+    panel = GraphOptionsPanel(
+        parent=object(),
+        specs=(spec,),
+        initial_options={'x_axis': {'mode': 'auto'}},
+        on_change=lambda k, v: events.append((k, v)),
+        lim_fetchers={'xlim': xlim_fn},
+    )
+
+    # Startup emission from _StubControl.__init__ must be suppressed
+    assert not events
+    assert not labels_created
+
+    # Control received title, kwargs, lim_fetcher, and was gridded in row 0 col 0
+    ctrl = panel._controls['x_axis']  # pylint: disable=protected-access
+    assert ctrl.text == 'X-Axis'
+    assert ctrl.kwargs == {'allow_float': False, 'lim_fetcher': xlim_fn}
+    assert ctrl.grid_calls == [{'row': 0, 'column': 0}]
+
+    # Post-init user edit is forwarded
+    ctrl.on_change({'mode': 'global'})
+    assert events == [('x_axis', {'mode': 'global'})]
+
+    # Destroy cleans up underlying frame
+    panel.destroy()
+    assert frames_created[0].destroyed is True
+
+    # Empty specs shows empty_text label
+    empty_panel = GraphOptionsPanel(
+        parent=object(),
+        specs=(),
+        initial_options={},
+        on_change=lambda k, v: events.append((k, v)),
+        empty_text='Nothing here.',
+    )
+    assert len(labels_created) == 1
+    assert labels_created[0].text == 'Nothing here.'
+    empty_panel.destroy()
+    assert frames_created[1].destroyed is True
+
+
+# ---- XYGraph / GraphLine tests ----------------------------------------------
+
+
+def test_graph_line_auto_mode_bounds_and_y_margin():
+    canvas = make_canvas()
+    spec = make_spectrum({400: 100.0, 550: 400.0, 700: 200.0})
+    graph = GraphLine(canvas, spectrum=spec)
+
+    assert graph.zoomable is True
+    assert graph.xlim == (400, 700)
+    assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
+    assert canvas.axis.get_xlim() == pytest.approx((400, 700))
+    assert canvas.axis.get_ylim() == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
+
+
+def test_graph_line_global_mode_with_mixed_additional_items():
+    canvas = make_canvas()
+    cur = make_spectrum({420: 100.0, 680: 200.0}, name='cur')
+    raw_extra = make_spectrum({350: 50.0, 600: 500.0}, name='raw')
+    cap_extra = CapturedSpectrum(
+        spectrum=make_spectrum({500: 80.0, 820: 300.0}, name='cap'),
+        visible=True,
+    )
+    live_none = LiveCapturedSpectrum(
+        spectrum_callable=lambda: None,
+        visible=True,
+    )
+    cap_none = CapturedSpectrum(spectrum=None, visible=True)
+
+    graph = GraphLine(
+        canvas,
+        spectrum=cur,
+        additional_items=[raw_extra, cap_extra, live_none, cap_none],
+        options={
+            'x_axis': {'mode': 'global'},
+            'y_axis': {'mode': 'global'},
+        },
+    )
+
+    assert graph.xlim == (350, 820)
+    assert graph.ylim == pytest.approx((0.0, 500.0 * XYGraph.Y_MARGIN))
+    assert canvas.axis.get_xlim() == pytest.approx((350, 820))
+    assert canvas.axis.get_ylim() == pytest.approx((0.0, 500.0 * XYGraph.Y_MARGIN))
+
+
+def test_graph_line_fixed_and_vis_modes_even_when_spectrum_is_none():
+    canvas = make_canvas()
+    graph = GraphLine(
+        canvas,
+        spectrum=None,
+        options={
+            'x_axis': {'mode': 'fixed', 'min': 380, 'max': 750},
+            'y_axis': {'mode': 'fixed', 'min': 10.0, 'max': 500.0},
+        },
+    )
+
+    assert graph.xlim == (380, 750)
+    assert graph.ylim == (10.0, 500.0)
+    assert canvas.axis.get_xlim() == pytest.approx((380, 750))
+    assert canvas.axis.get_ylim() == pytest.approx((10.0, 500.0))
+
+    # Direct 'vis' mode fallback on X axis also resolves to VISIBLE_SPECTRUM
+    assert graph.apply_options('x_axis', {'mode': 'vis'}) is True
+    assert graph.xlim == AxisControl.VISIBLE_SPECTRUM
+    assert canvas.axis.get_xlim() == pytest.approx(AxisControl.VISIBLE_SPECTRUM)
+
+
+def test_graph_line_apply_options_recomputes_from_cached_last_data():
+    canvas = make_canvas()
+    cur = make_spectrum({450: 100.0, 650: 200.0})
+    wider = CapturedSpectrum(
+        spectrum=make_spectrum({380: 50.0, 780: 800.0}),
+        visible=True,
+    )
+    graph = GraphLine(canvas)
+    graph.update(cur, additional_items=[wider])
+
+    # Starts in auto mode
+    assert graph.xlim == (450, 650)
+    assert graph.ylim == pytest.approx((0.0, 200.0 * XYGraph.Y_MARGIN))
+
+    # Switch to global without calling update() again
+    assert graph.apply_options('x_axis', {'mode': 'global'}) is True
+    assert graph.xlim == (380, 780)
+    assert graph.apply_options('y_axis', {'mode': 'global'}) is True
+    assert graph.ylim == pytest.approx((0.0, 800.0 * XYGraph.Y_MARGIN))
+
+    # Switch to fixed
+    assert graph.apply_options('x_axis', {'mode': 'fixed', 'min': 500, 'max': 600}) is True
+    assert graph.xlim == (500, 600)
+    assert canvas.axis.get_xlim() == pytest.approx((500, 600))
+
+    # Back to auto
+    assert graph.apply_options('x_axis', {'mode': 'auto'}) is True
+    assert graph.apply_options('y_axis', {'mode': 'auto'}) is True
+    assert graph.xlim == (450, 650)
+    assert graph.ylim == pytest.approx((0.0, 200.0 * XYGraph.Y_MARGIN))
+
+    # Unknown option key returns False
+    assert graph.apply_options('unknown_key', {'foo': 'bar'}) is False
+
+
+def test_xy_graph_degenerate_spectra_produce_safe_non_singular_limits():
+    # 1. spectrum=None
+    canvas = make_canvas()
+    graph = GraphLine(canvas, spectrum=None)
+    assert graph.xlim == XYGraph.DEFAULT_XLIM
+    assert graph.ylim == XYGraph.DEFAULT_YLIM
+    assert graph.xlim[0] < graph.xlim[1]
+    assert graph.ylim[0] < graph.ylim[1]
+
+    # 2. empty spd={}
+    empty_spec = make_spectrum({})
+    graph.update(empty_spec)
+    assert graph.xlim == XYGraph.DEFAULT_XLIM
+    assert graph.ylim == XYGraph.DEFAULT_YLIM
+
+    # 3. all-zero spd -> safe Y fallback (0.0, 1.0)
+    zero_spec = make_spectrum({400: 0.0, 500: 0.0, 700: 0.0})
+    graph.update(zero_spec)
+    assert graph.xlim == (400, 700)
+    assert graph.ylim == (0.0, 1.0)
+
+    # 4. single-point spd -> non-singular X range
+    single_spec = make_spectrum({550: 100.0})
+    graph.update(single_spec)
+    assert graph.xlim[0] < graph.xlim[1]
+    assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+
+    # 5. invalid fixed min >= max -> falls back to defaults
+    graph.apply_options('x_axis', {'mode': 'fixed', 'min': 700, 'max': 400})
+    assert graph.xlim == XYGraph.DEFAULT_XLIM
+
+
+# ---- GraphSpectrum rainbow extent tests -------------------------------------
+
+
+def test_graph_spectrum_rainbow_extent_tracks_ylim_across_modes():
+    canvas = make_canvas()
+    cur = make_spectrum(
+        {400: 100.0, 550: 200.0, 700: 150.0},
+        wl_range=range(380, 780),
+    )
+    tall = CapturedSpectrum(
+        spectrum=make_spectrum({400: 50.0, 600: 600.0, 700: 100.0}),
+        visible=True,
+    )
+
+    # Before any spectrum, extent uses DEFAULT_XLIM and DEFAULT_YLIM (or fixed)
+    graph = GraphSpectrum(canvas)
+    assert list(graph._im.get_extent()) == pytest.approx(  # pylint: disable=protected-access
+        [380, 780, XYGraph.DEFAULT_YLIM[0], XYGraph.DEFAULT_YLIM[1]]
+    )
+
+    # Auto mode
+    graph.update(cur, additional_items=[tall])
+    expected_auto_y = (0.0, 200.0 * XYGraph.Y_MARGIN)
+    assert graph.ylim == pytest.approx(expected_auto_y)
+    extent = graph._im.get_extent()  # pylint: disable=protected-access
+    assert (extent[0], extent[1]) == pytest.approx((380, 780))
+    assert (extent[2], extent[3]) == pytest.approx(expected_auto_y)
+
+    # Global mode via apply_options
+    assert graph.apply_options('y_axis', {'mode': 'global'}) is True
+    expected_global_y = (0.0, 600.0 * XYGraph.Y_MARGIN)
+    assert graph.ylim == pytest.approx(expected_global_y)
+    extent = graph._im.get_extent()  # pylint: disable=protected-access
+    assert (extent[2], extent[3]) == pytest.approx(expected_global_y)
+    assert canvas.axis.get_ylim() == pytest.approx(expected_global_y)
+
+    # Fixed mode via apply_options
+    assert graph.apply_options('y_axis', {'mode': 'fixed', 'min': 25.0, 'max': 350.0}) is True
+    assert graph.ylim == (25.0, 350.0)
+    extent = graph._im.get_extent()  # pylint: disable=protected-access
+    assert (extent[2], extent[3]) == pytest.approx((25.0, 350.0))
+    assert canvas.axis.get_ylim() == pytest.approx((25.0, 350.0))
+
+
+# ---- Graph.destroy() & non-XY graphs tests ----------------------------------
+
+
+def test_graph_destroy_removes_extra_axes_clears_and_resets_aspect():
+    canvas = make_canvas()
+    graph = GraphLine(canvas, spectrum=make_spectrum({400: 10.0, 700: 20.0}))
+
+    ax = canvas.axis
+    ax.set_aspect('equal')
+    ax.twinx()
+    assert len(canvas.figure.axes) == 2
+    assert len(ax.lines) > 0
+
+    graph.destroy()
+
+    remaining_axes = list(canvas.figure.axes)
+    assert remaining_axes == [ax]
+    assert not ax.lines
+    assert ax.get_aspect() == 'auto'
+
+
+def test_graph_tm3018_enforces_clean_limits_and_centers_error_text():
+    canvas = make_canvas()
+    # Narrow monochromatic-like spectrum -> triggers TM30 error text branch
+    narrow_spd = {wl: (1000.0 if wl == 450 else 0.0) for wl in range(380, 781, 5)}
+    narrow = make_spectrum(narrow_spd, name='blue-only')
+
+    graph = GraphTM3018(canvas, spectrum=narrow)
+
+    assert graph.zoomable is False
+    assert not graph.OPTION_PANELS
+    ax = canvas.axis
+    assert graph.xlim == (-1.5, 1.5)
+    assert graph.ylim == (-1.5, 1.5)
+    assert ax.get_xlim() == pytest.approx((-1.5, 1.5))
+    assert ax.get_ylim() == pytest.approx((-1.5, 1.5))
+    assert len(ax.texts) == 1
+    assert ax.texts[0].get_transform() == ax.transAxes
+
+
+def test_locus_graph_class_attributes():
+    assert GraphCIE1931.ZOOMABLE is False
+    assert not GraphCIE1931.OPTION_PANELS
+    assert GraphCIE1931.default_options() == {}
