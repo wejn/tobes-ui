@@ -145,10 +145,7 @@ class OptionsTM3018(Options):
     @classproperty
     def default_options(cls):  # pylint: disable=no-self-argument
         """Default otions for line graph type."""
-        return {
-                'x_axis': AxisControl.default_data,
-                'y_axis': AxisControl.default_data,
-        }
+        return {}
 
 
 def options_class_for_type(t : GraphType) -> type[Options]:  # pylint: disable=too-many-return-statements
