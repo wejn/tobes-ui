@@ -3,11 +3,11 @@
 # pylint: disable=too-many-instance-attributes
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 import json
-from typing import Callable
+from typing import Any, Callable
 
 import colour
 import numpy as np
@@ -49,17 +49,79 @@ class ExposureStatus(Enum):
 
 
 class SpectrumEncoder(json.JSONEncoder):
-    """Custom encoder to serialize various classes in meta"""
+    """Custom encoder to serialize various classes in meta and processed spectra"""
     def default(self, o):
         if isinstance(o, np.poly1d):
-            return o.coefficients.tolist()
-        if isinstance(o, range):
-            return (o.start, o.stop)
-        if isinstance(o, ExposureMode):
-            return str(o)
-        if isinstance(o, ExposureStatus):
-            return str(o)
-        return super().default(o)
+            result = o.coefficients.tolist()
+        elif isinstance(o, np.ndarray):
+            result = o.tolist()
+        elif isinstance(o, np.floating):
+            result = float(o)
+        elif isinstance(o, np.integer):
+            result = int(o)
+        elif isinstance(o, range):
+            result = (o.start, o.stop)
+        elif isinstance(o, (ExposureMode, ExposureStatus)):
+            result = str(o)
+        else:
+            return super().default(o)
+        return result
+
+
+@dataclass(frozen=True)
+class SpectrumBounds:
+    """Precomputed wavelength and intensity bounds for a spectral series."""
+    x_min: float
+    x_max: float
+    y_min: float
+    y_min_pos: float | None
+    y_max: float
+
+
+@dataclass(frozen=True)
+class SpectrumSeries:
+    """Immutable, wavelength-sorted (wavelengths, values) arrays with bounds."""
+    wavelengths: np.ndarray
+    values: np.ndarray
+    bounds: SpectrumBounds | None
+
+    @property
+    def empty(self) -> bool:
+        """Return True if the series contains no points."""
+        return self.bounds is None
+
+
+def _build_series(wavelengths, values) -> SpectrumSeries:
+    """Build a read-only, sorted SpectrumSeries from raw or dict-backed iterables."""
+    if wavelengths is None or values is None or len(wavelengths) == 0 or len(values) == 0:
+        empty = np.empty(0, dtype=np.float64)
+        empty.setflags(write=False)
+        return SpectrumSeries(empty, empty, None)
+
+    wls = np.asarray(wavelengths, dtype=np.float64)
+    vals = np.asarray(values, dtype=np.float64)
+    if wls.size != vals.size:
+        n = min(wls.size, vals.size)
+        wls, vals = wls[:n], vals[:n]
+
+    if wls.size > 1 and np.any(wls[1:] < wls[:-1]):
+        order = np.argsort(wls)
+        wls, vals = wls[order], vals[order]
+    else:
+        wls, vals = wls.copy(), vals.copy()
+
+    wls.setflags(write=False)
+    vals.setflags(write=False)
+
+    pos = vals[vals > 0]
+    bounds = SpectrumBounds(
+        x_min=float(wls[0]),
+        x_max=float(wls[-1]),
+        y_min=float(vals.min()),
+        y_min_pos=float(pos.min()) if pos.size else None,
+        y_max=float(vals.max()),
+    )
+    return SpectrumSeries(wls, vals, bounds)
 
 
 @dataclass
@@ -76,7 +138,13 @@ class Spectrum:
     name: str
     y_axis: str
     device: str
-    meta: dict[str, any]
+    meta: dict[str, Any]
+    _spd_cache: tuple[dict, SpectrumSeries] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    _raw_cache: tuple[tuple[Any, Any], SpectrumSeries] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     REQUIRED_KEYS = [
             'status',
@@ -85,6 +153,34 @@ class Spectrum:
             'spd',
             'ts',
     ]
+
+    def series(self, *, raw: bool = False) -> SpectrumSeries:
+        """Return cached sorted (wavelengths, values) and bounds for spd or raw data."""
+        if not raw:
+            cache = self._spd_cache
+            if cache is not None and cache[0] is self.spd:
+                return cache[1]
+            if not self.spd:
+                result = _build_series(None, None)
+            else:
+                result = _build_series(list(self.spd.keys()), list(self.spd.values()))
+            self._spd_cache = (self.spd, result)
+            return result
+
+        cache = self._raw_cache
+        if (
+            cache is not None
+            and cache[0][0] is self.wavelengths_raw
+            and cache[0][1] is self.spd_raw
+        ):
+            return cache[1]
+        result = _build_series(self.wavelengths_raw, self.spd_raw)
+        self._raw_cache = ((self.wavelengths_raw, self.spd_raw), result)
+        return result
+
+    def bounds(self, *, raw: bool = False) -> SpectrumBounds | None:
+        """Return cached SpectrumBounds for spd or raw data, or None if empty."""
+        return self.series(raw=raw).bounds
 
     def to_json(self) -> str:
         """Convert Spectrum to json"""
@@ -106,9 +202,14 @@ class Spectrum:
             "meta": self.meta,
         }, indent=4, cls=SpectrumEncoder)
 
-    def to_spectral_distribution(self):
+    def to_spectral_distribution(self, *, raw: bool = False):
         """Convert Spectrum to colour.SpectralDistribution"""
-        return colour.SpectralDistribution(self.spd, name=str(self.ts))
+        if not raw:
+            return colour.SpectralDistribution(self.spd, name=str(self.ts))
+        raw_series = self.series(raw=True)
+        return colour.SpectralDistribution(
+            raw_series.values, raw_series.wavelengths, name=str(self.ts)
+        )
 
     def graph_title(self):
         """Convert spectrum to graph title."""
@@ -129,7 +230,7 @@ class Spectrum:
             wls = {int(k) for k,v in data["spd"].items()}
             data["wavelength_range"] = [min(wls), max(wls)]
         if "wavelengths_raw" not in data:
-            data["wavelengths_raw"] = [k for k, v in data["spd"].items()]
+            data["wavelengths_raw"] = [int(k) for k, v in data["spd"].items()]
         if "spd_raw" not in data:
             data["spd_raw"] = [v for k, v in data["spd"].items()]
         if "name" not in data:
