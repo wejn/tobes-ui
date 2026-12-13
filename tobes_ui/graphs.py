@@ -101,11 +101,18 @@ class Graph(ABC):
         """Cache latest data and update the graph without redrawing."""
         items = list(additional_items) if additional_items else []
         self._last_data = (spectrum, items)
-        self._update(spectrum, items)
+        if spectrum is None:
+            self._clear()
+        else:
+            self._update(spectrum, items)
+
+    @abstractmethod
+    def _clear(self):
+        """Reset data-dependent artists to the empty (no-spectrum) state."""
 
     @abstractmethod
     def _update(self, spectrum, additional_items):
-        """Update the graph artists for the given spectrum and additional items."""
+        """Update the graph artists for a non-None spectrum and additional items."""
 
     def apply_options(self, key: str, options: dict) -> bool:
         """Store updated option values for key; return True if a redraw is needed."""
@@ -151,6 +158,8 @@ class XYGraph(Graph, ABC):
     Y_MARGIN = 1.05  # 5% above ymax
     DEFAULT_XLIM = (380, 780)
     DEFAULT_YLIM = (0.0, 1020.0)
+    DEFAULT_YLABEL = 'Counts'
+    DEFAULT_TITLE = 'Spectral Data'
 
     OPTION_PANELS = (
         OptionSpec(
@@ -184,10 +193,17 @@ class XYGraph(Graph, ABC):
         self._xlim = self.DEFAULT_XLIM
         self._ylim = self.DEFAULT_YLIM
         self._axis.set_xlabel('Wavelength $\\lambda$ (nm)')
-        self._axis.set_ylabel('Counts')
-        self._axis.set_title('Spectral Data')
+        self._axis.set_ylabel(self.DEFAULT_YLABEL)
+        self._axis.set_title(self.DEFAULT_TITLE)
         self._axis.grid(True, alpha=0.3)
         self._axis.set_aspect('auto')
+
+    def _reset_xy_state(self):
+        """Restore default labels and recompute/apply axis limits."""
+        self._axis.set_ylabel(self.DEFAULT_YLABEL)
+        self._axis.set_title(self.DEFAULT_TITLE)
+        self._compute_axis_limits()
+        self._apply_limits()
 
     def _compute_axis_limits(self):
         """Compute intended X and Y axis limits from options and cached data."""
@@ -252,20 +268,28 @@ class GraphLine(XYGraph):
     def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
         super().__init__(canvas, spectrum, additional_items, options=options)
 
-        self._line, = self._axis.plot(list(self._xlim), [0, 0], 'b-', linewidth=1)
+        self._line, = self._axis.plot([], [], 'b-', linewidth=1)
 
         self.update(spectrum, additional_items)
 
+    def _clear(self):
+        """Clear plotted line and restore default labels/limits."""
+        self._line.set_data([], [])
+        self._reset_xy_state()
+
     def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
-        if spectrum is not None and spectrum.spd:
-            pairs = sorted(spectrum.spd.items())
-            wavelengths = [wl for wl, _ in pairs]
-            values = [val for _, val in pairs]
+        if not spectrum.spd:
+            self._clear()
+            return
 
-            self._line.set_data(wavelengths, values)
-            self._axis.set_ylabel(spectrum.y_axis)
-            self._axis.set_title(spectrum.graph_title())
+        pairs = sorted(spectrum.spd.items())
+        wavelengths = [wl for wl, _ in pairs]
+        values = [val for _, val in pairs]
+
+        self._line.set_data(wavelengths, values)
+        self._axis.set_ylabel(spectrum.y_axis)
+        self._axis.set_title(spectrum.graph_title())
 
         self._compute_axis_limits()
         self._apply_limits()
@@ -287,10 +311,11 @@ class GraphSpectrum(XYGraph):
                     *self._ylim,
                 ],
                 origin='lower',
-                zorder=0)
+                zorder=0,
+                visible=False)
 
         self._patch = PathPatch(
-                Path([(self._xlim[0], 0), (self._xlim[1], 0)]),
+                Path([(0, 0), (0, 0)]),
                 transform=self._axis.transData,
                 facecolor='none',
                 edgecolor='none')
@@ -298,33 +323,44 @@ class GraphSpectrum(XYGraph):
         self._axis.add_patch(self._patch)
         self._im.set_clip_path(self._patch)
 
-        self._line, = self._axis.plot(self._xlim, [0, 0], 'k-', linewidth=1)
+        self._line, = self._axis.plot([], [], 'k-', linewidth=1)
 
         self.update(spectrum, additional_items)
 
+    def _clear(self):
+        """Hide rainbow image, clear line/clip path, and restore defaults."""
+        self._line.set_data([], [])
+        self._im.set_visible(False)
+        self._patch.set_path(Path([(0, 0), (0, 0)]))
+        self._reset_xy_state()
+
     def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
-        if spectrum is not None and spectrum.spd:
-            pairs = sorted(spectrum.spd.items())
-            wavelengths = [wl for wl, _ in pairs]
-            values = [val for _, val in pairs]
+        if not spectrum.spd:
+            self._clear()
+            return
 
-            if self._range is None or self._range != spectrum.wavelength_range:
-                self._range = spectrum.wavelength_range
-                rainbow = get_rainbow_for_range(self._range.start, self._range.stop)
-                self._im.set_data(rainbow)
+        pairs = sorted(spectrum.spd.items())
+        wavelengths = [wl for wl, _ in pairs]
+        values = [val for _, val in pairs]
 
-            self._line.set_data(wavelengths, values)
+        if self._range is None or self._range != spectrum.wavelength_range:
+            self._range = spectrum.wavelength_range
+            rainbow = get_rainbow_for_range(self._range.start, self._range.stop)
+            self._im.set_data(rainbow)
 
-            verts = [(wavelengths[0], 0)]
-            verts.extend(pairs)
-            verts.append((wavelengths[-1], 0))
-            verts.append((wavelengths[0], 0))
+        self._line.set_data(wavelengths, values)
 
-            self._patch.set_path(Path(verts))
+        verts = [(wavelengths[0], 0)]
+        verts.extend(pairs)
+        verts.append((wavelengths[-1], 0))
+        verts.append((wavelengths[0], 0))
 
-            self._axis.set_ylabel(spectrum.y_axis)
-            self._axis.set_title(spectrum.graph_title())
+        self._patch.set_path(Path(verts))
+        self._im.set_visible(True)
+
+        self._axis.set_ylabel(spectrum.y_axis)
+        self._axis.set_title(spectrum.graph_title())
 
         self._compute_axis_limits()
         self._apply_limits()
@@ -380,32 +416,41 @@ class LocusGraph(Graph):
 
         self.update(spectrum, additional_items)
 
+    def _clear(self):
+        """Hide plotted chromaticity point and restore default title."""
+        if self._point is not None:
+            self._point.set_data([], [])
+            self._point.set_visible(False)
+        self._axis.set_title(self.DEFAULT_TITLE)  # pylint: disable=no-member
 
     def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
+        if not spectrum.spd:
+            self._clear()
+            return
 
-        if spectrum is not None:
-            spd = spectrum.to_spectral_distribution()
-            with warnings.catch_warnings():
-                warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
-                xy_point = XYZ_to_xy(sd_to_XYZ(spd))
-            point = type(self).XY_TO_TGT(xy_point)  # pylint: disable=no-member
+        spd = spectrum.to_spectral_distribution()
+        with warnings.catch_warnings():
+            warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
+            xy_point = XYZ_to_xy(sd_to_XYZ(spd))
+        point = type(self).XY_TO_TGT(xy_point)  # pylint: disable=no-member
 
-            if self._point is not None:
-                self._point.set_data([point[0]], [point[1]])
-            else:
-                self._point, = self._axis.plot(
-                        [point[0]], [point[1]],
-                        marker="o",
-                        color="#F5F5F5",
-                        markeredgecolor="#333333",
-                        markeredgewidth=0.75,
-                        markersize=6.75)
+        if self._point is not None:
+            self._point.set_data([point[0]], [point[1]])
+            self._point.set_visible(True)
+        else:
+            self._point, = self._axis.plot(
+                    [point[0]], [point[1]],
+                    marker="o",
+                    color="#F5F5F5",
+                    markeredgecolor="#333333",
+                    markeredgewidth=0.75,
+                    markersize=6.75)
 
-            self._axis.set_title(spectrum.graph_title())
+        self._axis.set_title(spectrum.graph_title())
 
-            self._xlim = self._axis.get_xlim()
-            self._ylim = self._axis.get_ylim()
+        self._xlim = self._axis.get_xlim()
+        self._ylim = self._axis.get_ylim()
 
 
 def _xy_to_xy(xy):
@@ -440,6 +485,8 @@ class GraphCIE1976UCS(LocusGraph):
 class GraphTM3018(Graph):
     """TM3018 graph."""
 
+    DEFAULT_TITLE = 'TM-30-18'
+
     def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
         super().__init__(canvas, spectrum, additional_items, options=options)
 
@@ -452,17 +499,30 @@ class GraphTM3018(Graph):
                 'tight_layout': False,
         }
 
-        self._axis.axis('off')
-        self._axis.set_aspect('auto')
-
         self._xlim = (-1.5, 1.5)
         self._ylim = (-1.5, 1.5)
 
         self.update(spectrum, additional_items)
 
+    def _clear(self):
+        """Clear TM30 graphic and show an empty-state placeholder."""
+        self._axis.clear()
+        self._axis.axis('off')
+        self._axis.set_aspect('auto')
+        self._axis.set_title(self.DEFAULT_TITLE)
+        self._axis.text(
+                0.5, 0.5,
+                'No data',
+                ha='center', va='center', fontsize=16, color='gray',
+                transform=self._axis.transAxes,
+                bbox={"facecolor": 'white', "alpha": 0.9, "pad": 20})
+        self._axis.set_xlim(*self._xlim)
+        self._axis.set_ylim(*self._ylim)
+
     def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
-        if spectrum is None:
+        if not spectrum.spd:
+            self._clear()
             return
 
         spd = spectrum.to_spectral_distribution()

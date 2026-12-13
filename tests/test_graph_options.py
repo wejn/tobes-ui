@@ -572,3 +572,122 @@ def test_locus_graph_class_attributes():
     assert GraphCIE1931.ZOOMABLE is False
     assert not GraphCIE1931.OPTION_PANELS
     assert GraphCIE1931.default_options() == {}
+
+
+# ---- Empty-state (_clear) regression tests ----------------------------------
+
+
+def test_graph_line_clears_ghost_artists_on_none_and_empty_spectrum():
+    canvas = make_canvas()
+    spec = make_spectrum({400: 100.0, 550: 300.0, 700: 150.0}, name='lamp', y_axis='Irradiance')
+
+    graph = GraphLine(canvas)
+    # Initial empty state has no line data
+    assert len(graph._line.get_xdata()) == 0  # pylint: disable=protected-access
+
+    graph.update(spec)
+    assert list(graph._line.get_xdata()) == [400, 550, 700]  # pylint: disable=protected-access
+    assert canvas.axis.get_ylabel() == 'Irradiance'
+    assert 'lamp' in canvas.axis.get_title()
+
+    # Clearing via None removes plotted line and restores defaults
+    graph.update(None, [])
+    assert len(graph._line.get_xdata()) == 0  # pylint: disable=protected-access
+    assert len(graph._line.get_ydata()) == 0  # pylint: disable=protected-access
+    assert canvas.axis.get_ylabel() == XYGraph.DEFAULT_YLABEL
+    assert canvas.axis.get_title() == XYGraph.DEFAULT_TITLE
+    assert graph.xlim == XYGraph.DEFAULT_XLIM
+    assert graph.ylim == XYGraph.DEFAULT_YLIM
+
+    # Re-plotting then passing an empty spd also clears cleanly
+    graph.update(spec)
+    assert len(graph._line.get_xdata()) == 3  # pylint: disable=protected-access
+    graph.update(make_spectrum({}))
+    assert len(graph._line.get_xdata()) == 0  # pylint: disable=protected-access
+    assert canvas.axis.get_title() == XYGraph.DEFAULT_TITLE
+
+
+def test_graph_spectrum_clears_and_hides_rainbow_on_none():
+    canvas = make_canvas()
+    spec = make_spectrum(
+        {400: 100.0, 550: 250.0, 700: 120.0},
+        name='sun',
+        y_axis='Counts (avg)',
+        wl_range=range(380, 780),
+    )
+
+    graph = GraphSpectrum(canvas)
+    assert graph._im.get_visible() is False  # pylint: disable=protected-access
+    assert len(graph._line.get_xdata()) == 0  # pylint: disable=protected-access
+
+    graph.update(spec)
+    assert graph._im.get_visible() is True  # pylint: disable=protected-access
+    assert list(graph._line.get_xdata()) == [400, 550, 700]  # pylint: disable=protected-access
+    assert canvas.axis.get_ylabel() == 'Counts (avg)'
+    assert 'sun' in canvas.axis.get_title()
+
+    graph.update(None, [])
+    assert graph._im.get_visible() is False  # pylint: disable=protected-access
+    assert len(graph._line.get_xdata()) == 0  # pylint: disable=protected-access
+    assert canvas.axis.get_ylabel() == XYGraph.DEFAULT_YLABEL
+    assert canvas.axis.get_title() == XYGraph.DEFAULT_TITLE
+    assert graph.xlim == XYGraph.DEFAULT_XLIM
+    assert graph.ylim == XYGraph.DEFAULT_YLIM
+
+    # Subsequent valid spectrum makes rainbow visible again
+    graph.update(spec)
+    assert graph._im.get_visible() is True  # pylint: disable=protected-access
+    assert list(graph._line.get_xdata()) == [400, 550, 700]  # pylint: disable=protected-access
+
+
+def test_locus_graph_clears_point_without_destroying_background():
+    canvas = make_canvas()
+    spec = make_spectrum(
+        {wl: 100.0 for wl in range(380, 781, 10)},
+        name='flat-white',
+    )
+
+    graph = GraphCIE1931(canvas)
+    bg_images = len(canvas.axis.images)
+    bg_lines = len(canvas.axis.lines)
+    assert graph._point is None  # pylint: disable=protected-access
+    assert canvas.axis.get_title() == GraphCIE1931.DEFAULT_TITLE
+
+    graph.update(spec)
+    assert graph._point is not None  # pylint: disable=protected-access
+    assert graph._point.get_visible() is True  # pylint: disable=protected-access
+    assert len(graph._point.get_xdata()) == 1  # pylint: disable=protected-access
+    assert 'flat-white' in canvas.axis.get_title()
+
+    # Clear via None: point hidden & emptied, title restored, background preserved
+    graph.update(None, [])
+    assert graph._point.get_visible() is False  # pylint: disable=protected-access
+    assert len(graph._point.get_xdata()) == 0  # pylint: disable=protected-access
+    assert canvas.axis.get_title() == GraphCIE1931.DEFAULT_TITLE
+    assert len(canvas.axis.images) == bg_images
+    assert len(canvas.axis.lines) == bg_lines + 1
+
+    # Re-plotting restores visibility
+    graph.update(spec)
+    assert graph._point.get_visible() is True  # pylint: disable=protected-access
+    assert len(graph._point.get_xdata()) == 1  # pylint: disable=protected-access
+
+
+def test_graph_tm3018_clears_on_none():
+    canvas = make_canvas()
+    narrow_spd = {wl: (1000.0 if wl == 450 else 0.0) for wl in range(380, 781, 5)}
+    narrow = make_spectrum(narrow_spd, name='blue-only')
+
+    graph = GraphTM3018(canvas, spectrum=narrow)
+    assert len(canvas.axis.texts) == 1
+
+    graph.update(None, [])
+    assert len(canvas.axis.texts) == 1
+    assert canvas.axis.texts[0].get_text() == 'No data'
+    assert canvas.axis.texts[0].get_transform() == canvas.axis.transAxes
+    assert canvas.axis.get_title() == GraphTM3018.DEFAULT_TITLE
+    assert not canvas.axis.lines
+    assert not canvas.axis.patches
+    assert canvas.axis.axison is False
+    assert canvas.axis.get_xlim() == pytest.approx((-1.5, 1.5))
+    assert canvas.axis.get_ylim() == pytest.approx((-1.5, 1.5))
