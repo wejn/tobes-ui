@@ -1,32 +1,4 @@
-"""Graphs plotted for the new plot.
-
-V1:
-
-It's actually a combination of a graph and graph options frame contents.
-
-Lifecycle:
-- On graph activation both graph and options frame is created.
-  - If there was already spectrum, it is passed in. Otherwise None.
-  - If there were already options, they're passed in. Otherwise none.
-- On graph deactivation both graph and options frame are destroyed.
-  - Graph children are simply removed from the canvas
-  - Options frame is prior deactivation forgotten, and it's responsibility of this class to destroy.
-  - Options should be serialized and returned.
-
-- Q: transmission of signals from Options pane to the graph?
-- Q: coordination with cursor, zoom control, X/Y limits, etc?
-
-------------------------
-
-V2:
-
-Just a graph class that configures given Canvas.
-
-Options come later.
-
-Deactivation just purges the elements (self.axes.clear()) and is done by new plot.
-
-"""
+"""Graphs plotted for the new plot."""
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
