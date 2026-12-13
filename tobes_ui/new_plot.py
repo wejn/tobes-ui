@@ -1099,7 +1099,7 @@ class PlotGUI(CommonGUI):
                     path = self._path_from_template('json', item, with_graph_type=False)
                 else:
                     # Non-native file type -> add json
-                    type_, file_id = item.file_name.split(':', 2)
+                    type_, file_id = item.file_name.split(':', 1)
                     path = Path(file_id + '.json')
 
                 if item.spectrum.name:
@@ -1124,7 +1124,7 @@ class PlotGUI(CommonGUI):
 
                 item.file_name = 'json:' + filename
 
-            type_, file_id = item.file_name.split(':', 2)
+            type_, file_id = item.file_name.split(':', 1)
             if type_ != 'json':
                 LOGGER.debug('invalid filetype to save: %s (uid %s)', item.file_name, uid)
                 invalid += 1

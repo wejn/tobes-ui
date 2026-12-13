@@ -204,7 +204,7 @@ def parse_args():
 
     def property_val(raw):
         try:
-            name, value = raw.split('=', 2)
+            name, value = raw.split('=', 1)
             return (name, value)
         except Exception as ex:
             raise argparse.ArgumentTypeError(f"Invalid property: '{raw}', need: key=value") from ex

@@ -110,11 +110,11 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
 
             try:
                 if len(self._consts.eeprom_slots) > 16:
-                    slot_15 = self._consts.eeprom_slots[15].split('\x00',2)[0]
-                    slot_16 = self._consts.eeprom_slots[16].split('\x00',2)[0]
+                    slot_15 = self._consts.eeprom_slots[15].split('\x00',1)[0]
+                    slot_16 = self._consts.eeprom_slots[16].split('\x00',1)[0]
                     if slot_15 and slot_16:
-                        grating, filt, slit = slot_15.strip().split(' ', 3)
-                        awl, cpld = slot_16.strip().split(' ', 2)
+                        grating, filt, slit = slot_15.strip().split(' ', 2)
+                        awl, cpld = slot_16.strip().split(' ', 1)
                         a, w, l, *_ = awl
                         self._consts.optical_bench = {
                                 'grating': grating,

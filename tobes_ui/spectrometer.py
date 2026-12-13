@@ -217,7 +217,7 @@ class Spectrometer(ABC):
         import tobes_ui.spectrometers  # pylint: disable=import-outside-toplevel, unused-import
 
         if ':' in input_device:
-            type_, spec_id = input_device.split(':', 2)
+            type_, spec_id = input_device.split(':', 1)
 
             if type_ in Spectrometer._spectrometer_types:
                 LOGGER.debug("Trying spectrometer type=%s with id=%s", type_, spec_id)

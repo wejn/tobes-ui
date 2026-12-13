@@ -37,7 +37,7 @@ class Loader(ABC):
         import tobes_ui.loaders # pylint: disable=import-outside-toplevel, unused-import
 
         if ':' in file:
-            type_, file_id = file.split(':', 2)
+            type_, file_id = file.split(':', 1)
 
             if type_ in Loader._loader_types:
                 LOGGER.debug("Trying loader type=%s with id=%s", type_, file_id)
