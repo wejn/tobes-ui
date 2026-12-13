@@ -42,7 +42,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
                                     value='auto')
         ToolTip(auto_radio, "Use automatic range")
         fixed_radio = ttk.Radiobutton(self, text="Fixed:", variable=self._mode, value='fixed')
-        ToolTip(fixed_radio, "Use the min..max range from the auto mode\n(full, not current view)")
+        ToolTip(fixed_radio, "Use fixed min..max")
         global_radio = ttk.Radiobutton(self, text="Global", variable=self._mode,
                                           value='global')
         ToolTip(global_radio,
@@ -51,7 +51,8 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         if self._lim_fetcher is not None:
             to_fixed_label = ttk.Label(self, text="(→ Fixed)", anchor="center")
             to_fixed_label.bind("<Button-1>", self._on_to_fixed_click)
-            ToolTip(to_fixed_label, "Copy auto range min/max to fixed range")
+            ToolTip(to_fixed_label,
+                    "Copy auto range min/max (full, not current view) to fixed range")
 
         fixed_widgets_frame = ttk.Frame(self)
         initial_min = self._data.get('min', self._absolute_limits[0])
