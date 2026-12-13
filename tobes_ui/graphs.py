@@ -18,6 +18,7 @@ from colour.quality import colour_fidelity_index_ANSIIESTM3018
 from colour.utilities import ColourRuntimeWarning
 from matplotlib.path import Path
 from matplotlib.patches import PathPatch
+import numpy as np
 
 from .common import ColourBug1426Workaround
 from .controls.axis_control import AxisControl
@@ -31,13 +32,11 @@ def _extract_spectrum(item):
     return getattr(item, 'spectrum', item)
 
 
-def _spectrum_bounds(spectrum):
-    """Return ((min_wl, max_wl), (0.0, max_val)) for spectrum, or None if empty."""
-    if spectrum is None or not spectrum.spd:
+def _spectrum_bounds(spectrum, *, raw: bool = False):
+    """Return cached SpectrumBounds for spectrum, or None if empty."""
+    if spectrum is None:
         return None
-    wls = spectrum.spd.keys()
-    vals = spectrum.spd.values()
-    return ((min(wls), max(wls)), (0.0, float(max(vals))))
+    return spectrum.bounds(raw=raw)
 
 
 class Graph(ABC):
@@ -56,6 +55,11 @@ class Graph(ABC):
         self._ylim = None  # Default (boom)
         self._last_data = (None, [])
         self._options = self._init_options(options)
+
+    @property
+    def _use_raw(self) -> bool:
+        """Whether this graph should render raw (uninterpolated) spectrum data."""
+        return bool(self._options.get('raw_data', {}).get('enabled', False))
 
     @classmethod
     def default_options(cls) -> dict[str, dict]:
@@ -146,6 +150,7 @@ class XYGraph(Graph, ABC):
             lim_fetcher='xlim',
             shared=True,
             managed_keys=frozenset({'mode', 'min', 'max'}),
+            default={'mode': AxisControl.DEFAULT_MODE, 'min': 0, 'max': 10000},
         ),
         OptionSpec(
             key='y_axis',
@@ -157,6 +162,7 @@ class XYGraph(Graph, ABC):
             lim_fetcher='ylim',
             shared=True,
             managed_keys=frozenset({'mode', 'min', 'max'}),
+            default={'mode': AxisControl.DEFAULT_MODE, 'min': 0.0, 'max': 65535.0},
         ),
     )
 
@@ -206,18 +212,18 @@ class XYGraph(Graph, ABC):
         else:
             spectra = [spectrum]
 
-        bounds = [b for s in spectra if (b := _spectrum_bounds(s)) is not None]
+        raw = self._use_raw
+        bounds = [b for s in spectra if (b := _spectrum_bounds(s, raw=raw)) is not None]
         if not bounds:
             return default_lim
 
         if axis == 'x':
-            lo = min(b[0][0] for b in bounds)
-            hi = max(b[0][1] for b in bounds)
+            lo = min(b.x_min for b in bounds)
+            hi = max(b.x_max for b in bounds)
             return (lo, hi) if lo < hi else (lo - 1, hi + 1)
 
-        lo = min(b[1][0] for b in bounds)
-        hi = max(b[1][1] for b in bounds)
-        return (lo, hi * self.Y_MARGIN) if hi > 0 else (0.0, 1.0)
+        hi = max(b.y_max for b in bounds)
+        return (0.0, hi * self.Y_MARGIN) if hi > 0 else (0.0, 1.0)
 
     def _apply_limits(self):
         """Apply current X and Y limits to the matplotlib axis."""
@@ -251,15 +257,12 @@ class GraphLine(XYGraph):
 
     def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
-        if not spectrum.spd:
+        series = spectrum.series(raw=self._use_raw)
+        if series.empty:
             self._clear()
             return
 
-        pairs = sorted(spectrum.spd.items())
-        wavelengths = [wl for wl, _ in pairs]
-        values = [val for _, val in pairs]
-
-        self._line.set_data(wavelengths, values)
+        self._line.set_data(series.wavelengths, series.values)
         self._axis.set_ylabel(spectrum.y_axis)
         self._axis.set_title(spectrum.graph_title())
 
@@ -308,25 +311,24 @@ class GraphSpectrum(XYGraph):
 
     def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
-        if not spectrum.spd:
+        series = spectrum.series(raw=self._use_raw)
+        if series.empty:
             self._clear()
             return
-
-        pairs = sorted(spectrum.spd.items())
-        wavelengths = [wl for wl, _ in pairs]
-        values = [val for _, val in pairs]
 
         if self._range is None or self._range != spectrum.wavelength_range:
             self._range = spectrum.wavelength_range
             rainbow = get_rainbow_for_range(self._range.start, self._range.stop)
             self._im.set_data(rainbow)
 
-        self._line.set_data(wavelengths, values)
+        self._line.set_data(series.wavelengths, series.values)
 
-        verts = [(wavelengths[0], 0)]
-        verts.extend(pairs)
-        verts.append((wavelengths[-1], 0))
-        verts.append((wavelengths[0], 0))
+        verts = np.vstack((
+            [series.wavelengths[0], 0.0],
+            np.column_stack((series.wavelengths, series.values)),
+            [series.wavelengths[-1], 0.0],
+            [series.wavelengths[0], 0.0],
+        ))
 
         self._patch.set_path(Path(verts))
         self._im.set_visible(True)
@@ -397,11 +399,11 @@ class LocusGraph(Graph):
 
     def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
-        if not spectrum.spd:
+        if spectrum.series(raw=self._use_raw).empty:
             self._clear()
             return
 
-        spd = spectrum.to_spectral_distribution()
+        spd = spectrum.to_spectral_distribution(raw=self._use_raw)
         with warnings.catch_warnings():
             warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
             xy_point = XYZ_to_xy(sd_to_XYZ(spd))
@@ -493,11 +495,11 @@ class GraphTM3018(Graph):
 
     def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
-        if not spectrum.spd:
+        if spectrum.series(raw=self._use_raw).empty:
             self._clear()
             return
 
-        spd = spectrum.to_spectral_distribution()
+        spd = spectrum.to_spectral_distribution(raw=self._use_raw)
 
         # FIXME: Can we do all this without full redraw (expensive)?
 

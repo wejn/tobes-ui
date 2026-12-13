@@ -32,11 +32,10 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
 
     def _setup_gui(self):
         """Setup GUI elements for the control."""
-        self._mode = tk.StringVar(value=self._data.get('mode', self.DEFAULT_MODE))
-        if self._show_vis and self._mode.get() == 'fixed' and (
-                self._data.get('min', None) == self.VISIBLE_SPECTRUM[0] and
-                self._data.get('max', None) == self.VISIBLE_SPECTRUM[1]):
-            self._mode.set('vis')
+        mode = self._data.get('mode', self.DEFAULT_MODE)
+        self._mode = tk.StringVar(
+            value=self.DEFAULT_MODE if mode == 'vis' and not self._show_vis else mode
+        )
 
         # --- Widgets ---
         auto_radio = ttk.Radiobutton(self, text="Auto", variable=self._mode,
@@ -136,21 +135,9 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         if self._suppress_on_change:
             return
         if self.on_change:
-            mode = self._mode.get()
-            if mode == 'fixed':
-                self._data = {
-                        'mode': 'fixed',
-                        'min': self._fixed_min_spinbox.get(),
-                        'max': self._fixed_max_spinbox.get(),
-                }
-            elif mode == 'vis':
-                self._data = {
-                        'mode': 'fixed',
-                        'min': self.VISIBLE_SPECTRUM[0],
-                        'max': self.VISIBLE_SPECTRUM[1],
-                }
-            else:
-                self._data = {
-                        'mode': mode,
-                }
+            self._data = {
+                'mode': self._mode.get(),
+                'min': self._fixed_min_spinbox.get(),
+                'max': self._fixed_max_spinbox.get(),
+            }
             self.on_change(self._data)

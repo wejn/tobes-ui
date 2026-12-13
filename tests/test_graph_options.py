@@ -691,3 +691,90 @@ def test_graph_tm3018_clears_on_none():
     assert canvas.axis.axison is False
     assert canvas.axis.get_xlim() == pytest.approx((-1.5, 1.5))
     assert canvas.axis.get_ylim() == pytest.approx((-1.5, 1.5))
+
+
+# ---- AxisControl state preservation & raw_data graph tests ------------------
+
+
+def test_axis_control_preserves_fixed_min_max_across_auto_and_vis_switches():
+    """AxisControl always emits min/max and emits mode='vis' directly."""
+    class _Var:
+        def __init__(self, val):
+            self._val = val
+
+        def get(self):
+            return self._val
+
+        def set(self, val):
+            self._val = val
+
+    ctrl = AxisControl.__new__(AxisControl)
+    ctrl._suppress_on_change = False  # pylint: disable=protected-access
+    ctrl._mode = _Var('fixed')  # pylint: disable=protected-access
+    ctrl._fixed_min_spinbox = _Var(400)  # pylint: disable=protected-access
+    ctrl._fixed_max_spinbox = _Var(700)  # pylint: disable=protected-access
+    emitted = []
+    ctrl.on_change = emitted.append
+
+    store = GraphOptionsStore()
+    x_spec = XYGraph.OPTION_PANELS[0]
+
+    # Fixed 400..700 on Line
+    ctrl._change_cb()  # pylint: disable=protected-access
+    changed, eff = store.set(GraphType.LINE, x_spec, emitted[-1])
+    assert changed is True
+    assert eff == {'mode': 'fixed', 'min': 400, 'max': 700}
+
+    # Switch to Auto -> min/max preserved in store across graph switch
+    ctrl._mode.set('auto')  # pylint: disable=protected-access
+    ctrl._change_cb()  # pylint: disable=protected-access
+    changed, eff = store.set(GraphType.LINE, x_spec, emitted[-1])
+    assert changed is True
+    assert eff == {'mode': 'auto', 'min': 400, 'max': 700}
+    assert store.get(GraphType.SPECTRUM, x_spec) == {'mode': 'auto', 'min': 400, 'max': 700}
+
+    # Switch to Vis -> emits mode='vis' without overwriting 400..700
+    ctrl._mode.set('vis')  # pylint: disable=protected-access
+    ctrl._change_cb()  # pylint: disable=protected-access
+    changed, eff = store.set(GraphType.SPECTRUM, x_spec, emitted[-1])
+    assert changed is True
+    assert eff == {'mode': 'vis', 'min': 400, 'max': 700}
+    assert store.get(GraphType.LINE, x_spec) == {'mode': 'vis', 'min': 400, 'max': 700}
+
+    # Redundant emit of unchanged default on fresh store -> changed=False
+    fresh_store = GraphOptionsStore()
+    changed, _ = fresh_store.set(
+        GraphType.LINE, x_spec, {'mode': 'auto', 'min': 0, 'max': 10000}
+    )
+    assert changed is False
+
+
+def test_xy_graph_renders_raw_series_when_raw_data_option_enabled():
+    canvas = make_canvas()
+    spec = Spectrum(
+        status=ExposureStatus.NORMAL,
+        exposure=ExposureMode.MANUAL,
+        time=10.0,
+        spd={400: 10.0, 700: 20.0},
+        wavelength_range=range(380, 780),
+        wavelengths_raw=[395.5, 550.25, 705.75],
+        spd_raw=[5.0, 250.0, 15.0],
+        ts=datetime(2026, 1, 1, 12, 0, 0),
+        name='raw-test',
+        y_axis='Counts',
+        device='fake',
+        meta={},
+    )
+    graph = GraphLine(
+        canvas,
+        spectrum=spec,
+        options={'raw_data': {'enabled': True}},
+    )
+    assert list(graph._line.get_xdata()) == pytest.approx(  # pylint: disable=protected-access
+        [395.5, 550.25, 705.75]
+    )
+    assert list(graph._line.get_ydata()) == pytest.approx(  # pylint: disable=protected-access
+        [5.0, 250.0, 15.0]
+    )
+    assert graph.xlim == pytest.approx((395.5, 705.75))
+    assert graph.ylim == pytest.approx((0.0, 250.0 * XYGraph.Y_MARGIN))
