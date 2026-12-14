@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 import copy
+from dataclasses import dataclass
 import math
 import warnings
 
@@ -27,6 +28,15 @@ from .controls.display import DisplayControl
 from .graph_options import OptionSpec
 from .rainbow import get_rainbow_for_range
 from .types import GraphType
+
+
+@dataclass(frozen=True)
+class OptionApplyResult:
+    """Structured result returned by Graph.apply_options describing UI side effects."""
+
+    redraw: bool = False
+    xlim_changed: bool = False
+    reset_zoom: bool = False
 
 
 def _extract_spectrum(item):
@@ -87,10 +97,10 @@ class Graph(ABC):
     def _update(self, spectrum, additional_items):
         """Update the graph artists for a non-None spectrum and additional items."""
 
-    def apply_options(self, key: str, options: dict) -> bool:
-        """Store updated option values for key; return True if a redraw is needed."""
+    def apply_options(self, key: str, options: dict) -> OptionApplyResult:
+        """Store updated option values for key and describe required UI updates."""
         self._options[key] = copy.deepcopy(dict(options))
-        return False
+        return OptionApplyResult()
 
     def redraw(self):
         """Redraw the graph."""
@@ -249,26 +259,26 @@ class XYGraph(Graph, ABC):
         self._apply_x_limit()
         self._apply_y_limit()
 
-    def apply_options(self, key: str, options: dict) -> bool:
+    def apply_options(self, key: str, options: dict) -> OptionApplyResult:
         """Apply updated options; fast-path X/Y limits or re-render on display changes."""
         prev_raw = self._use_raw
         super().apply_options(key, options)
         if key == 'x_axis':
             self._compute_axis_limits()
             self._apply_x_limit()
-            return True
+            return OptionApplyResult(redraw=True, xlim_changed=True, reset_zoom=True)
         if key == 'y_axis':
             self._compute_axis_limits()
             self._apply_y_limit()
-            return True
+            return OptionApplyResult(redraw=True)
         if key == 'display' and self._use_raw != prev_raw:
             spectrum, additional_items = self._last_data
             if spectrum is None:
                 self._clear()
             else:
                 self._update(spectrum, additional_items)
-            return True
-        return False
+            return OptionApplyResult(redraw=True, xlim_changed=True)
+        return OptionApplyResult()
 
 
 class GraphLine(XYGraph):

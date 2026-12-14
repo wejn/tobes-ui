@@ -25,6 +25,7 @@ from tobes_ui.graphs import (  # pylint: disable=wrong-import-position
     GraphLine,
     GraphSpectrum,
     GraphTM3018,
+    OptionApplyResult,
     XYGraph,
 )
 from tobes_ui.new_plot import PlotGUI  # pylint: disable=wrong-import-position
@@ -415,7 +416,9 @@ def test_graph_line_fixed_and_vis_modes_even_when_spectrum_is_none():
     assert canvas.axis.get_ylim() == pytest.approx((10.0, 500.0))
 
     # Direct 'vis' mode fallback on X axis also resolves to VISIBLE_SPECTRUM
-    assert graph.apply_options('x_axis', {'mode': 'vis'}) is True
+    assert graph.apply_options('x_axis', {'mode': 'vis'}) == OptionApplyResult(
+        redraw=True, xlim_changed=True, reset_zoom=True
+    )
     assert graph.xlim == AxisControl.VISIBLE_SPECTRUM
     assert canvas.axis.get_xlim() == pytest.approx(AxisControl.VISIBLE_SPECTRUM)
 
@@ -435,24 +438,34 @@ def test_graph_line_apply_options_recomputes_from_cached_last_data():
     assert graph.ylim == pytest.approx((0.0, 200.0 * XYGraph.Y_MARGIN))
 
     # Switch to global without calling update() again
-    assert graph.apply_options('x_axis', {'mode': 'global'}) is True
+    assert graph.apply_options('x_axis', {'mode': 'global'}) == OptionApplyResult(
+        redraw=True, xlim_changed=True, reset_zoom=True
+    )
     assert graph.xlim == (380, 780)
-    assert graph.apply_options('y_axis', {'mode': 'global'}) is True
+    assert graph.apply_options('y_axis', {'mode': 'global'}) == OptionApplyResult(
+        redraw=True
+    )
     assert graph.ylim == pytest.approx((0.0, 800.0 * XYGraph.Y_MARGIN))
 
     # Switch to fixed
-    assert graph.apply_options('x_axis', {'mode': 'fixed', 'min': 500, 'max': 600}) is True
+    assert graph.apply_options(
+        'x_axis', {'mode': 'fixed', 'min': 500, 'max': 600}
+    ) == OptionApplyResult(redraw=True, xlim_changed=True, reset_zoom=True)
     assert graph.xlim == (500, 600)
     assert canvas.axis.get_xlim() == pytest.approx((500, 600))
 
     # Back to auto
-    assert graph.apply_options('x_axis', {'mode': 'auto'}) is True
-    assert graph.apply_options('y_axis', {'mode': 'auto'}) is True
+    assert graph.apply_options('x_axis', {'mode': 'auto'}) == OptionApplyResult(
+        redraw=True, xlim_changed=True, reset_zoom=True
+    )
+    assert graph.apply_options('y_axis', {'mode': 'auto'}) == OptionApplyResult(
+        redraw=True
+    )
     assert graph.xlim == (450, 650)
     assert graph.ylim == pytest.approx((0.0, 200.0 * XYGraph.Y_MARGIN))
 
-    # Unknown option key returns False
-    assert graph.apply_options('unknown_key', {'foo': 'bar'}) is False
+    # Unknown option key returns no-op OptionApplyResult
+    assert graph.apply_options('unknown_key', {'foo': 'bar'}) == OptionApplyResult()
 
 
 def test_xy_graph_degenerate_spectra_produce_safe_non_singular_limits():
@@ -516,7 +529,9 @@ def test_graph_spectrum_rainbow_extent_tracks_ylim_across_modes():
     assert (extent[2], extent[3]) == pytest.approx(expected_auto_y)
 
     # Global mode via apply_options
-    assert graph.apply_options('y_axis', {'mode': 'global'}) is True
+    assert graph.apply_options('y_axis', {'mode': 'global'}) == OptionApplyResult(
+        redraw=True
+    )
     expected_global_y = (0.0, 600.0 * XYGraph.Y_MARGIN)
     assert graph.ylim == pytest.approx(expected_global_y)
     extent = graph._im.get_extent()  # pylint: disable=protected-access
@@ -524,7 +539,9 @@ def test_graph_spectrum_rainbow_extent_tracks_ylim_across_modes():
     assert canvas.axis.get_ylim() == pytest.approx(expected_global_y)
 
     # Fixed mode via apply_options
-    assert graph.apply_options('y_axis', {'mode': 'fixed', 'min': 25.0, 'max': 350.0}) is True
+    assert graph.apply_options(
+        'y_axis', {'mode': 'fixed', 'min': 25.0, 'max': 350.0}
+    ) == OptionApplyResult(redraw=True)
     assert graph.ylim == (25.0, 350.0)
     extent = graph._im.get_extent()  # pylint: disable=protected-access
     assert (extent[2], extent[3]) == pytest.approx((25.0, 350.0))
@@ -783,16 +800,20 @@ def test_xy_graph_renders_raw_series_when_display_raw_data_enabled():
     assert graph.ylim == pytest.approx((0.0, 250.0 * XYGraph.Y_MARGIN))
 
     # Toggling raw_data back to False via apply_options re-renders interpolated spd
-    assert graph.apply_options('display', {'raw_data': False}) is True
+    assert graph.apply_options('display', {'raw_data': False}) == OptionApplyResult(
+        redraw=True, xlim_changed=True
+    )
     assert list(graph._line.get_xdata()) == pytest.approx([400.0, 700.0])  # pylint: disable=protected-access
     assert list(graph._line.get_ydata()) == pytest.approx([10.0, 20.0])  # pylint: disable=protected-access
     assert graph.xlim == pytest.approx((400.0, 700.0))
 
     # Redundant same-value display emit does not force redraw
-    assert graph.apply_options('display', {'raw_data': False}) is False
+    assert graph.apply_options('display', {'raw_data': False}) == OptionApplyResult()
 
     # Toggling back to True restores raw series
-    assert graph.apply_options('display', {'raw_data': True}) is True
+    assert graph.apply_options('display', {'raw_data': True}) == OptionApplyResult(
+        redraw=True, xlim_changed=True
+    )
     assert list(graph._line.get_xdata()) == pytest.approx(  # pylint: disable=protected-access
         [395.5, 550.25, 705.75]
     )
@@ -817,7 +838,9 @@ def test_graph_spectrum_raw_data_updates_rainbow_range():
     graph = GraphSpectrum(canvas, spectrum=spec)
     assert graph._range == range(400, 700)  # pylint: disable=protected-access
 
-    assert graph.apply_options('display', {'raw_data': True}) is True
+    assert graph.apply_options('display', {'raw_data': True}) == OptionApplyResult(
+        redraw=True, xlim_changed=True
+    )
     assert graph._range == range(348, 813)  # pylint: disable=protected-access
     extent = graph._im.get_extent()  # pylint: disable=protected-access
     assert (extent[0], extent[1]) == pytest.approx((348, 813))
@@ -834,7 +857,9 @@ def test_y_axis_option_change_preserves_zoomed_x_axis():
         canvas.axis.set_xlim(500.0, 600.0)
 
         # Changing Y-axis must NOT clobber the zoomed X range
-        assert graph.apply_options('y_axis', {'mode': 'fixed', 'min': 0.0, 'max': 500.0}) is True
+        assert graph.apply_options(
+            'y_axis', {'mode': 'fixed', 'min': 0.0, 'max': 500.0}
+        ) == OptionApplyResult(redraw=True)
         assert canvas.axis.get_ylim() == pytest.approx((0.0, 500.0))
         assert canvas.axis.get_xlim() == pytest.approx((500.0, 600.0))
         if isinstance(graph, GraphSpectrum):
@@ -842,7 +867,9 @@ def test_y_axis_option_change_preserves_zoomed_x_axis():
             assert (extent[2], extent[3]) == pytest.approx((0.0, 500.0))
 
         # Changing X-axis explicitly DOES update X limits
-        assert graph.apply_options('x_axis', {'mode': 'vis'}) is True
+        assert graph.apply_options('x_axis', {'mode': 'vis'}) == OptionApplyResult(
+            redraw=True, xlim_changed=True, reset_zoom=True
+        )
         assert canvas.axis.get_xlim() == pytest.approx(AxisControl.VISIBLE_SPECTRUM)
         assert canvas.axis.get_ylim() == pytest.approx((0.0, 500.0))
 
@@ -895,6 +922,11 @@ def test_plot_gui_option_change_zoom_sync():
 
     # 3. X-axis change: resets zoom (reset_zoom=True)
     gui._on_graph_option_change('x_axis', {'mode': 'vis'})  # pylint: disable=protected-access
+    assert xaz.calls[-1] == (AxisControl.VISIBLE_SPECTRUM, True)
+
+    # 4. Display toggle when showing_all=True resets zoom to track full range
+    xaz.showing_all = True
+    gui._on_graph_option_change('display', {'raw_data': False})  # pylint: disable=protected-access
     assert xaz.calls[-1] == (AxisControl.VISIBLE_SPECTRUM, True)
 
 
