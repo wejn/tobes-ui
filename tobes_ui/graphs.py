@@ -138,7 +138,7 @@ class XYGraph(Graph, ABC):
     """Base class for wavelength vs. intensity X/Y spectral graphs."""
 
     ZOOMABLE = True
-    Y_MARGIN = 1.05  # 5% above ymax
+    Y_MARGIN = 1.05  # 5% margin past Y extremes
     DEFAULT_XLIM = (380, 780)
     DEFAULT_YLIM = (0.0, 1020.0)
     DEFAULT_YLABEL = 'Counts'
@@ -243,8 +243,18 @@ class XYGraph(Graph, ABC):
             hi = max(b.x_max for b in bounds)
             return (lo, hi) if lo < hi else (lo - 1, hi + 1)
 
+        return self._y_limits_from_bounds(bounds)
+
+    @classmethod
+    def _y_limits_from_bounds(cls, bounds):
+        """Compute (min, max) Y limits from a non-empty list of SpectrumBounds."""
+        lo = min(b.y_min for b in bounds)
         hi = max(b.y_max for b in bounds)
-        return (0.0, hi * self.Y_MARGIN) if hi > 0 else (0.0, 1.0)
+        if lo >= 0:
+            return (0.0, hi * cls.Y_MARGIN) if hi > 0 else (0.0, 1.0)
+        if hi <= 0:
+            return (lo * cls.Y_MARGIN, 0.0)
+        return (lo * cls.Y_MARGIN, hi * cls.Y_MARGIN)
 
     def _apply_x_limit(self):
         """Apply current X limits to the matplotlib axis."""
