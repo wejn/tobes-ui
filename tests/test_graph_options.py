@@ -3,24 +3,16 @@
 from datetime import datetime
 
 import matplotlib
-matplotlib.use('Agg')
 
-from matplotlib.figure import Figure  # pylint: disable=wrong-import-position
-import pytest  # pylint: disable=wrong-import-position
+from matplotlib.figure import Figure
+import pytest
 
-from tobes_ui.captured_spectrum import (  # pylint: disable=wrong-import-position
-    CapturedSpectrum,
-    LiveCapturedSpectrum,
-)
-from tobes_ui.common import AttrDict  # pylint: disable=wrong-import-position
-from tobes_ui.controls.axis_control import AxisControl  # pylint: disable=wrong-import-position
-from tobes_ui.controls.display import DisplayControl  # pylint: disable=wrong-import-position
-from tobes_ui.graph_options import (  # pylint: disable=wrong-import-position
-    GraphOptionsPanel,
-    GraphOptionsStore,
-    OptionSpec,
-)
-from tobes_ui.graphs import (  # pylint: disable=wrong-import-position
+from tobes_ui.captured_spectrum import CapturedSpectrum, LiveCapturedSpectrum
+from tobes_ui.common import AttrDict
+from tobes_ui.controls.axis_control import AxisControl
+from tobes_ui.controls.display import DisplayControl
+from tobes_ui.graph_options import GraphOptionsPanel, GraphOptionsStore, OptionSpec
+from tobes_ui.graphs import (
     GraphCIE1931,
     GraphLine,
     GraphSpectrum,
@@ -28,13 +20,11 @@ from tobes_ui.graphs import (  # pylint: disable=wrong-import-position
     OptionApplyResult,
     XYGraph,
 )
-from tobes_ui.new_plot import PlotGUI  # pylint: disable=wrong-import-position
-from tobes_ui.spectrometer import (  # pylint: disable=wrong-import-position
-    ExposureMode,
-    ExposureStatus,
-    Spectrum,
-)
-from tobes_ui.types import GraphType  # pylint: disable=wrong-import-position
+from tobes_ui.new_plot import PlotGUI
+from tobes_ui.spectrometer import ExposureMode, ExposureStatus, Spectrum
+from tobes_ui.types import GraphType
+
+matplotlib.use('Agg')
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,too-few-public-methods
 
