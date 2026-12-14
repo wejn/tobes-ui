@@ -150,21 +150,21 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
             global_radio.grid(row=2, column=0, sticky='w', padx=5, pady=2, columnspan=2)
 
         self.columnconfigure(1, weight=1)
+        self._mode.trace_add('write', self._on_mode_change)
 
-        # --- Enable/disable logic ---
-        def _toggle_enabled_state(*_args):
-            is_fixed = self._mode.get() == 'fixed'
-            for spinbox_frame in [self._fixed_min_spinbox, self._fixed_max_spinbox]:
-                for child in spinbox_frame.winfo_children():
-                    try:
-                        child.config(state=tk.NORMAL if is_fixed else tk.DISABLED)
-                    except tk.TclError:
-                        pass
-            self._change_cb()
-        self._mode.trace_add('write', _toggle_enabled_state)
+    def _update_enabled_state(self):
+        self._set_widgets_enabled(
+            (self._fixed_min_spinbox, self._fixed_max_spinbox),
+            self._mode.get() == 'fixed',
+        )
 
-        self._suppress_on_change = False
-        _toggle_enabled_state()  # Set initial state & trigger first callback
+    def _build_data(self):
+        """Read current widget values into a state dict."""
+        return {
+            'mode': self._mode.get(),
+            'min': self._fixed_min_spinbox.get(),
+            'max': self._fixed_max_spinbox.get(),
+        }
 
     def _set_fixed_bounds(self, lo, hi):
         """Set fixed (min, max) spinboxes in non-colliding order."""
@@ -196,10 +196,4 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         if self._suppress_on_change:
             return
         self._sync_spinboxes()
-        if self.on_change:
-            self._data = {
-                'mode': self._mode.get(),
-                'min': self._fixed_min_spinbox.get(),
-                'max': self._fixed_max_spinbox.get(),
-            }
-            self.on_change(self._data)
+        super()._change_cb()

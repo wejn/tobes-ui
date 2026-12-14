@@ -29,7 +29,7 @@ from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.history_treeview import HistoryTreeview
 from tobes_ui.loader import Loader
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
-from tobes_ui.spectrometer import ExposureMode, Spectrometer
+from tobes_ui.spectrometer import Spectrometer
 from tobes_ui.spectrum_history import SpectrumHistory
 from tobes_ui.tooltip import ToolTip
 from tobes_ui.types import GraphType, RefreshType
@@ -401,19 +401,7 @@ class PlotGUI(CommonGUI):
             return cof_outer
 
         sm = self._spectrometer
-        if sm.property_get('exposure_mode') == ExposureMode.MANUAL:
-            initial_ic = {
-                    'mode': 'manual',
-                    'value': sm.property_get('exposure_time') / 1000,
-            }
-        else:
-            initial_ic = {
-                    'mode': 'auto',
-            }
-        smp = sm.properties()
-        disabled_minmax = True
-        if 'auto_max_exposure_time' in smp and 'auto_min_exposure_time' in smp:
-            disabled_minmax = False
+        initial_ic, disabled_minmax = self._initial_integration_config()
         controls = {
             'integration_control': IntegrationControl(cof, data=initial_ic,
                                                       disabled_minmax=disabled_minmax,

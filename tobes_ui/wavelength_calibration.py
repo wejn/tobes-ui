@@ -28,7 +28,7 @@ from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
 from tobes_ui.common import AttrDict, SlidingMax
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
-from tobes_ui.spectrometer import ExposureMode, Spectrometer
+from tobes_ui.spectrometer import Spectrometer
 from tobes_ui.strong_lines_container import StrongLinesContainer
 from tobes_ui.types import RefreshType
 
@@ -537,19 +537,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         controls_frame = ttk.Frame(right_frame)
         controls_frame.grid(row=0, column=0, sticky='nsew', padx=5, pady=5)
 
-        if self._spectrometer.property_get('exposure_mode') == ExposureMode.MANUAL:
-            initial_ic = {
-                    'mode': 'manual',
-                    'value': self._spectrometer.property_get('exposure_time') / 1000,
-            }
-        else:
-            initial_ic = {
-                    'mode': 'auto',
-            }
-        smp = self._spectrometer.properties()
-        disabled_minmax = True
-        if 'auto_max_exposure_time' in smp and 'auto_min_exposure_time' in smp:
-            disabled_minmax = False
+        initial_ic, disabled_minmax = self._initial_integration_config()
         controls = {
             'integration_control': IntegrationControl(controls_frame, data=initial_ic,
                                                       disabled_minmax=disabled_minmax,
@@ -572,6 +560,10 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
             col += 1
 
         self._ui_elements.update(controls)
+
+        self._apply_x_axis_ctrl(controls['x_axis_control'].controls_state)
+        self._apply_peak_detect_ctrl(controls['peak_detection_control'].controls_state)
+        self._apply_refmatch_ctrl(controls['reference_match_control'].controls_state)
 
         def _cf_on_resize(event):
             row = 0

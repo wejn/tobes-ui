@@ -72,21 +72,7 @@ class XAxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
         fixed_widgets_frame.grid(row=2, column=1, sticky='w', padx=5, pady=2)
 
         self.columnconfigure(1, weight=1)
-
-        # --- Enable/disable logic ---
-        def _toggle_enabled_state(*_args):
-            is_fixed = self._mode.get() == 'fixed'
-            for spinbox_frame in [self._fixed_min_spinbox, self._fixed_max_spinbox]:
-                for child in spinbox_frame.winfo_children():
-                    try:
-                        child.config(state=tk.NORMAL if is_fixed else tk.DISABLED)
-                    except tk.TclError:
-                        pass
-            self._change_cb()
-        self._mode.trace_add('write', _toggle_enabled_state)
-
-        self._suppress_on_change = False
-        _toggle_enabled_state()  # Set initial state & trigger first callback
+        self._mode.trace_add('write', self._on_mode_change)
 
     def new_enabled(self, enabled):
         """Callback to set whether the new is enabled (selectable) or not."""
@@ -97,20 +83,17 @@ class XAxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
             if self._mode.get() == 'new':
                 self._mode.set('init')
 
-    def _change_cb(self, *_args):
-        """Callback for when any control value changes."""
-        if self._suppress_on_change:
-            return
-        if self.on_change:
-            mode = self._mode.get()
-            if mode == 'fixed':
-                self._data = {
-                        'mode': 'fixed',
-                        'min': self._fixed_min_spinbox.get(),
-                        'max': self._fixed_max_spinbox.get(),
-                }
-            else:
-                self._data = {
-                        'mode': mode,
-                }
-            self.on_change(self._data)
+    def _update_enabled_state(self):
+        is_fixed = self._mode.get() == 'fixed'
+        self._set_widgets_enabled((self._fixed_min_spinbox, self._fixed_max_spinbox), is_fixed)
+
+    def _build_data(self):
+        """Read current calibration X-axis widget values."""
+        mode = self._mode.get()
+        if mode == 'fixed':
+            return {
+                'mode': 'fixed',
+                'min': self._fixed_min_spinbox.get(),
+                'max': self._fixed_max_spinbox.get(),
+            }
+        return {'mode': mode}

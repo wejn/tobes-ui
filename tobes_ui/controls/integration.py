@@ -87,26 +87,29 @@ class IntegrationControl(ControlPanel):  # pylint: disable=too-many-ancestors
         manual_widgets_frame.grid(row=1, column=1, sticky='we', padx=5, pady=2)
         manual_widgets_frame.grid_columnconfigure(1, weight=1)
 
-        # --- Enable/disable logic ---
-        def _toggle_enabled_state(*_args):
-            is_auto = self._mode.get() == 'auto'
-            minmax_disabled = self._mode.get() != 'auto' or self._disabled_minmax
-            for spinbox_frame in [self._auto_min_spinbox, self._auto_max_spinbox]:
-                for child in spinbox_frame.winfo_children():
-                    try:
-                        child.config(state=tk.DISABLED if minmax_disabled else tk.NORMAL)
-                    except tk.TclError:
-                        pass
-            for child in self._manual_value_spinbox.winfo_children():
-                try:
-                    child.config(state=tk.DISABLED if is_auto else tk.NORMAL)
-                except tk.TclError:
-                    pass
-            self._change_cb()
-        self._mode.trace_add('write', _toggle_enabled_state)
+        self._mode.trace_add('write', self._on_mode_change)
 
-        self._suppress_on_change = False
-        _toggle_enabled_state()  # Set initial state & trigger first callback
+    def _update_enabled_state(self):
+        is_auto = self._mode.get() == 'auto'
+        self._set_widgets_enabled(
+            (self._auto_min_spinbox, self._auto_max_spinbox),
+            is_auto and not self._disabled_minmax,
+        )
+        self._set_widgets_enabled((self._manual_value_spinbox,), not is_auto)
+
+    def _build_data(self):
+        """Read current widget values into a state dict."""
+        mode = self._mode.get()
+        if mode == 'auto':
+            return {
+                'mode': 'auto',
+                'min': self._auto_min_spinbox.get(),
+                'max': self._auto_max_spinbox.get(),
+            }
+        return {
+            'mode': 'manual',
+            'value': self._manual_value_spinbox.get(),
+        }
 
     @property
     def integration_time(self) -> int:
@@ -130,23 +133,3 @@ class IntegrationControl(ControlPanel):  # pylint: disable=too-many-ancestors
             finally:
                 self._suppress_on_change = False
                 self._change_cb()
-
-
-    def _change_cb(self, *_args):
-        """Callback for when any control value changes."""
-        if self._suppress_on_change:
-            return
-        if self.on_change:
-            mode = self._mode.get()
-            if mode == 'auto':
-                self._data = {
-                        'mode': 'auto',
-                        'min': self._auto_min_spinbox.get(),
-                        'max': self._auto_max_spinbox.get(),
-                }
-            else:
-                self._data = {
-                        'mode': 'manual',
-                        'value': self._manual_value_spinbox.get(),
-                }
-            self.on_change(self._data)

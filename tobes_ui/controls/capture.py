@@ -60,17 +60,10 @@ class CaptureControl(ControlPanel):  # pylint: disable=too-many-ancestors
         self._nl_cbox.grid(row=0, column=1, padx=5, pady=2)
         self._max_fps_spinbox.grid(row=1, column=0, columnspan=2, sticky='w', padx=5, pady=2)
 
-        self._suppress_on_change = False
-        self._change_cb()  # Set initial state & trigger first callback
-
-    def _change_cb(self, *_args):
-        """Callback for when any control value changes."""
-        if self._suppress_on_change:
-            return
-        if self.on_change:
-            self._data = {
-                    'correct_dark_counts': self._correct_dark.get(),
-                    'correct_nonlinearity': self._correct_nonl.get(),
-                    'max_fps': self._max_fps_spinbox.get(),
-            }
-            self.on_change(self._data)
+    def _build_data(self):
+        """Read current widget values into a state dict."""
+        return {
+            'correct_dark_counts': self._correct_dark.get(),
+            'correct_nonlinearity': self._correct_nonl.get(),
+            'max_fps': self._max_fps_spinbox.get(),
+        }

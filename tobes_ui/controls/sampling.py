@@ -55,16 +55,9 @@ class SamplingControl(ControlPanel):  # pylint: disable=too-many-ancestors
         max_radio.grid(row=1, column=1, padx=5, pady=2)
         mdn_radio.grid(row=1, column=2, padx=5, pady=2)
 
-        self._suppress_on_change = False
-        self._change_cb()  # Set initial state & trigger first callback
-
-    def _change_cb(self, *_args):
-        """Callback for when any control value changes."""
-        if self._suppress_on_change:
-            return
-        if self.on_change:
-            self._data = {
-                    'mode': self._mode.get(),
-                    'samples': self._num_samples_spinbox.get(),
-            }
-            self.on_change(self._data)
+    def _build_data(self):
+        """Read current widget values into a state dict."""
+        return {
+            'mode': self._mode.get(),
+            'samples': self._num_samples_spinbox.get(),
+        }

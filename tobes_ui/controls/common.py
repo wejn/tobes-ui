@@ -200,15 +200,51 @@ class ControlPanel(ttk.LabelFrame, abc.ABC):  # pylint: disable=too-many-ancesto
         """Default data, if none passed in."""
 
     def __init__(self, parent, text=None, on_change=None, **kwargs):
-        self._data = kwargs.pop('data', self.__class__.default_data)
+        data = kwargs.pop('data', None)
+        self._data = dict(self.__class__.default_data) if data is None else dict(data)
+        self._suppress_on_change = True
         super().__init__(parent, text=text or f'{self.__class__.__name__}', pad=5, **kwargs)
 
         self.on_change = on_change
         self._setup_gui()
+        self._update_enabled_state()
+        self._data = self._build_data()
+        self._suppress_on_change = False
 
     @abc.abstractmethod
     def _setup_gui(self):
         """Setup GUI elements for the control."""
+
+    def _update_enabled_state(self):
+        """Sync child widget enabled/disabled states to current control values."""
+
+    def _on_mode_change(self, *_args):
+        """Update enabled widget states and emit change callback."""
+        self._update_enabled_state()
+        self._change_cb()
+
+    def _build_data(self):
+        """Read current widget values into a state dict."""
+        return self._data
+
+    def _change_cb(self, *_args):
+        """Callback for when any control value changes."""
+        if self._suppress_on_change:
+            return
+        self._data = self._build_data()
+        if self.on_change:
+            self.on_change(self._data)
+
+    @staticmethod
+    def _set_widgets_enabled(widgets, enabled: bool):
+        """Enable or disable all child widgets inside the given container widgets."""
+        state = tk.NORMAL if enabled else tk.DISABLED
+        for widget in widgets:
+            for child in widget.winfo_children():
+                try:
+                    child.config(state=state)
+                except tk.TclError:
+                    pass
 
     @property
     def on_change(self):

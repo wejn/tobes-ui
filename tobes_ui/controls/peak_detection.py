@@ -61,17 +61,10 @@ class PeakDetectionControl(ControlPanel):  # pylint: disable=too-many-ancestors
 
         self.columnconfigure(0, weight=1)
 
-        self._suppress_on_change = False
-        self._change_cb()  # Set initial state & trigger first callback
-
-    def _change_cb(self, *_args):
-        """Callback for when any control value changes."""
-        if self._suppress_on_change:
-            return
-        if self.on_change:
-            self._data = {
-                'prominence': self._prominence_spinbox.get(),
-                'distance': self._distance_spinbox.get(),
-                'window_length': self._window_length_spinbox.get()
-            }
-            self.on_change(self._data)
+    def _build_data(self):
+        """Read current widget values into a state dict."""
+        return {
+            'prominence': self._prominence_spinbox.get(),
+            'distance': self._distance_spinbox.get(),
+            'window_length': self._window_length_spinbox.get(),
+        }

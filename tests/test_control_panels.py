@@ -1,0 +1,294 @@
+"""Tests for ControlPanel subclasses' initialization and change-callback semantics."""
+
+import tkinter as tk
+
+import pytest
+
+from tobes_ui.calibration.x_axis_control import XAxisControl
+from tobes_ui.common import AttrDict
+from tobes_ui.controls.axis_control import AxisControl
+from tobes_ui.controls.capture import CaptureControl
+from tobes_ui.controls.display import DisplayControl
+from tobes_ui.controls.integration import IntegrationControl
+from tobes_ui.controls.peak_detection import PeakDetectionControl
+from tobes_ui.controls.reference_match import ReferenceMatchControl
+from tobes_ui.controls.sampling import SamplingControl
+from tobes_ui.controls.smoothing import SmoothingControl
+from tobes_ui.controls.strong_lines import StrongLinesControl
+from tobes_ui.graph_options import GraphOptionsPanel
+from tobes_ui.graphs import XYGraph
+from tobes_ui.new_plot import PlotGUI
+from tobes_ui.spectrometer import ExposureMode
+from tobes_ui.types import RefreshType
+
+# pylint: disable=missing-function-docstring,missing-class-docstring,protected-access
+
+
+@pytest.fixture(name='tk_root')
+def _tk_root_fixture():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tk display unavailable: {exc}")
+    root.withdraw()
+    yield root
+    root.destroy()
+
+
+ALL_CONTROL_PANELS = [
+    (AxisControl, {'show_vis': True, 'allow_float': False, 'absolute_limits': (0, 10000)}),
+    (CaptureControl, {}),
+    (DisplayControl, {}),
+    (IntegrationControl, {}),
+    (PeakDetectionControl, {}),
+    (ReferenceMatchControl, {}),
+    (SamplingControl, {}),
+    (SmoothingControl, {}),
+    (StrongLinesControl, {}),
+    (XAxisControl, {}),
+]
+
+
+@pytest.mark.parametrize('ctrl_cls,kwargs', ALL_CONTROL_PANELS)
+def test_control_panel_does_not_fire_on_change_during_init(tk_root, ctrl_cls, kwargs):
+    events = []
+    ctrl = ctrl_cls(tk_root, on_change=events.append, **kwargs)
+    assert not events
+    assert isinstance(ctrl.controls_state, dict)
+
+
+def test_axis_control_init_state_and_user_change(tk_root):
+    events = []
+    ctrl = AxisControl(
+        tk_root,
+        data={'mode': 'auto', 'min': 400, 'max': 700},
+        show_vis=True,
+        allow_float=False,
+        absolute_limits=(0, 10000),
+        on_change=events.append,
+    )
+    assert not events
+    assert ctrl.controls_state == {'mode': 'auto', 'min': 400, 'max': 700}
+    # Spinboxes start disabled in auto mode
+    assert str(ctrl._fixed_min_spinbox.spinbox().cget('state')) == 'disabled'
+
+    # Switching to fixed enables spinboxes and fires on_change once
+    ctrl._mode.set('fixed')
+    assert str(ctrl._fixed_min_spinbox.spinbox().cget('state')) == 'normal'
+    assert events == [{'mode': 'fixed', 'min': 400, 'max': 700}]
+    assert ctrl.controls_state == {'mode': 'fixed', 'min': 400, 'max': 700}
+
+    # Updating spinbox with on_change=None still keeps controls_state synced
+    ctrl.on_change = None
+    ctrl._fixed_min_spinbox.set(450)
+    assert ctrl.controls_state == {'mode': 'fixed', 'min': 450, 'max': 700}
+
+
+def test_integration_control_init_state_and_user_change(tk_root):
+    events = []
+    ctrl = IntegrationControl(
+        tk_root,
+        data={'mode': 'auto', 'min': 5, 'max': 500},
+        disabled_minmax=False,
+        on_change=events.append,
+    )
+    assert not events
+    assert ctrl.controls_state == {'mode': 'auto', 'min': 5, 'max': 500}
+    assert str(ctrl._auto_min_spinbox.spinbox().cget('state')) == 'normal'
+    assert str(ctrl._manual_value_spinbox.spinbox().cget('state')) == 'disabled'
+
+    # User switches to manual mode
+    ctrl._mode.set('manual')
+    assert str(ctrl._auto_min_spinbox.spinbox().cget('state')) == 'disabled'
+    assert str(ctrl._manual_value_spinbox.spinbox().cget('state')) == 'normal'
+    assert events == [{'mode': 'manual', 'value': IntegrationControl.INITIAL_MANUAL}]
+
+    # With on_change=None, controls_state still tracks edits
+    ctrl.on_change = None
+    ctrl._manual_value_spinbox.set(250)
+    assert ctrl.controls_state == {'mode': 'manual', 'value': 250}
+
+
+def test_display_capture_sampling_and_smoothing_controls_sync(tk_root):
+    # DisplayControl
+    events = []
+    disp = DisplayControl(tk_root, data={'raw_data': True}, on_change=events.append)
+    assert not events
+    assert disp.controls_state == {'raw_data': True}
+    disp._raw_data.set(False)
+    disp._change_cb()
+    assert events == [{'raw_data': False}]
+    disp.on_change = None
+    disp._raw_data.set(True)
+    disp._change_cb()
+    assert disp.controls_state == {'raw_data': True}
+
+    # CaptureControl
+    events.clear()
+    cap = CaptureControl(
+        tk_root,
+        data={'correct_dark_counts': True, 'correct_nonlinearity': False, 'max_fps': 2.0},
+        on_change=events.append,
+    )
+    assert not events
+    assert cap.controls_state == {
+        'correct_dark_counts': True,
+        'correct_nonlinearity': False,
+        'max_fps': 2.0,
+    }
+    cap._max_fps_spinbox.set(5.0)
+    assert events[-1]['max_fps'] == pytest.approx(5.0)
+
+    # SamplingControl & SmoothingControl
+    events.clear()
+    samp = SamplingControl(tk_root, on_change=events.append)
+    assert not events
+    assert samp.controls_state == {'mode': 'avg', 'samples': 1}
+    samp._mode.set('max')
+    assert events == [{'mode': 'max', 'samples': 1}]
+
+    events.clear()
+    smooth = SmoothingControl(tk_root, on_change=events.append)
+    assert not events
+    assert smooth.controls_state == {'mode': 'boxcar', 'width': 0}
+    smooth._width_spinbox.set(3)
+    assert events == [{'mode': 'boxcar', 'width': 3}]
+
+
+def test_calibration_and_strong_lines_controls_sync(tk_root):
+    # PeakDetectionControl & ReferenceMatchControl
+    events = []
+    peak = PeakDetectionControl(tk_root, on_change=events.append)
+    assert not events
+    assert peak.controls_state == {'prominence': 50, 'distance': 15, 'window_length': 20}
+    peak._distance_spinbox.set(25)
+    assert events == [{'prominence': 50, 'distance': 25, 'window_length': 20}]
+
+    events.clear()
+    ref = ReferenceMatchControl(tk_root, on_change=events.append)
+    assert not events
+    assert ref.controls_state == {'delta_plus': 3.0, 'delta_minus': 3.0}
+    ref._delta_plus_spinbox.set(4.5)
+    assert events == [{'delta_plus': 4.5, 'delta_minus': 3.0}]
+
+    # Calibration XAxisControl
+    events.clear()
+    xaxis = XAxisControl(tk_root, on_change=events.append)
+    assert not events
+    assert xaxis.controls_state == {'mode': 'init'}
+    assert str(xaxis._fixed_min_spinbox.spinbox().cget('state')) == 'disabled'
+    xaxis._mode.set('fixed')
+    assert str(xaxis._fixed_min_spinbox.spinbox().cget('state')) == 'normal'
+    assert events[-1]['mode'] == 'fixed'
+
+    # StrongLinesControl preserves on_change passed to __init__
+    events.clear()
+    strong = StrongLinesControl(tk_root, on_change=events.append)
+    assert not events
+    first_elem = next(iter(strong._vars))
+    strong._vars[first_elem].set(True)
+    strong._change_cb(first_elem)
+    assert len(events) == 1
+    assert first_elem in events[0]
+
+
+def test_graph_options_panel_with_real_controls_does_not_emit_on_init(tk_root):
+    events = []
+    panel = GraphOptionsPanel(
+        parent=tk_root,
+        specs=XYGraph.OPTION_PANELS,
+        initial_options=XYGraph.default_options(),
+        on_change=lambda k, v: events.append((k, v)),
+        lim_fetchers={'xlim': lambda: (380, 780), 'ylim': lambda: (0.0, 100.0)},
+    )
+    assert not events
+
+    # Post-init change propagates cleanly
+    panel._controls['display']._raw_data.set(True)
+    panel._controls['display']._change_cb()
+    assert events == [('display', {'raw_data': True})]
+    panel.destroy()
+
+
+def test_initial_integration_config_reads_spectrometer_auto_bounds():
+    class _FakeSM:
+        def __init__(self, props):
+            self._props = dict(props)
+
+        def properties(self):
+            return dict(self._props)
+
+        def property_get(self, name):
+            return self._props[name]
+
+    gui = PlotGUI.__new__(PlotGUI)
+
+    # 1. Auto mode with unset auto min/max -> preserves None on spectrometer, no min/max injected
+    gui._spectrometer = _FakeSM({
+        'exposure_mode': ExposureMode.AUTOMATIC,
+        'exposure_time': 100000,
+        'auto_min_exposure_time': None,
+        'auto_max_exposure_time': None,
+    })
+    cfg, disabled = gui._initial_integration_config()
+    assert cfg == {'mode': 'auto'}
+    assert disabled is False
+
+    # 2. Auto mode with configured auto min/max -> converted from us to ms
+    gui._spectrometer = _FakeSM({
+        'exposure_mode': ExposureMode.AUTOMATIC,
+        'exposure_time': 100000,
+        'auto_min_exposure_time': 5000,
+        'auto_max_exposure_time': 250000,
+    })
+    cfg, disabled = gui._initial_integration_config()
+    assert cfg == {'mode': 'auto', 'min': 5, 'max': 250}
+    assert disabled is False
+
+    # 3. Manual mode without auto min/max support -> disabled_minmax=True
+    gui._spectrometer = _FakeSM({
+        'exposure_mode': ExposureMode.MANUAL,
+        'exposure_time': 75000,
+    })
+    cfg, disabled = gui._initial_integration_config()
+    assert cfg == {'mode': 'manual', 'value': 75.0}
+    assert disabled is True
+
+
+def test_setup_capture_options_frame_does_not_overwrite_spectrometer_properties(tk_root):
+    class _SpySM:
+        def __init__(self):
+            self._props = {
+                'exposure_mode': ExposureMode.AUTOMATIC,
+                'exposure_time': 100000,
+                'auto_min_exposure_time': None,
+                'auto_max_exposure_time': None,
+                'max_fps': 0.8,
+                'correct_dark_counts': True,
+                'correct_nonlinearity': False,
+            }
+            self.set_many_calls = []
+
+        def properties(self):
+            return dict(self._props)
+
+        def property_get(self, name):
+            return self._props[name]
+
+        def property_getdef(self, name, default):
+            return self._props.get(name, default)
+
+        def properties_set_many(self, updates):
+            self.set_many_calls.append(dict(updates))
+            self._props.update(updates)
+
+    gui = PlotGUI.__new__(PlotGUI)
+    gui._spectrometer = _SpySM()
+    gui._refresh_type = RefreshType.NONE
+    gui._ui_elements = AttrDict()
+
+    frame = gui._setup_capture_options_frame(tk_root)
+    assert not gui._spectrometer.set_many_calls
+    assert gui._spectrometer.property_get('auto_min_exposure_time') is None
+    assert gui._spectrometer.property_get('auto_max_exposure_time') is None
+    frame.destroy()

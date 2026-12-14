@@ -19,12 +19,11 @@ class StrongLinesControl(ControlPanel):
         return {}
 
     def __init__(self, parent, max_cols=5, on_change=None, **kwargs):
-        self.on_change = on_change
         self._max_cols = max(1, max_cols)
         self._vars = {}
         self._checkboxes = {}
 
-        super().__init__(parent, text='Strong lines', **kwargs)
+        super().__init__(parent, text='Strong lines', on_change=on_change, **kwargs)
 
     def _setup_gui(self):
         self._all_checkboxes = ttk.Frame(self)
@@ -70,10 +69,11 @@ class StrongLinesControl(ControlPanel):
         self._io2_cbox.grid(row=4, column=1, sticky="e", padx=(0,5))
         ToolTip(self._io2_cbox, "Show lines related to second level of ionization")
 
-
-
-    def _change_cb(self, element=None):
+    def _change_cb(self, *args):
         """Change callback, for individual elements (or all when None)."""
+        if self._suppress_on_change:
+            return
+        element = args[0] if args else None
         min_int = self._intensity.get()
         pers_only = self._persistent_only.get()
         def sl_find(elem):
@@ -86,7 +86,7 @@ class StrongLinesControl(ControlPanel):
             if self._vars[element].get():
                 self._data[element] = sl_find(element)
             else:
-                self._data.pop(element)
+                self._data.pop(element, None)
         else:
             self._data = {k: sl_find(k) for k, v in self._vars.items() if v.get()}
 

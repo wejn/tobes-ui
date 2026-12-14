@@ -63,9 +63,6 @@ class _StubControl:
         self.on_change = on_change
         self.kwargs = kwargs
         self.grid_calls = []
-        # Mimic AxisControl emitting initial state during __init__
-        if self.on_change is not None:
-            self.on_change(dict(data))
 
     def grid(self, **kwargs):
         self.grid_calls.append(kwargs)
@@ -322,7 +319,7 @@ def test_options_panel_suppresses_startup_emit_and_forwards_changes(monkeypatch)
         lim_fetchers={'xlim': xlim_fn},
     )
 
-    # Startup emission from _StubControl.__init__ must be suppressed
+    # Construction must not emit spurious startup events
     assert not events
     assert not labels_created
 

@@ -105,41 +105,35 @@ class GraphOptionsPanel:  # pylint: disable=too-few-public-methods
         self._frame = tk.Frame(parent)
         self._frame.grid(row=0, column=0, sticky='nsew')
         self._on_change = on_change
-        self._initializing = True
         self._controls: dict[str, Any] = {}
 
         fetchers = lim_fetchers or {}
-        try:
-            if not specs:
-                self._frame.grid_columnconfigure(0, weight=1)
-                self._frame.grid_rowconfigure(0, weight=1)
-                ttk.Label(self._frame, text=empty_text).grid(
-                    row=0, column=0, sticky='ew', padx=2
+        if not specs:
+            self._frame.grid_columnconfigure(0, weight=1)
+            self._frame.grid_rowconfigure(0, weight=1)
+            ttk.Label(self._frame, text=empty_text).grid(
+                row=0, column=0, sticky='ew', padx=2
+            )
+        else:
+            for col, spec in enumerate(specs):
+                ctrl_kwargs = dict(spec.kwargs)
+                if spec.lim_fetcher is not None and spec.lim_fetcher in fetchers:
+                    ctrl_kwargs['lim_fetcher'] = fetchers[spec.lim_fetcher]
+                data = copy.deepcopy(
+                    dict(initial_options.get(spec.key, spec.default_data))
                 )
-            else:
-                for col, spec in enumerate(specs):
-                    ctrl_kwargs = dict(spec.kwargs)
-                    if spec.lim_fetcher is not None and spec.lim_fetcher in fetchers:
-                        ctrl_kwargs['lim_fetcher'] = fetchers[spec.lim_fetcher]
-                    data = copy.deepcopy(
-                        dict(initial_options.get(spec.key, spec.default_data))
-                    )
-                    control = spec.control_cls(
-                        parent=self._frame,
-                        text=spec.title,
-                        data=data,
-                        on_change=self._make_handler(spec.key),
-                        **ctrl_kwargs,
-                    )
-                    control.grid(row=0, column=col)
-                    self._controls[spec.key] = control
-        finally:
-            self._initializing = False
+                control = spec.control_cls(
+                    parent=self._frame,
+                    text=spec.title,
+                    data=data,
+                    on_change=self._make_handler(spec.key),
+                    **ctrl_kwargs,
+                )
+                control.grid(row=0, column=col)
+                self._controls[spec.key] = control
 
     def _make_handler(self, key: str) -> Callable[[dict[str, Any]], None]:
         def _handle(value: dict[str, Any]) -> None:
-            if self._initializing:
-                return
             if self._on_change is not None:
                 self._on_change(key, value)
         return _handle

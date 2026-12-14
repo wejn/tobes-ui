@@ -205,6 +205,32 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
         self._root.destroy()
 
 
+    def _initial_integration_config(self) -> tuple[dict, bool]:
+        """Build initial IntegrationControl data and disabled_minmax flag from spectrometer."""
+        sm = self._spectrometer
+        if sm.property_get('exposure_mode') == ExposureMode.MANUAL:
+            initial_ic = {
+                'mode': 'manual',
+                'value': sm.property_get('exposure_time') / 1000,
+            }
+        else:
+            initial_ic = {
+                'mode': 'auto',
+            }
+        smp = sm.properties()
+        disabled_minmax = True
+        if 'auto_max_exposure_time' in smp and 'auto_min_exposure_time' in smp:
+            disabled_minmax = False
+            if smp['auto_min_exposure_time'] is not None:
+                initial_ic['min'] = min(
+                    65535, max(1, round(smp['auto_min_exposure_time'] / 1000))
+                )
+            if smp['auto_max_exposure_time'] is not None:
+                initial_ic['max'] = min(
+                    65535, max(1, round(smp['auto_max_exposure_time'] / 1000))
+                )
+        return initial_ic, disabled_minmax
+
     def _apply_integration_ctrl(self, data):
         """Applies integration control data to spectrometer"""
         LOGGER.debug(data)
