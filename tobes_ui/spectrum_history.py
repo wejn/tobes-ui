@@ -32,7 +32,15 @@ class SpectrumHistory:
 
     _REPR_LIMIT = 10
 
-    __slots__ = ("_entries", "_max_size", "_current", "_hint", "_on_evict", "_reject")
+    __slots__ = (
+        "_entries",
+        "_by_uid",
+        "_max_size",
+        "_current",
+        "_hint",
+        "_on_evict",
+        "_reject",
+    )
 
     def __init__(
         self,
@@ -45,6 +53,7 @@ class SpectrumHistory:
         if overflow not in ("grow", "reject"):
             raise ValueError("overflow must be 'grow' or 'reject'")
         self._entries: list[CapturedSpectrum] = []
+        self._by_uid: dict[int, CapturedSpectrum] = {}
         self._max_size = max_size
         self._current = -1
         # Invariant: every entry at index < _hint is locked.
@@ -104,6 +113,20 @@ class SpectrumHistory:
         if predicate is None:
             return list(enumerate(self._entries))
         return [(i, e) for i, e in enumerate(self._entries) if predicate(e)]
+
+    def get_by_uid(self, uid: int) -> CapturedSpectrum | None:
+        """Return entry with given uid, or None if not present. O(1)."""
+        return self._by_uid.get(uid)
+
+    def index_of_uid(self, uid: int) -> int | None:
+        """Return current index of entry with given uid, or None if not present."""
+        entry = self._by_uid.get(uid)
+        if entry is None:
+            return None
+        for i, item in enumerate(self._entries):
+            if item.uid == uid:
+                return i
+        return None  # pragma: no cover
 
     # ---- configuration ------------------------------------------------------
 
@@ -168,6 +191,7 @@ class SpectrumHistory:
                 f"history full ({self._max_size}) and all entries are locked"
             )
         self._entries.append(entry)
+        self._by_uid[entry.uid] = entry
         if select or self._current < 0:
             self._current = len(self._entries) - 1
         self._trim()
@@ -204,6 +228,7 @@ class SpectrumHistory:
 
     def _remove_at(self, index: int) -> CapturedSpectrum:
         removed = self._entries.pop(index)
+        self._by_uid.pop(removed.uid, None)
         if index < self._current:
             self._current -= 1
         elif index == self._current:

@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from tobes_ui.captured_spectrum import CapturedSpectrum
+from tobes_ui.captured_spectrum import CapturedSpectrum, LiveCapturedSpectrum
 from tobes_ui.spectrum_history import HistoryFullError, SpectrumHistory
 
 # pylint: disable=missing-function-docstring
@@ -549,3 +549,51 @@ def test_matches_reference_model(seed: int):
         assert all(a is b for a, b in zip(h, ref.e))
         assert h.current_index == ref.cur
         assert (h.current_index == -1) == (len(h) == 0)
+        for idx, entry in enumerate(ref.e):
+            assert h.get_by_uid(entry.uid) is entry
+            assert h.index_of_uid(entry.uid) == idx
+
+
+# ---- uid & lookup -----------------------------------------------------------
+
+
+def test_captured_spectrum_uid_is_monotonic_and_unique():
+    c1 = CapturedSpectrum()
+    c2 = CapturedSpectrum(file_name="x.json", visible=True)
+    live = LiveCapturedSpectrum(locked=True, visible=False, spectrum_callable=lambda: None)
+    c3 = CapturedSpectrum()
+
+    assert isinstance(c1.uid, int)
+    assert isinstance(live.uid, int)
+    assert c1.uid < c2.uid < live.uid < c3.uid
+    assert live.live is True
+    assert c1.live is False
+
+
+def test_history_uid_lookup_across_add_remove_and_evict():
+    h = SpectrumHistory(2)
+    a, b, c = make("a"), make("b"), make("c")
+    assert h.get_by_uid(a.uid) is None
+    assert h.index_of_uid(a.uid) is None
+
+    h.add(a)
+    h.add(b)
+    assert h.get_by_uid(a.uid) is a
+    assert h.get_by_uid(b.uid) is b
+    assert h.index_of_uid(a.uid) == 0
+    assert h.index_of_uid(b.uid) == 1
+
+    # Adding c evicts a
+    h.add(c)
+    assert h.get_by_uid(a.uid) is None
+    assert h.index_of_uid(a.uid) is None
+    assert h.get_by_uid(b.uid) is b
+    assert h.index_of_uid(b.uid) == 0
+    assert h.index_of_uid(c.uid) == 1
+
+    # Removing b updates c's index
+    h.remove(0)
+    assert h.get_by_uid(b.uid) is None
+    assert h.index_of_uid(b.uid) is None
+    assert h.get_by_uid(c.uid) is c
+    assert h.index_of_uid(c.uid) == 0

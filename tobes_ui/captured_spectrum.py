@@ -1,8 +1,17 @@
 """CapturedSpectrum entries for history panel."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import itertools
 
 from .spectrometer import Spectrum
+
+_UID_COUNTER = itertools.count(1)
+
+
+def _next_uid() -> int:
+    """Return the next monotonic positive integer UID."""
+    return next(_UID_COUNTER)
+
 
 @dataclass
 class CapturedSpectrum:
@@ -12,6 +21,7 @@ class CapturedSpectrum:
     dirty: bool = False  # has unsaved changes to the spectrum (e.g. name change)
     visible: bool = False  # visible on a graph
     locked: bool = False  # locked in history (not auto-deleted)
+    uid: int = field(default_factory=_next_uid, init=False)
 
     @property
     def live(self):
