@@ -1,0 +1,613 @@
+"""Headless unit tests for PlotState."""
+
+import pytest
+
+from tobes_ui.plot_state import PlotState
+from tests.test_graph_options import make_spectrum
+
+# pylint: disable=missing-function-docstring
+
+
+def _spec(name: str, peak: float = 100.0):
+    return make_spectrum({450: peak * 0.5, 550: peak, 650: peak * 0.2}, name=name)
+
+
+# ---- initial state & queries ------------------------------------------------
+
+
+def test_empty_initial_state():
+    state = PlotState(history_size=5)
+    assert len(state.history) == 0
+    assert state.current is None
+    assert state.current_spectrum is None
+    assert state.is_live_current is False
+    assert state.has_live is False
+    assert state.live_registered is False
+    assert state.auto_capture is True
+    assert state.history_label == 'none (-)/0'
+    assert state.additional_visible_items() == []
+    assert state.get_item(state.live_item.uid) is None
+    assert state.get_item(999999) is None
+
+
+def test_resolve_uids_variants():
+    state = PlotState(history_size=5)
+    assert state.resolve_uids('current') == []
+    assert state.resolve_uids('all', allow_all=True) == []
+    assert state.resolve_uids('unknown') == []
+
+    state.add_loaded_many([('json:a.json', _spec('a')), ('json:b.json', _spec('b'))])
+    a, b = state.history[0], state.history[1]
+
+    assert state.resolve_uids('current') == [b.uid]
+    assert state.resolve_uids('all') == []
+    assert state.resolve_uids('all', allow_all=True) == [a.uid, b.uid]
+    assert state.resolve_uids(a.uid) == [a.uid]
+    assert state.resolve_uids((a.uid, b.uid)) == [a.uid, b.uid]
+
+    # When current is live, allow_current_live controls inclusion
+    state.auto_capture = False
+    state.record_live(_spec('live'))
+    assert state.is_live_current is True
+    assert state.resolve_uids('current', allow_current_live=False) == []
+    assert state.resolve_uids('current', allow_current_live=True) == [state.live_item.uid]
+    assert state.resolve_uids('all', allow_all=True) == [a.uid, b.uid]
+
+
+# ---- add_loaded / add_loaded_many -------------------------------------------
+
+
+def test_add_loaded_many_empty_is_noop():
+    state = PlotState(history_size=5)
+    delta = state.add_loaded_many([])
+    assert delta.ok is True
+    assert not delta.added
+    assert not delta.removed
+    assert delta.current_changed is False
+    assert delta.redraw is False
+
+
+def test_add_loaded_many_selects_last_and_tracks_delta():
+    state = PlotState(history_size=5)
+    s1, s2 = _spec('s1'), _spec('s2')
+    delta = state.add_loaded_many([('json:s1.json', s1), ('json:s2.json', s2)])
+
+    assert len(state.history) == 2
+    h1, h2 = state.history[0], state.history[1]
+    assert delta.added == (h1, h2)
+    assert not delta.removed
+    assert delta.current_changed is True
+    assert delta.redraw is True
+    assert state.current is h2
+    assert state.current_spectrum is s2
+    assert h1.locked is True and h1.visible is True and h1.dirty is False
+    assert state.history_label == 'hist 2/2'
+
+
+def test_add_loaded_evicts_active_unlocked_entry_cleanly():
+    state = PlotState(history_size=1)
+    d1 = state.add_loaded(None, _spec('old'), dirty=True, locked=False)
+    old = d1.added[0]
+    assert state.current is old
+
+    # Adding a new item with select=False still evicts old and updates current
+    d2 = state.add_loaded('json:new.json', _spec('new'), select=False, locked=True)
+    new = d2.added[0]
+    assert d2.removed == (old,)
+    assert d2.added == (new,)
+    assert d2.current_changed is True
+    assert d2.redraw is True
+    assert state.current is new
+    assert state.history.current_index == 0
+    assert state.get_item(old.uid) is None
+    assert state.get_item(new.uid) is new
+
+
+def test_add_loaded_many_drops_items_evicted_within_same_batch():
+    state = PlotState(history_size=2)
+    items = [(f'json:s{i}.json', _spec(f's{i}')) for i in range(4)]
+    delta = state.add_loaded_many(items, locked=False)
+
+    assert len(state.history) == 2
+    assert [e.spectrum.name for e in state.history] == ['s2', 's3']
+    assert delta.added == (state.history[0], state.history[1])
+    assert not delta.removed
+    assert state.current is state.history[1]
+
+
+# ---- live capture, set_live_spectrum, snapshot ------------------------------
+
+
+def test_record_live_auto_capture_on_vs_off():
+    state = PlotState(history_size=2, auto_capture=True)
+    s1, s2, s3 = _spec('s1'), _spec('s2'), _spec('s3')
+
+    # Frame 1 with auto_capture=True registers live row and adds unlocked dirty history entry
+    d1 = state.record_live(s1)
+    assert d1.live_added is True
+    assert len(d1.added) == 1
+    assert not d1.removed
+    assert not d1.updated
+    assert d1.current_changed is True
+    assert d1.redraw is True
+    assert state.live_registered is True
+    assert state.has_live is True
+    assert state.live_item.dirty is False
+    assert state.live_item.visible is False
+    assert state.current is d1.added[0]
+    assert state.current.dirty is True
+    assert state.current.locked is False
+    assert state.history_label == 'hist 1/1+L'
+
+    # Frame 2 with auto_capture=True does not re-add live row
+    d2 = state.record_live(s2)
+    assert d2.live_added is False
+    assert len(d2.added) == 1
+    assert not d2.updated
+    assert state.current is d2.added[0]
+    assert state.history_label == 'hist 2/2+L'
+
+    # Frame 3 with auto_capture=True evicts frame 1
+    first_item = d1.added[0]
+    d3 = state.record_live(s3)
+    assert d3.removed == (first_item,)
+    assert len(state.history) == 2
+    assert state.current is d3.added[0]
+
+    # Turn auto_capture off -> next frame selects live, sets live dirty and visible
+    state.auto_capture = False
+    s4 = _spec('s4')
+    d4 = state.record_live(s4)
+    assert d4.live_added is False
+    assert not d4.added
+    assert not d4.removed
+    assert d4.updated == (state.live_item,)
+    assert d4.current_changed is True
+    assert d4.redraw is True
+    assert state.is_live_current is True
+    assert state.live_item.dirty is True
+    assert state.live_item.visible is True
+    assert state.current_spectrum is s4
+    assert state.history_label == 'live (-)/2'
+
+    # Turning auto_capture back on clears live dirty and reports live_item in updated
+    state.auto_capture = True
+    d5 = state.record_live(_spec('s5'))
+    assert state.live_item.dirty is False
+    assert state.live_item in d5.updated
+    assert state.current is d5.added[0]
+
+
+def test_record_live_first_frame_with_auto_capture_off():
+    state = PlotState(history_size=5, auto_capture=False)
+    s1 = _spec('s1')
+    d1 = state.record_live(s1)
+
+    assert d1.live_added is True
+    assert not d1.added
+    assert not d1.updated  # add_item already reads dirty=True, visible=True
+    assert d1.current_changed is True
+    assert d1.redraw is True
+    assert state.is_live_current is True
+    assert state.live_item.dirty is True
+    assert state.live_item.visible is True
+    assert state.history_label == 'live (-)/0'
+
+
+def test_set_live_spectrum_redraw_conditions():
+    state = PlotState(history_size=5, auto_capture=True)
+    state.record_live(_spec('s1'))
+    # Currently viewing history item, live is hidden -> no redraw
+    d_hidden = state.set_live_spectrum(_spec('s1_smooth'))
+    assert d_hidden.redraw is False
+
+    # Make live visible overlay while viewing history -> redraw
+    state.set_visibility(state.live_item.uid, 'set')
+    d_overlay = state.set_live_spectrum(_spec('s1_smooth2'))
+    assert d_overlay.redraw is True
+
+    # Switch to live -> redraw
+    state.show_live()
+    d_live = state.set_live_spectrum(_spec('s1_smooth3'))
+    assert d_live.redraw is True
+
+    # Clearing live spectrum to None
+    d_none = state.set_live_spectrum(None)
+    assert d_none.redraw is True
+    assert state.has_live is False
+
+
+def test_snapshot_live_semantics_and_active_eviction():
+    state = PlotState(history_size=2, auto_capture=True)
+    assert state.snapshot_live().reason == 'auto_capture_on'
+
+    state.auto_capture = False
+    assert state.snapshot_live().reason == 'no_live'
+
+    # Record live spectrum (dirty=True)
+    s_live = _spec('live')
+    state.record_live(s_live)
+    assert state.live_item.dirty is True
+
+    # Snapshot adds to history, keeps live current, clears live dirty
+    d_snap = state.snapshot_live()
+    assert d_snap.ok is True
+    assert len(d_snap.added) == 1
+    snap1 = d_snap.added[0]
+    assert snap1.spectrum is s_live
+    assert snap1.dirty is True
+    assert snap1.locked is False
+    assert snap1.visible is True
+    assert state.is_live_current is True
+    assert state.live_item.dirty is False
+    assert d_snap.updated == (state.live_item,)
+    assert d_snap.current_changed is False
+    assert d_snap.redraw is True
+
+    # Add a second snapshot, select the oldest unlocked entry (snap1), then snapshot again ->
+    # snap1 is evicted while active, and current moves cleanly to snap2
+    d_snap2 = state.snapshot_live()
+    snap2 = d_snap2.added[0]
+    assert not d_snap2.updated  # live was already clean
+
+    state.select_uid(snap1.uid)
+    assert state.current is snap1
+
+    d_snap3 = state.snapshot_live()
+    snap3 = d_snap3.added[0]
+    assert d_snap3.removed == (snap1,)
+    assert d_snap3.added == (snap3,)
+    assert d_snap3.current_changed is True
+    assert d_snap3.redraw is True
+    assert state.current is snap2
+
+
+# ---- selection & navigation -------------------------------------------------
+
+
+def test_show_live_and_select_uid():
+    state = PlotState(history_size=5)
+    assert state.show_live().reason == 'no_live'
+    assert state.select_uid(state.live_item.uid).reason == 'no_live'
+    assert state.select_uid(123456).reason == 'not_found'
+
+    state.add_loaded_many([('json:a.json', _spec('a')), ('json:b.json', _spec('b'))])
+    a, b = state.history[0], state.history[1]
+
+    # Hide a, then select a -> auto-enables a.visible
+    state.set_visibility(a.uid, 'unset')
+    assert a.visible is False
+
+    d_sel = state.select_uid(a.uid)
+    assert d_sel.ok is True
+    assert d_sel.current_changed is True
+    assert d_sel.redraw is True
+    assert d_sel.updated == (a,)
+    assert a.visible is True
+    assert state.current is a
+
+    # Selecting already-current visible item is a clean no-op
+    d_same = state.select_uid(a.uid)
+    assert d_same.current_changed is False
+    assert d_same.redraw is False
+
+    # Record live with auto_capture=True (live starts hidden), then select live by UID
+    state.record_live(_spec('live'))
+    assert state.live_item.visible is False
+    d_live = state.select_uid(state.live_item.uid)
+    assert d_live.current_changed is True
+    assert d_live.redraw is True
+    assert d_live.updated == (state.live_item,)
+    assert state.is_live_current is True
+    assert state.live_item.visible is True
+    assert b.uid in [e.uid for e in state.history]
+
+
+def test_move_history_skips_hidden_and_handles_live_and_bounds():
+    state = PlotState(history_size=10)
+    assert state.move_history().reason == 'no_move'
+    assert state.move_history(relative=1).redraw is False
+
+    state.add_loaded_many([
+        ('json:0.json', _spec('0')),
+        ('json:1.json', _spec('1')),
+        ('json:2.json', _spec('2')),
+        ('json:3.json', _spec('3')),
+    ])
+    h0, h1, h2, h3 = state.history[0], state.history[1], state.history[2], state.history[3]
+    assert state.current is h3
+
+    # Hide h1 and h2
+    state.set_visibility([h1.uid, h2.uid], 'unset')
+
+    # Moving back from h3 skips h2, h1 -> lands on h0
+    d_back = state.move_history(relative=-1)
+    assert d_back.current_changed is True
+    assert d_back.redraw is True
+    assert state.current is h0
+
+    # Moving back past start is OOB no-op
+    d_oob = state.move_history(relative=-1)
+    assert d_oob.current_changed is False
+    assert d_oob.redraw is False
+    assert state.current is h0
+
+    # Moving forward from h0 skips h1, h2 -> lands on h3
+    d_fwd = state.move_history(relative=1)
+    assert d_fwd.current_changed is True
+    assert state.current is h3
+
+    # Absolute start (0) -> h0; absolute end (-1) -> h3
+    state.move_history(absolute=0)
+    assert state.current is h0
+    state.move_history(absolute=-1)
+    assert state.current is h3
+
+    # Relative move while viewing live returns to history.current_index (h3)
+    state.set_live_spectrum(_spec('live'))
+    state.show_live()
+    assert state.is_live_current is True
+    d_from_live = state.move_history(relative=-1)
+    assert d_from_live.current_changed is True
+    assert state.current is h3
+
+
+def test_move_history_all_hidden_falls_back_to_live_or_none():
+    state = PlotState(history_size=5)
+    state.add_loaded('json:a.json', _spec('a'))
+    state.history[0].visible = False  # force all history hidden
+
+    # No live -> falls back to None
+    d1 = state.move_history(absolute=0)
+    assert d1.current_changed is True
+    assert state.current is None
+
+    # With live -> falls back to live (auto-enabling visible)
+    state.set_live_spectrum(_spec('live'))
+    state.live_item.visible = False
+    d2 = state.move_history(absolute=0)
+    assert d2.current_changed is True
+    assert state.is_live_current is True
+    assert state.live_item.visible is True
+
+
+# ---- visibility & locking ---------------------------------------------------
+
+
+def test_set_visibility_never_hides_current_and_handles_live():
+    state = PlotState(history_size=5)
+    state.add_loaded_many([('json:a.json', _spec('a')), ('json:b.json', _spec('b'))])
+    a, b = state.history[0], state.history[1]
+    state.set_live_spectrum(_spec('live'))
+
+    # Current is b: unsetting all hides a and leaves b untouched
+    d1 = state.set_visibility([a.uid, b.uid, state.live_item.uid], mode='unset')
+    assert a.visible is False
+    assert b.visible is True
+    assert state.live_item.visible is False
+    assert d1.updated == (a,)
+    assert d1.redraw is True
+
+    # Toggling live while viewing b turns live visible
+    d2 = state.set_visibility(state.live_item.uid, mode='toggle')
+    assert state.live_item.visible is True
+    assert d2.updated == (state.live_item,)
+    assert d2.redraw is True
+
+    # When current is live, live cannot be hidden by set_visibility
+    state.show_live()
+    d3 = state.set_visibility([state.live_item.uid, b.uid], mode='unset')
+    assert state.live_item.visible is True
+    assert b.visible is False
+    assert d3.updated == (b,)
+    assert d3.redraw is True
+
+    with pytest.raises(ValueError):
+        state.set_visibility([a.uid], mode='bogus')  # type: ignore[arg-type]
+
+
+def test_set_locked_eviction_active_and_multi_unlock():
+    state = PlotState(history_size=2)
+    # 3 locked entries -> over max_size
+    state.add_loaded_many([
+        ('json:a.json', _spec('a')),
+        ('json:b.json', _spec('b')),
+        ('json:c.json', _spec('c')),
+    ])
+    a, b, c = state.history[0], state.history[1], state.history[2]
+    state.select_uid(a.uid)
+    assert state.current is a
+
+    # Unlocking a triggers eviction of a (which was active!) -> current moves to b
+    d1 = state.set_locked([a.uid, state.live_item.uid, 999999], mode='unset')
+    assert d1.removed == (a,)
+    assert not d1.updated  # evicted items are not in updated
+    assert d1.current_changed is True
+    assert d1.redraw is True
+    assert state.current is b
+    assert state.history.entries() == [b, c]
+    assert state.live_item.locked is True
+
+    # Add two more locked entries so len=4 > max_size=2, then unlock ALL in one call
+    state.add_loaded_many([('json:d.json', _spec('d')), ('json:e.json', _spec('e'))])
+    d, e = state.history[2], state.history[3]
+    state.select_uid(e.uid)
+
+    d_all = state.set_locked([b.uid, c.uid, d.uid, e.uid], mode='unset')
+    assert d_all.removed == (b, c)
+    assert d_all.updated == (d, e)
+    assert d_all.current_changed is False
+    assert d_all.redraw is True  # b and c were visible!
+    assert state.history.entries() == [d, e]
+    assert d.locked is False and e.locked is False
+
+    with pytest.raises(ValueError):
+        state.set_locked([d.uid], mode='bogus')  # type: ignore[arg-type]
+
+
+def test_set_locked_evicting_hidden_non_current_does_not_redraw():
+    state = PlotState(history_size=2)
+    state.add_loaded_many([
+        ('json:a.json', _spec('a')),
+        ('json:b.json', _spec('b')),
+        ('json:c.json', _spec('c')),
+    ])
+    a, b, c = state.history[0], state.history[1], state.history[2]
+    state.set_visibility(a.uid, 'unset')
+    assert state.current is c
+
+    delta = state.set_locked(a.uid, mode='unset')
+    assert delta.removed == (a,)
+    assert delta.current_changed is False
+    assert delta.redraw is False
+    assert state.history.entries() == [b, c]
+
+
+# ---- delete -----------------------------------------------------------------
+
+
+def test_delete_current_all_and_fallbacks():
+    state = PlotState(history_size=5)
+    assert state.delete('current').reason == 'nothing_to_delete'
+    assert state.delete('all').reason == 'nothing_to_delete'
+
+    state.add_loaded_many([
+        ('json:a.json', _spec('a')),
+        ('json:b.json', _spec('b')),
+        ('json:c.json', _spec('c')),
+    ])
+    a, b, c = state.history[0], state.history[1], state.history[2]
+    state.select_uid(b.uid)
+
+    # Delete current (b) in middle -> moves to next visible (c)
+    d1 = state.delete('current')
+    assert d1.ok is True
+    assert d1.removed == (b,)
+    assert d1.current_changed is True
+    assert d1.redraw is True
+    assert state.current is c
+
+    # Delete non-current hidden item (a) -> no redraw
+    state.set_visibility(a.uid, 'unset')
+    d2 = state.delete(a.uid)
+    assert d2.removed == (a,)
+    assert d2.current_changed is False
+    assert d2.redraw is False
+    assert state.current is c
+
+    # Delete last remaining item with no live -> current becomes None
+    d3 = state.delete('current')
+    assert d3.removed == (c,)
+    assert d3.current_changed is True
+    assert d3.redraw is True
+    assert state.current is None
+    assert state.history_label == 'none (-)/0'
+
+
+def test_delete_all_falls_back_to_live_and_never_deletes_live():
+    state = PlotState(history_size=5)
+    state.add_loaded_many([('json:a.json', _spec('a')), ('json:b.json', _spec('b'))])
+    state.set_live_spectrum(_spec('live'))
+    assert state.live_item.visible is False
+
+    # Delete all history -> falls back to live and enables live.visible
+    d_all = state.delete('all')
+    assert len(d_all.removed) == 2
+    assert d_all.current_changed is True
+    assert d_all.redraw is True
+    assert state.is_live_current is True
+    assert state.live_item.visible is True
+    assert d_all.updated == (state.live_item,)
+
+    # Cannot delete live via 'current' or explicit UID
+    assert state.delete('current').reason == 'nothing_to_delete'
+    assert state.delete([state.live_item.uid]).reason == 'nothing_to_delete'
+    assert state.is_live_current is True
+
+
+def test_delete_while_viewing_live_preserves_live_selection():
+    state = PlotState(history_size=5, auto_capture=False)
+    state.add_loaded_many([('json:a.json', _spec('a')), ('json:b.json', _spec('b'))])
+    a, b = state.history[0], state.history[1]
+    state.set_visibility(a.uid, 'unset')
+    state.record_live(_spec('live'))
+    assert state.is_live_current is True
+
+    # Deleting hidden history item while viewing live: no redraw
+    d1 = state.delete(a.uid)
+    assert d1.removed == (a,)
+    assert d1.current_changed is False
+    assert d1.redraw is False
+    assert state.is_live_current is True
+
+    # Deleting visible history item while viewing live: redraws
+    d2 = state.delete(b.uid)
+    assert d2.removed == (b,)
+    assert d2.current_changed is False
+    assert d2.redraw is True
+    assert state.is_live_current is True
+
+
+# ---- rename & mark_saved ----------------------------------------------------
+
+
+def test_rename_and_mark_saved():
+    state = PlotState(history_size=5)
+    state.add_loaded_many([('json:a.json', _spec('a')), ('json:b.json', _spec('b'))])
+    a, b = state.history[0], state.history[1]
+    state.set_visibility(a.uid, 'unset')
+
+    # Rename hidden item -> dirty=True, updated=(a,), redraw=False
+    d_hid = state.rename(a.uid, 'renamed_a')
+    assert d_hid.ok is True
+    assert a.spectrum.name == 'renamed_a'
+    assert a.dirty is True
+    assert d_hid.updated == (a,)
+    assert d_hid.redraw is False
+
+    # Rename visible item -> redraw=True
+    d_vis = state.rename(b.uid, 'renamed_b')
+    assert b.spectrum.name == 'renamed_b'
+    assert b.dirty is True
+    assert d_vis.updated == (b,)
+    assert d_vis.redraw is True
+
+    # Unknown UID
+    assert state.rename(999999, 'x').reason == 'not_found'
+    assert state.mark_saved(999999, 'json:x.json').reason == 'not_found'
+
+    # Mark saved clears dirty and updates file_name without redraw
+    d_save = state.mark_saved(b.uid, 'json:/tmp/b_new.json')
+    assert d_save.ok is True
+    assert b.file_name == 'json:/tmp/b_new.json'
+    assert b.dirty is False
+    assert d_save.updated == (b,)
+    assert d_save.redraw is False
+
+
+# ---- additional_visible_items (commit e999064 semantics) --------------------
+
+
+def test_additional_visible_items_includes_visible_live_and_excludes_current():
+    state = PlotState(history_size=5)
+    state.add_loaded_many([('json:h1.json', _spec('h1')), ('json:h2.json', _spec('h2'))])
+    h1, h2 = state.history[0], state.history[1]
+    state.select_uid(h1.uid)
+    state.set_live_spectrum(_spec('live'))
+
+    # 1. Hidden live is excluded
+    assert state.live_item.visible is False
+    assert state.additional_visible_items() == [h2]
+
+    # 2. Visible live with spectrum is prepended at index 0
+    state.set_visibility(state.live_item.uid, 'set')
+    assert state.additional_visible_items() == [state.live_item, h2]
+
+    # 3. Visible live with spectrum=None is excluded
+    state.set_live_spectrum(None)
+    assert state.additional_visible_items() == [h2]
+
+    # 4. When live is current, it is NOT duplicated in additional_visible_items
+    state.set_live_spectrum(_spec('live2'))
+    state.show_live()
+    assert state.additional_visible_items() == [h1, h2]
