@@ -1,0 +1,109 @@
+"""Headless unit tests for AxisControl, compute_axis_increment, and ClampedSpinbox."""
+
+# pylint: disable=missing-function-docstring,missing-class-docstring
+
+import pytest
+
+from tobes_ui.controls.axis_control import AxisControl, compute_axis_increment
+from tobes_ui.controls.common import ClampedSpinbox
+
+
+def test_compute_axis_increment_scales_across_orders_of_magnitude():
+    assert compute_axis_increment(0.0069) == pytest.approx(1e-4)
+    assert compute_axis_increment(0.4606) == pytest.approx(1e-2)
+    assert compute_axis_increment(4.0994) == pytest.approx(0.1)
+    assert compute_axis_increment(9.8497) == pytest.approx(0.1)
+    assert compute_axis_increment(22715.5) == pytest.approx(1000.0)
+    assert compute_axis_increment(65535.0) == pytest.approx(1000.0)
+    assert compute_axis_increment(1e-7, min_gap=1e-6) == pytest.approx(1e-6)
+    assert compute_axis_increment(0.0) == pytest.approx(1.0)
+    assert compute_axis_increment(float('nan')) == pytest.approx(1.0)
+    assert compute_axis_increment(370, allow_float=False) == 1
+
+
+def test_axis_control_set_fixed_bounds_handles_small_floats_negatives_and_jumps():
+    class _ClampedStub:
+        def __init__(self, initial, allow_float=True):
+            self._val = float(initial) if allow_float else int(initial)
+            self._allow_float = allow_float
+            self.min_val = -1e6
+            self.max_val = 1e9
+            self.synced = 0
+
+        def _resolve(self, v):
+            return v() if callable(v) else v
+
+        def get(self):
+            return self._val
+
+        def set(self, val):
+            val = float(val) if self._allow_float else int(val)
+            lo = self._resolve(self.min_val)
+            hi = self._resolve(self.max_val)
+            self._val = max(lo, min(hi, val))
+
+        def sync_config(self):
+            self.synced += 1
+
+    def _make_ctrl(init_lo, init_hi, *, allow_float=True, abs_limits=(-1e6, 1e9)):
+        ctrl = AxisControl.__new__(AxisControl)
+        ctrl._allow_float = allow_float  # pylint: disable=protected-access
+        ctrl._min_gap = 1e-6 if allow_float else 1  # pylint: disable=protected-access
+        ctrl._absolute_limits = abs_limits  # pylint: disable=protected-access
+        ctrl._increment = None  # pylint: disable=protected-access
+        min_sb = _ClampedStub(init_lo, allow_float=allow_float)
+        max_sb = _ClampedStub(init_hi, allow_float=allow_float)
+        min_sb.min_val = abs_limits[0]
+        max_sb.max_val = abs_limits[1]
+        min_sb.max_val = (
+            lambda: min(max_sb.get(), abs_limits[1]) - ctrl._min_gap  # pylint: disable=protected-access
+        )
+        max_sb.min_val = (
+            lambda: max(min_sb.get(), abs_limits[0]) + ctrl._min_gap  # pylint: disable=protected-access
+        )
+        ctrl._fixed_min_spinbox = min_sb  # pylint: disable=protected-access
+        ctrl._fixed_max_spinbox = max_sb  # pylint: disable=protected-access
+        return ctrl
+
+    # 1. Sub-1.0 irradiance spectrum (like examples/lcd-screen.json: 0.0..0.0069)
+    y_ctrl = _make_ctrl(0.0, 65535.0, allow_float=True)
+    y_ctrl._set_fixed_bounds(0.0, 0.007245)  # pylint: disable=protected-access
+    assert y_ctrl._fixed_min_spinbox.get() == pytest.approx(0.0)  # pylint: disable=protected-access
+    assert y_ctrl._fixed_max_spinbox.get() == pytest.approx(0.007245)  # pylint: disable=protected-access
+    assert y_ctrl._current_increment() == pytest.approx(1e-4)  # pylint: disable=protected-access
+
+    # 2. Negative dark-corrected baseline
+    y_ctrl._set_fixed_bounds(-50.0, 450.0)  # pylint: disable=protected-access
+    assert y_ctrl._fixed_min_spinbox.get() == pytest.approx(-50.0)  # pylint: disable=protected-access
+    assert y_ctrl._fixed_max_spinbox.get() == pytest.approx(450.0)  # pylint: disable=protected-access
+    assert y_ctrl._current_increment() == pytest.approx(10.0)  # pylint: disable=protected-access
+
+    # 3. Non-colliding upward jump (400..500 -> 600..900) must NOT clamp min to 499
+    x_ctrl = _make_ctrl(400, 500, allow_float=False, abs_limits=(0, 10000))
+    x_ctrl._set_fixed_bounds(600, 900)  # pylint: disable=protected-access
+    assert x_ctrl._fixed_min_spinbox.get() == 600  # pylint: disable=protected-access
+    assert x_ctrl._fixed_max_spinbox.get() == 900  # pylint: disable=protected-access
+
+    # 4. Non-colliding downward jump (600..900 -> 100..200)
+    x_ctrl._set_fixed_bounds(100, 200)  # pylint: disable=protected-access
+    assert x_ctrl._fixed_min_spinbox.get() == 100  # pylint: disable=protected-access
+    assert x_ctrl._fixed_max_spinbox.get() == 200  # pylint: disable=protected-access
+
+
+def test_clamped_spinbox_float_validation_formatting_and_callable_increment():
+    sb = ClampedSpinbox.__new__(ClampedSpinbox)
+    sb._allow_float = True  # pylint: disable=protected-access
+    sb.increment = lambda: 0.01
+
+    assert float(sb.increment) == pytest.approx(0.01)
+
+    for valid in ('', '-', '.', '-.', '.005', '0.005', '1e', '1e-', '1e+', '1e-3', '-2.5E+4'):
+        assert sb._validate(valid) is True, f"expected {valid!r} to be allowed"  # pylint: disable=protected-access
+
+    for invalid in ('abc', '1.2.3', '.e5', 'e5', '1e2e3', '1e2.5', '--1'):
+        assert sb._validate(invalid) is False, f"expected {invalid!r} to be rejected"  # pylint: disable=protected-access
+
+    assert sb._format_value(0.007245000000000001) == '0.007245'  # pylint: disable=protected-access
+    assert sb._format_value(-0.0) == '0'  # pylint: disable=protected-access
+    assert sb._format_value(65535.0) == '65535'  # pylint: disable=protected-access
+    assert sb._format_value(38079.5216) == '38079.5'  # pylint: disable=protected-access

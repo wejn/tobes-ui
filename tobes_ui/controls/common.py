@@ -1,11 +1,14 @@
 """Common UI elements for the controls."""
 
 import abc
+import re
 
 import tkinter as tk
 from tkinter import ttk
 
 from tobes_ui.common import classproperty
+
+_FLOAT_PARTIAL_RE = re.compile(r'^[+-]?((\d+\.?\d*|\.\d+)([eE][+-]?\d*)?|\.?)$')
 
 
 class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-instance-attributes
@@ -16,19 +19,26 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
         self._max_val = kwargs.pop('max_val', 10)
         self._allow_float = kwargs.pop('allow_float', False)
         self._on_change = kwargs.pop('on_change', None)
+        self._increment = kwargs.pop('increment', 1)
 
         initial = kwargs.pop('initial', None)
-        increment = kwargs.pop('increment', 1)
         label_text = kwargs.pop('label_text', "")
+        width = kwargs.pop('width', None)
 
         super().__init__(parent, **kwargs)
 
-        self._value_var = tk.StringVar(value=str(initial if initial is not None else self.min_val))
+        init_val = initial if initial is not None else self.min_val
+        self._value_var = tk.StringVar(value=self._format_value(init_val))
         self._last_valid = self._value_var.get()
         self._last_emitted = None
         self._disabled = False
 
         ttk.Label(self, text=label_text).grid(row=0, column=0, sticky="w")
+
+        spin_width = (
+            width if width is not None
+            else max(len(str(self.min_val)), len(str(self.max_val)))
+        )
 
         self._spinbox = ttk.Spinbox(
             self,
@@ -37,14 +47,16 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
             textvariable=self._value_var,
             validate="key",
             validatecommand=(self.register(self._validate), "%P"),
-            width=max(len(str(self.min_val)), len(str(self.max_val))),
+            width=spin_width,
             command=self._apply_value,
-            increment=increment
+            increment=self.increment
         )
         self._spinbox.grid(row=0, column=1, sticky="e", padx=(5, 0))
 
-        self._spinbox.bind("<FocusOut>", lambda e: self._apply_value())
-        self._spinbox.bind("<Return>", lambda e: self._apply_value(lose_focus=True))
+        self._spinbox.bind("<Enter>", lambda _e: self.sync_config())
+        self._spinbox.bind("<FocusIn>", lambda _e: self.sync_config())
+        self._spinbox.bind("<FocusOut>", lambda _e: self._apply_value())
+        self._spinbox.bind("<Return>", lambda _e: self._apply_value(lose_focus=True))
 
         self.grid_columnconfigure(0, weight=1)
 
@@ -65,6 +77,28 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
     @max_val.setter
     def max_val(self, val):
         self._max_val = val
+
+    @property
+    def increment(self):
+        """Step increment of the spinbox."""
+        return self._increment() if callable(self._increment) else self._increment
+
+    @increment.setter
+    def increment(self, val):
+        self._increment = val
+
+    def sync_config(self):
+        """Sync dynamic min_val, max_val, and increment onto the underlying spinbox."""
+        self._spinbox.config(from_=self.min_val, to=self.max_val, increment=self.increment)
+
+    def _format_value(self, value) -> str:
+        """Format numeric value compactly for display in the spinbox."""
+        if self._allow_float:
+            fval = float(value)
+            if fval == 0.0:
+                fval = 0.0  # avoid '-0'
+            return f"{fval:.6g}"
+        return str(int(value))
 
     @property
     def disabled(self):
@@ -91,23 +125,18 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
         self._on_change = proc
 
     def _validate(self, new_value):
-        """Per-keystroke validation - allow any numeric input."""
+        """Per-keystroke validation - allow valid partial numeric input."""
         if new_value in ("", "-"):
             return True
         if self._allow_float:
-            try:
-                float(new_value)
-                return True
-            except ValueError:
-                return False
-        else:
-            return new_value.lstrip("-").isdigit()
+            return bool(_FLOAT_PARTIAL_RE.match(new_value))
+        return new_value.lstrip("-").isdigit()
 
     def _apply_value(self, lose_focus=False):
         """Apply and clamp value, trigger on_change."""
         if lose_focus:
             self.focus()
-        self._spinbox.config(from_=self.min_val, to=self.max_val)
+        self.sync_config()
 
         try:
             if self._allow_float:
@@ -115,12 +144,11 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
             else:
                 value = int(self._value_var.get())
             value = max(self.min_val, min(self.max_val, value))
-            value_str = str(value)
+            value_str = self._format_value(value)
         except (ValueError, TypeError):
             value_str = self._last_valid
             if value_str is None or value_str == '':
                 value_str = '0'
-            value = float(value_str) if self._allow_float else int(value_str)
 
         self._value_var.set(value_str)
         self._last_valid = value_str
@@ -128,6 +156,7 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
         self._spinbox.icursor(tk.END)
 
         self._change_cb()
+        self.sync_config()
 
     def _change_cb(self, *args):
         """Change callback, to be executed when spinbox changes."""
@@ -148,13 +177,14 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
 
     def set(self, value):
         """Set value programmatically (clamped)."""
-        self._spinbox.config(from_=self.min_val, to=self.max_val)
+        self.sync_config()
         value = float(value) if self._allow_float else int(value)
         value = max(self.min_val, min(self.max_val, value))
-        value_str = str(value)
+        value_str = self._format_value(value)
         self._value_var.set(value_str)
         self._last_valid = value_str
         self._change_cb()
+        self.sync_config()
 
     def spinbox(self):
         """Get the underlying spinbox. Used (mainly?) for focus."""
