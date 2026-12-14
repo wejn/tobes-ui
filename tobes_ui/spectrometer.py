@@ -16,7 +16,7 @@ from tobes_ui.logger import LOGGER
 from tobes_ui.properties import EnumProperty, IntProperty, PropertyContainer
 
 
-@dataclass
+@dataclass(frozen=True)
 class BasicInfo:
     """Basic spectrometer info"""
     device_type: 'Spectrometer'
@@ -124,12 +124,13 @@ def _build_series(wavelengths, values) -> SpectrumSeries:
     return SpectrumSeries(wls, vals, bounds)
 
 
-@dataclass
+@dataclass(frozen=True)
 class Spectrum:
     """Wraps measured spectrum.
 
-    Note: the `series` and `bounds` caches don't refresh when you manipulate
-    `spd`, `wavelengths_raw`, or `spd_raw`. Don't mutate them in place.
+    Note: the `series` and `bounds` caches don't refresh if you mutate the
+    underlying `spd`, `wavelengths_raw`, or `spd_raw` containers in place.
+    Use `dataclasses.replace()` to derive a modified Spectrum.
     """
     status: ExposureStatus
     exposure: ExposureMode
@@ -143,10 +144,10 @@ class Spectrum:
     y_axis: str
     device: str
     meta: dict[str, Any]
-    _spd_cache: tuple[dict, SpectrumSeries] | None = field(
+    _spd_cache: SpectrumSeries | None = field(
         default=None, init=False, repr=False, compare=False
     )
-    _raw_cache: tuple[tuple[Any, Any], SpectrumSeries] | None = field(
+    _raw_cache: SpectrumSeries | None = field(
         default=None, init=False, repr=False, compare=False
     )
 
@@ -161,25 +162,19 @@ class Spectrum:
     def series(self, *, raw: bool = False) -> SpectrumSeries:
         """Return cached sorted (wavelengths, values) and bounds for spd or raw data."""
         if not raw:
-            cache = self._spd_cache
-            if cache is not None and cache[0] is self.spd:
-                return cache[1]
+            if self._spd_cache is not None:
+                return self._spd_cache
             if not self.spd:
                 result = _build_series(None, None)
             else:
                 result = _build_series(list(self.spd.keys()), list(self.spd.values()))
-            self._spd_cache = (self.spd, result)
+            object.__setattr__(self, '_spd_cache', result)
             return result
 
-        cache = self._raw_cache
-        if (
-            cache is not None
-            and cache[0][0] is self.wavelengths_raw
-            and cache[0][1] is self.spd_raw
-        ):
-            return cache[1]
+        if self._raw_cache is not None:
+            return self._raw_cache
         result = _build_series(self.wavelengths_raw, self.spd_raw)
-        self._raw_cache = ((self.wavelengths_raw, self.spd_raw), result)
+        object.__setattr__(self, '_raw_cache', result)
         return result
 
     def bounds(self, *, raw: bool = False) -> SpectrumBounds | None:

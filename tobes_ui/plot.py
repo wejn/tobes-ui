@@ -1,5 +1,6 @@
 """The main plot window for the application"""
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 import queue
 import threading
@@ -130,7 +131,7 @@ class RefreshableSpectralPlot:
     def name(self, value):
         """Setter for name"""
         if self.data:
-            self.data.name = value
+            self._history[self._history_index] = replace(self.data, name=value)
 
     @property
     def data(self):

@@ -3,6 +3,7 @@
 # pylint: disable=missing-function-docstring
 
 import copy
+from dataclasses import FrozenInstanceError, replace
 from datetime import datetime
 import json
 
@@ -10,7 +11,9 @@ import numpy as np
 import pytest
 
 from tobes_ui.common import SpectrumAggregator, SpectrumSmoother
+from tobes_ui.history_treeview import HistoryColumn
 from tobes_ui.spectrometer import (
+    BasicInfo,
     ExposureMode,
     ExposureStatus,
     Spectrum,
@@ -117,7 +120,7 @@ def test_raw_series_handles_ndarrays_strings_unsorted_and_mismatched_lengths():
     np.testing.assert_array_equal(sm.values, [1.0, 2.0])
 
 
-def test_cache_invalidation_across_shallow_copy_and_reassignment():
+def test_frozen_spectrum_cache_across_copy_and_replace():
     orig = _make_spectrum(
         spd={400: 10.0, 600: 20.0},
         wavelengths_raw=[400.1, 600.1],
@@ -126,23 +129,54 @@ def test_cache_invalidation_across_shallow_copy_and_reassignment():
     orig_spd = orig.series(raw=False)
     orig_raw = orig.series(raw=True)
 
-    # Passthrough shallow copy shares cache safely
+    # Direct attribute assignment is rejected
+    with pytest.raises(FrozenInstanceError):
+        orig.name = 'nope'  # type: ignore[misc]
+    with pytest.raises(FrozenInstanceError):
+        orig.spd = {400: 1.0}  # type: ignore[misc]
+
+    # Passthrough shallow copy and deepcopy work on frozen cached instances
     cloned = copy.copy(orig)
     assert cloned.series(raw=False) is orig_spd
     assert cloned.series(raw=True) is orig_raw
 
-    # Replacing spd/spd_raw on clone invalidates clone without affecting orig
-    cloned.spd = {400: 100.0, 600: 200.0}
-    cloned.spd_raw = np.array([100.0, 200.0])
-    assert cloned.bounds(raw=False).y_max == 200.0
-    assert cloned.bounds(raw=True).y_max == 200.0
+    deep = copy.deepcopy(orig)
+    assert deep == orig
+    assert deep.bounds(raw=False).y_max == 20.0
+
+    # Deriving a modified Spectrum via replace() starts with fresh caches
+    updated = replace(
+        orig,
+        spd={400: 100.0, 600: 200.0},
+        spd_raw=np.array([100.0, 200.0]),
+    )
+    assert updated.bounds(raw=False).y_max == 200.0
+    assert updated.bounds(raw=True).y_max == 200.0
     assert orig.bounds(raw=False).y_max == 20.0
     assert orig.bounds(raw=True).y_max == 20.0
 
-    # Replacing wavelengths_raw alone invalidates raw cache
-    cloned.wavelengths_raw = [350.0, 750.0]
-    assert cloned.bounds(raw=True).x_min == 350.0
-    assert cloned.bounds(raw=True).x_max == 750.0
+    # Replacing wavelengths_raw alone recomputes raw bounds cleanly
+    shifted = replace(updated, wavelengths_raw=[350.0, 750.0])
+    assert shifted.bounds(raw=True).x_min == 350.0
+    assert shifted.bounds(raw=True).x_max == 750.0
+
+
+def test_basic_info_and_history_column_are_frozen():
+    info = BasicInfo(
+        device_type=None,
+        device_id='dev1',
+        wavelength_range=range(380, 780),
+        exposure_mode=ExposureMode.MANUAL,
+        time=10.0,
+    )
+    with pytest.raises(FrozenInstanceError):
+        info.device_id = 'dev2'  # type: ignore[misc]
+
+    col = HistoryColumn(
+        text='V', anchor='center', width=24, stretch=False, reader=lambda _e: ''
+    )
+    with pytest.raises(FrozenInstanceError):
+        col.width = 30  # type: ignore[misc]
 
 
 def test_to_spectral_distribution_raw_mode():

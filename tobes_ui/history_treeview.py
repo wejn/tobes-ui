@@ -14,7 +14,7 @@ from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.logger import LOGGER
 
 
-@dataclass
+@dataclass(frozen=True)
 class HistoryColumn:
     """Holds config for columns of HistoryTreeview"""
     text: str

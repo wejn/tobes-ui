@@ -3,6 +3,7 @@
 # pylint: disable=too-many-instance-attributes,too-many-locals,broad-exception-caught
 
 import copy
+from dataclasses import replace
 from datetime import datetime
 import json
 from pathlib import Path
@@ -126,18 +127,22 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
     def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
         """Stream spectral data to the where_to callback, until told to stop"""
         while True:
-            spectrum=copy.deepcopy(self._data)
-            spectrum.name=None
-            spectrum.ts=datetime.now()
             rp = max(0.0, min(1.0, self._props.randomize_by))
-            spectrum.spd_raw = [
+            spectrum = replace(
+                self._data,
+                name=None,
+                ts=datetime.now(),
+                wavelengths_raw=list(self._data.wavelengths_raw),
+                spd_raw=[
                     x * random.uniform(1 - rp, 1 + rp)
-                    for x in spectrum.spd_raw
-            ]
-            spectrum.spd = {
+                    for x in self._data.spd_raw
+                ],
+                spd={
                     k: v * random.uniform(1 - rp, 1 + rp)
-                    for k, v in spectrum.spd.items()
-            }
+                    for k, v in self._data.spd.items()
+                },
+                meta=copy.deepcopy(self._data.meta),
+            )
 
             if where_to:
                 cont = where_to(spectrum, True)

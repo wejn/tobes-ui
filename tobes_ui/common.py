@@ -1,7 +1,7 @@
 """Common utility classes for various use-cases."""
 
 from collections import deque
-import copy
+from dataclasses import replace
 import sys
 import time
 from typing import Literal
@@ -517,20 +517,22 @@ class SpectrumProcessor:
         if not self._last:
             return None
 
-        instance = copy.copy(self._last)
+        if self.window_size < self._MIN_ACTIVE_WINDOW:
+            return self._last
 
-        if self.window_size >= self._MIN_ACTIVE_WINDOW:
-            if not instance.y_axis or instance.y_axis == 'counts':
-                instance.y_axis = "Counts"
+        y_axis = self._last.y_axis
+        if not y_axis or y_axis == 'counts':
+            y_axis = "Counts"
 
-            instance.spd_raw = update['spd_raw']
-            instance.spd = dict(zip(instance.spd.keys(), update['spd']))
-            instance.y_axis = f"{instance.y_axis} {self._buffers['spd'].describe()}"
-            if 'status' in update:
-                instance.status = update['status']
-            # FIXME: mark transformation in metadata
-
-        return instance
+        changes = {
+            'spd_raw': update['spd_raw'],
+            'spd': dict(zip(self._last.spd.keys(), update['spd'])),
+            'y_axis': f"{y_axis} {self._buffers['spd'].describe()}",
+        }
+        if 'status' in update:
+            changes['status'] = update['status']
+        # FIXME: mark transformation in metadata
+        return replace(self._last, **changes)
 
     def last(self):
         """Return last spectrum with current function (what add() would)"""

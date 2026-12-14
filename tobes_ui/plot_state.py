@@ -1,7 +1,7 @@
 """Pure-Python (non-Tk) session state model for the plot window."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from .captured_spectrum import CapturedSpectrum, LiveCapturedSpectrum
@@ -471,7 +471,11 @@ class PlotState:  # pylint: disable=too-many-public-methods
         if item is None or item.spectrum is None:
             return StateChange(reason='not_found')
 
-        item.spectrum.name = new_name
+        renamed = replace(item.spectrum, name=new_name)
+        if item.live:
+            self._live_data = renamed
+        else:
+            item.spectrum = renamed
         item.dirty = True
         return StateChange(updated=(item,), redraw=item.visible)
 

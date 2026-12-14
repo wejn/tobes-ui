@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Calibration for Ocean Optics spectrometer"""
 
+from dataclasses import replace
 import pprint # pylint: disable=unused-import
 import sys
 import tkinter as tk
@@ -383,7 +384,8 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
 
     def _process_spectrum(self, spectrum, usable):
         """Processes captured spectrum"""
-        spectrum.spd = {1: 1}  # Optimization to save some time, because we don't use `spd`
+        # Optimization to save some time, because we don't use `spd`
+        spectrum = replace(spectrum, spd={1: 1})
         super()._process_spectrum(spectrum, usable)
         self._update_plot(spectrum=True)
 

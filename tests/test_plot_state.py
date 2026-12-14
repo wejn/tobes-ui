@@ -585,6 +585,25 @@ def test_rename_and_mark_saved():
     assert d_save.redraw is False
 
 
+def test_rename_does_not_alias_between_live_and_history():
+    state = PlotState(history_size=5, auto_capture=True)
+    state.record_live(_spec('orig'))
+    hist_entry = state.history[0]
+
+    # Renaming auto-captured history item must not mutate live_spectrum
+    d_hist = state.rename(hist_entry.uid, 'hist_only')
+    assert d_hist.ok is True
+    assert hist_entry.spectrum.name == 'hist_only'
+    assert state.live_spectrum.name == 'orig'
+
+    # Renaming live item must not mutate history item
+    d_live = state.rename(state.live_item.uid, 'live_only')
+    assert d_live.ok is True
+    assert state.live_spectrum.name == 'live_only'
+    assert state.live_item.dirty is True
+    assert hist_entry.spectrum.name == 'hist_only'
+
+
 # ---- additional_visible_items (commit e999064 semantics) --------------------
 
 
