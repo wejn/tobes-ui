@@ -569,16 +569,21 @@ class PlotGUI(CommonGUI):
         current_item = self._current_item
 
         # Ensure visibility + selection
+        if current_item is not None and not current_item.visible:
+            current_item.visible = True
+            if 'history_table' in self._ui_elements:
+                self._ui_elements.history_table.update_item(current_item)
         if 'history_table' in self._ui_elements:
-            ht = self._ui_elements.history_table
-            if current_item is not None and not current_item.visible:
-                current_item.visible = True
-                ht.update_item(current_item)
-            ht.select_item(current_item)
+            self._ui_elements.history_table.select_item(current_item)
 
         # Get additional visible items (not the current one)
         additional_items = self._history.filter(
                 predicate=lambda e: e.visible and id(e) != id(current_item))
+        if (self._live_spectrum is not None
+                and self._live_spectrum.visible
+                and self._live_spectrum.spectrum is not None
+                and id(self._live_spectrum) != id(current_item)):
+            additional_items.insert(0, self._live_spectrum)
 
         # Graph it
         with Timer(f"Graph update ({descriptor})"):
