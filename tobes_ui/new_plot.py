@@ -730,8 +730,13 @@ class PlotGUI(CommonGUI):
                 LOGGER.debug("File '%s' couldn't be parsed, skipping: %s", path, exc)
                 invalid += 1
 
+        last_idx = None
         for file, spectrum in data.items():
-            self._add_to_history(self._captured_spectrum_for(file, spectrum))
+            last_idx = self._add_to_history(
+                    self._captured_spectrum_for(file, spectrum),
+                    select=False)
+        if last_idx is not None:
+            self._update_graph_to(last_idx)
         self._update_status(f'File load: success={success}, invalid={invalid}')
 
     def action_show_live_capture(self):

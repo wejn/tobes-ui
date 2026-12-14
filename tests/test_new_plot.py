@@ -141,3 +141,262 @@ def test_redraw_graph_includes_visible_live_spectrum_when_viewing_history():
     assert gui._live_spectrum.visible is True
     assert graph._last_data[0] is live_spec
     assert graph._last_data[1] == [h1, h2]
+
+
+class _LabelStub:
+    def __init__(self, text=''):
+        self.text = text
+
+    def config(self, *, text=None):
+        if text is not None:
+            self.text = text
+
+
+class _HistoryTableStub:
+    def __init__(self):
+        self.items = []
+        self.selected = None
+        self.select_calls = []
+
+    def add_item(self, item, select=False):
+        self.items.append(item)
+        if select:
+            self.select_item(item)
+
+    def update_item(self, _item):
+        pass
+
+    def select_item(self, item):
+        self.selected = item
+        self.select_calls.append(item)
+
+    def delete_item(self, item):
+        if item in self.items:
+            self.items.remove(item)
+        if self.selected is item:
+            self.selected = None
+            return True
+        return False
+
+
+def _make_history_gui(*, graph_options=None, showing_all=True, history_size=10):
+    canvas = make_canvas()
+    graph = GraphLine(canvas, options=graph_options)
+    gui = PlotGUI.__new__(PlotGUI)
+    gui._graph = graph
+    gui._graph_type = GraphType.LINE
+    gui._spectrum = None
+    gui._live_spectrum = LiveCapturedSpectrum(
+        locked=True, visible=False, spectrum_callable=lambda: gui._spectrum
+    )
+    gui._current_item = None
+    gui._history = SpectrumHistory(history_size, on_evict=gui._handle_history_eviction)
+    ht = _HistoryTableStub()
+    xaz = _ZoomRecorder(showing_all=showing_all)
+    gui._ui_elements = AttrDict(
+        history_table=ht,
+        xaxis_zoom=xaz,
+        status_label=_LabelStub(),
+        history_label=_LabelStub(),
+        acquisition_label=_LabelStub(),
+        integration_label=_LabelStub(),
+    )
+    return gui, canvas, graph, ht, xaz
+
+
+def test_add_more_saved_files_redraws_graph_from_empty_history(monkeypatch):
+    gui, canvas, graph, ht, xaz = _make_history_gui(showing_all=True)
+    spec = make_spectrum({400: 50.0, 550: 300.0, 700: 120.0}, name='lamp')
+
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.filedialog.askopenfilenames',
+        lambda **_kw: ('/tmp/lamp.json',),
+    )
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.Loader.load',
+        lambda path: (spec, f'json:{path}'),
+    )
+
+    gui.action_add_more_saved_files()
+
+    assert len(gui._history) == 1
+    assert gui._history.current_index == 0
+    assert gui._current_item is gui._history[0]
+    assert ht.items == [gui._history[0]]
+    assert ht.selected is gui._history[0]
+    assert ht.select_calls == [gui._history[0]]
+    assert graph._last_data == (spec, [])
+    assert list(graph._line.get_xdata()) == [400, 550, 700]
+    assert canvas.draw_idle_calls == 1
+    assert xaz.calls == [((400, 700), True)]
+    assert gui._ui_elements.history_label.text == 'hist 1/1'
+    assert gui._ui_elements.status_label.text == 'File load: success=1, invalid=0'
+
+
+def test_add_more_saved_files_multiple_redraws_once_and_updates_global_bounds(monkeypatch):
+    gui, canvas, graph, ht, xaz = _make_history_gui(
+        graph_options={'x_axis': {'mode': 'global'}, 'y_axis': {'mode': 'global'}},
+        showing_all=False,
+    )
+    existing = make_spectrum({450: 100.0, 650: 200.0}, name='existing')
+    gui._add_to_history(gui._captured_spectrum_for('json:existing.json', existing))
+    gui._update_graph_to(0)
+    canvas.draw_idle_calls = 0
+    ht.select_calls.clear()
+    xaz.calls.clear()
+
+    spec1 = make_spectrum({380: 50.0, 780: 500.0}, name='first')
+    spec2 = make_spectrum({400: 80.0, 700: 300.0}, name='second')
+    loaded = {
+        '/tmp/first.json': (spec1, 'json:/tmp/first.json'),
+        '/tmp/second.json': (spec2, 'json:/tmp/second.json'),
+    }
+
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.filedialog.askopenfilenames',
+        lambda **_kw: tuple(loaded.keys()),
+    )
+    monkeypatch.setattr('tobes_ui.new_plot.Loader.load', lambda path: loaded[path])
+
+    gui.action_add_more_saved_files()
+
+    assert len(gui._history) == 3
+    assert gui._history.current_index == 2
+    assert gui._current_item is gui._history[2]
+    assert ht.selected is gui._history[2]
+    assert ht.select_calls == [gui._history[2]]
+    assert graph._last_data == (spec2, [gui._history[0], gui._history[1]])
+    assert graph.xlim == (380, 780)
+    assert graph.ylim == pytest.approx((0.0, 500.0 * XYGraph.Y_MARGIN))
+    assert canvas.draw_idle_calls == 1
+    assert xaz.calls == [((380, 780), False)]
+    assert gui._ui_elements.history_label.text == 'hist 3/3'
+    assert gui._ui_elements.status_label.text == 'File load: success=2, invalid=0'
+
+
+def test_add_more_saved_files_while_viewing_live_switches_and_keeps_live_visible(monkeypatch):
+    gui, canvas, graph, ht, _xaz = _make_history_gui()
+    live_spec = make_spectrum({360: 40.0, 800: 400.0}, name='live')
+    gui._spectrum = live_spec
+    ht.add_item(gui._live_spectrum, select=False)
+    gui._update_graph_to(None)
+    assert gui._current_item is gui._live_spectrum
+    assert gui._live_spectrum.visible is True
+    canvas.draw_idle_calls = 0
+    ht.select_calls.clear()
+
+    saved_spec = make_spectrum({420: 90.0, 680: 180.0}, name='saved')
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.filedialog.askopenfilenames',
+        lambda **_kw: ('/tmp/saved.json',),
+    )
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.Loader.load',
+        lambda path: (saved_spec, f'json:{path}'),
+    )
+
+    gui.action_add_more_saved_files()
+
+    assert gui._history.current_index == 0
+    assert gui._current_item is gui._history[0]
+    assert ht.selected is gui._history[0]
+    assert ht.select_calls == [gui._history[0]]
+    assert graph._last_data == (saved_spec, [gui._live_spectrum])
+    assert canvas.draw_idle_calls == 1
+    assert gui._ui_elements.history_label.text == 'hist 1/1+L'
+
+
+def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
+    gui, canvas, graph, ht, xaz = _make_history_gui()
+    existing = make_spectrum({450: 100.0, 650: 200.0}, name='existing')
+    gui._add_to_history(gui._captured_spectrum_for('json:existing.json', existing))
+    gui._update_graph_to(0)
+    canvas.draw_idle_calls = 0
+    ht.select_calls.clear()
+    xaz.calls.clear()
+    gui._ui_elements.status_label.text = 'Ready.'
+
+    # 1. Cancelled dialog: complete no-op
+    monkeypatch.setattr('tobes_ui.new_plot.filedialog.askopenfilenames', lambda **_kw: ())
+    gui.action_add_more_saved_files()
+    assert len(gui._history) == 1
+    assert gui._current_item is gui._history[0]
+    assert canvas.draw_idle_calls == 0
+    assert not ht.select_calls
+    assert not xaz.calls
+    assert gui._ui_elements.status_label.text == 'Ready.'
+
+    # 2. All selected files fail to parse: no redraw, current item preserved
+    def _always_fail(_path):
+        raise ValueError('bad file')
+
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.filedialog.askopenfilenames',
+        lambda **_kw: ('/tmp/bad1.json', '/tmp/bad2.json'),
+    )
+    monkeypatch.setattr('tobes_ui.new_plot.Loader.load', _always_fail)
+    gui.action_add_more_saved_files()
+    assert len(gui._history) == 1
+    assert gui._current_item is gui._history[0]
+    assert graph._last_data == (existing, [])
+    assert canvas.draw_idle_calls == 0
+    assert not ht.select_calls
+    assert not xaz.calls
+    assert gui._ui_elements.status_label.text == 'File load: success=0, invalid=2'
+
+    # 3. Mixed valid and invalid files: skips invalid, selects last valid, redraws once
+    good1 = make_spectrum({410: 50.0, 690: 150.0}, name='good1')
+    good2 = make_spectrum({420: 60.0, 680: 250.0}, name='good2')
+
+    def _mixed_load(path):
+        if 'bad' in path:
+            raise OSError('cannot read')
+        if 'good1' in path:
+            return (good1, f'json:{path}')
+        return (good2, f'json:{path}')
+
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.filedialog.askopenfilenames',
+        lambda **_kw: ('/tmp/bad.json', '/tmp/good1.json', '/tmp/good2.json'),
+    )
+    monkeypatch.setattr('tobes_ui.new_plot.Loader.load', _mixed_load)
+    gui.action_add_more_saved_files()
+    assert len(gui._history) == 3
+    assert gui._history.current_index == 2
+    assert gui._current_item is gui._history[2]
+    assert graph._last_data == (good2, [gui._history[0], gui._history[1]])
+    assert canvas.draw_idle_calls == 1
+    assert ht.select_calls == [gui._history[2]]
+    assert gui._ui_elements.status_label.text == 'File load: success=2, invalid=1'
+
+
+def test_add_more_saved_files_stays_consistent_when_evicting_active_entry(monkeypatch):
+    gui, canvas, graph, ht, _xaz = _make_history_gui(history_size=1)
+    old_spec = make_spectrum({450: 100.0, 650: 200.0}, name='old')
+    gui._add_to_history(
+        gui._captured_spectrum_for(file=None, spectrum=old_spec, dirty=True, locked=False)
+    )
+    gui._update_graph_to(0)
+    canvas.draw_idle_calls = 0
+
+    new_spec = make_spectrum({400: 80.0, 700: 320.0}, name='new')
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.filedialog.askopenfilenames',
+        lambda **_kw: ('/tmp/new.json',),
+    )
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.Loader.load',
+        lambda path: (new_spec, f'json:{path}'),
+    )
+
+    gui.action_add_more_saved_files()
+
+    assert len(gui._history) == 1
+    assert gui._history.current_index == 0
+    assert gui._current_item is gui._history[0]
+    assert gui._current_item.spectrum is new_spec
+    assert ht.items == [gui._history[0]]
+    assert ht.selected is gui._history[0]
+    assert graph._last_data == (new_spec, [])
+    assert canvas.draw_idle_calls >= 1
+    assert gui._ui_elements.history_label.text == 'hist 1/1'
