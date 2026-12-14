@@ -1,13 +1,20 @@
-"""Headless unit tests for PlotGUI behavior."""
+"""Headless unit tests for PlotGUI and HistoryTreeview behavior."""
+
+from types import SimpleNamespace
 
 import pytest
 
-from tobes_ui.captured_spectrum import CapturedSpectrum, LiveCapturedSpectrum
-from tobes_ui.common import AttrDict
+from tobes_ui.common import (
+    AttrDict,
+    SpectrumAggregator,
+    SpectrumAggregatorSmoother,
+    SpectrumSmoother,
+)
 from tobes_ui.graph_options import GraphOptionsStore, OptionSpec
 from tobes_ui.graphs import Graph, GraphLine, OptionApplyResult, XYGraph
+from tobes_ui.history_treeview import HistoryTreeview
 from tobes_ui.new_plot import PlotGUI
-from tobes_ui.spectrum_history import SpectrumHistory
+from tobes_ui.plot_state import PlotState
 from tobes_ui.types import GraphType
 
 from tests.test_graph_options import make_canvas, make_spectrum
@@ -101,44 +108,39 @@ def test_redraw_graph_includes_visible_live_spectrum_when_viewing_history():
     gui._graph = graph
     gui._graph_type = GraphType.LINE
     gui._ui_elements = AttrDict()
-    gui._history = SpectrumHistory(10)
-    h1 = CapturedSpectrum(spectrum=hist_spec_1, visible=True)
-    h2 = CapturedSpectrum(spectrum=hist_spec_2, visible=True)
-    gui._history.add(h1, select=True)
-    gui._history.add(h2, select=False)
-    gui._spectrum = live_spec
-    gui._live_spectrum = LiveCapturedSpectrum(
-        locked=True, visible=False, spectrum_callable=lambda: gui._spectrum
-    )
-    gui._current_item = h1
+    gui._state = PlotState(history_size=10)
+    gui._state.add_loaded_many([('json:h1.json', hist_spec_1), ('json:h2.json', hist_spec_2)])
+    h1, h2 = gui._state.history[0], gui._state.history[1]
+    gui._state.select_uid(h1.uid)
+    gui._state.set_live_spectrum(live_spec)
 
-    # 1. With _live_spectrum hidden (visible=False), global bounds only span history items
+    # 1. With live_item hidden (visible=False), global bounds only span history items
     gui._redraw_graph('hist with hidden live')
     assert graph._last_data[0] is hist_spec_1
     assert graph._last_data[1] == [h2]
     assert graph.xlim == (450, 650)
     assert graph.ylim == pytest.approx((0.0, 200.0 * XYGraph.Y_MARGIN))
 
-    # 2. When _live_spectrum is visible, it is included in additional_items and global bounds
-    gui._live_spectrum.visible = True
+    # 2. When live_item is visible, it is included in additional_items and global bounds
+    gui._state.set_visibility(gui._state.live_item.uid, 'set')
     gui._redraw_graph('hist with visible live')
     assert graph._last_data[0] is hist_spec_1
-    assert graph._last_data[1] == [gui._live_spectrum, h2]
+    assert graph._last_data[1] == [gui._state.live_item, h2]
     assert graph.xlim == (350, 820)
     assert graph.ylim == pytest.approx((0.0, 900.0 * XYGraph.Y_MARGIN))
 
-    # 3. When _live_spectrum has spectrum=None, it is excluded even if visible=True
-    gui._spectrum = None
+    # 3. When live_item has spectrum=None, it is excluded even if visible=True
+    gui._state.set_live_spectrum(None)
     gui._redraw_graph('hist with empty live')
     assert graph._last_data[1] == [h2]
     assert graph.xlim == (450, 650)
 
-    # 4. When viewing _live_spectrum as current_item, it is NOT duplicated in additional_items
-    gui._spectrum = live_spec
-    gui._live_spectrum.visible = False
-    gui._current_item = gui._live_spectrum
+    # 4. When viewing live_item as current, it is NOT duplicated in additional_items
+    gui._state.set_live_spectrum(live_spec)
+    gui._state.live_item.visible = False
+    gui._state.show_live()
     gui._redraw_graph('viewing live')
-    assert gui._live_spectrum.visible is True
+    assert gui._state.live_item.visible is True
     assert graph._last_data[0] is live_spec
     assert graph._last_data[1] == [h1, h2]
 
@@ -152,19 +154,28 @@ class _LabelStub:
             self.text = text
 
 
+class _ButtonStub:
+    def __init__(self, disabled=False):
+        self.disabled = disabled
+
+
 class _HistoryTableStub:
     def __init__(self):
         self.items = []
         self.selected = None
         self.select_calls = []
+        self.updated = []
 
-    def add_item(self, item, select=False):
-        self.items.append(item)
+    def add_item(self, item, select=False, position='end'):
+        if position == 0:
+            self.items.insert(0, item)
+        else:
+            self.items.append(item)
         if select:
             self.select_item(item)
 
-    def update_item(self, _item):
-        pass
+    def update_item(self, item):
+        self.updated.append(item)
 
     def select_item(self, item):
         self.selected = item
@@ -183,14 +194,14 @@ def _make_history_gui(*, graph_options=None, showing_all=True, history_size=10):
     canvas = make_canvas()
     graph = GraphLine(canvas, options=graph_options)
     gui = PlotGUI.__new__(PlotGUI)
+    gui._root = None
     gui._graph = graph
     gui._graph_type = GraphType.LINE
     gui._spectrum = None
-    gui._live_spectrum = LiveCapturedSpectrum(
-        locked=True, visible=False, spectrum_callable=lambda: gui._spectrum
+    gui._spectrum_agg_sm = SpectrumAggregatorSmoother(
+        SpectrumAggregator(1), SpectrumSmoother(0, 'boxcar')
     )
-    gui._current_item = None
-    gui._history = SpectrumHistory(history_size, on_evict=gui._handle_history_eviction)
+    gui._state = PlotState(history_size=history_size)
     ht = _HistoryTableStub()
     xaz = _ZoomRecorder(showing_all=showing_all)
     gui._ui_elements = AttrDict(
@@ -200,6 +211,8 @@ def _make_history_gui(*, graph_options=None, showing_all=True, history_size=10):
         history_label=_LabelStub(),
         acquisition_label=_LabelStub(),
         integration_label=_LabelStub(),
+        last_spectrum_button=_ButtonStub(disabled=True),
+        snap_button=_ButtonStub(disabled=True),
     )
     return gui, canvas, graph, ht, xaz
 
@@ -219,12 +232,12 @@ def test_add_more_saved_files_redraws_graph_from_empty_history(monkeypatch):
 
     gui.action_add_more_saved_files()
 
-    assert len(gui._history) == 1
-    assert gui._history.current_index == 0
-    assert gui._current_item is gui._history[0]
-    assert ht.items == [gui._history[0]]
-    assert ht.selected is gui._history[0]
-    assert ht.select_calls == [gui._history[0]]
+    assert len(gui._state.history) == 1
+    assert gui._state.history.current_index == 0
+    assert gui._state.current is gui._state.history[0]
+    assert ht.items == [gui._state.history[0]]
+    assert ht.selected is gui._state.history[0]
+    assert ht.select_calls == [gui._state.history[0]]
     assert graph._last_data == (spec, [])
     assert list(graph._line.get_xdata()) == [400, 550, 700]
     assert canvas.draw_idle_calls == 1
@@ -239,8 +252,9 @@ def test_add_more_saved_files_multiple_redraws_once_and_updates_global_bounds(mo
         showing_all=False,
     )
     existing = make_spectrum({450: 100.0, 650: 200.0}, name='existing')
-    gui._add_to_history(gui._captured_spectrum_for('json:existing.json', existing))
-    gui._update_graph_to(0)
+    gui._apply_state_change(
+        gui._state.add_loaded('json:existing.json', existing), 'seed'
+    )
     canvas.draw_idle_calls = 0
     ht.select_calls.clear()
     xaz.calls.clear()
@@ -260,12 +274,12 @@ def test_add_more_saved_files_multiple_redraws_once_and_updates_global_bounds(mo
 
     gui.action_add_more_saved_files()
 
-    assert len(gui._history) == 3
-    assert gui._history.current_index == 2
-    assert gui._current_item is gui._history[2]
-    assert ht.selected is gui._history[2]
-    assert ht.select_calls == [gui._history[2]]
-    assert graph._last_data == (spec2, [gui._history[0], gui._history[1]])
+    assert len(gui._state.history) == 3
+    assert gui._state.history.current_index == 2
+    assert gui._state.current is gui._state.history[2]
+    assert ht.selected is gui._state.history[2]
+    assert ht.select_calls == [gui._state.history[2]]
+    assert graph._last_data == (spec2, [gui._state.history[0], gui._state.history[1]])
     assert graph.xlim == (380, 780)
     assert graph.ylim == pytest.approx((0.0, 500.0 * XYGraph.Y_MARGIN))
     assert canvas.draw_idle_calls == 1
@@ -277,11 +291,10 @@ def test_add_more_saved_files_multiple_redraws_once_and_updates_global_bounds(mo
 def test_add_more_saved_files_while_viewing_live_switches_and_keeps_live_visible(monkeypatch):
     gui, canvas, graph, ht, _xaz = _make_history_gui()
     live_spec = make_spectrum({360: 40.0, 800: 400.0}, name='live')
-    gui._spectrum = live_spec
-    ht.add_item(gui._live_spectrum, select=False)
-    gui._update_graph_to(None)
-    assert gui._current_item is gui._live_spectrum
-    assert gui._live_spectrum.visible is True
+    gui._state.auto_capture = False
+    gui._apply_state_change(gui._state.record_live(live_spec), 'live')
+    assert gui._state.current is gui._state.live_item
+    assert gui._state.live_item.visible is True
     canvas.draw_idle_calls = 0
     ht.select_calls.clear()
 
@@ -297,11 +310,11 @@ def test_add_more_saved_files_while_viewing_live_switches_and_keeps_live_visible
 
     gui.action_add_more_saved_files()
 
-    assert gui._history.current_index == 0
-    assert gui._current_item is gui._history[0]
-    assert ht.selected is gui._history[0]
-    assert ht.select_calls == [gui._history[0]]
-    assert graph._last_data == (saved_spec, [gui._live_spectrum])
+    assert gui._state.history.current_index == 0
+    assert gui._state.current is gui._state.history[0]
+    assert ht.selected is gui._state.history[0]
+    assert ht.select_calls == [gui._state.history[0]]
+    assert graph._last_data == (saved_spec, [gui._state.live_item])
     assert canvas.draw_idle_calls == 1
     assert gui._ui_elements.history_label.text == 'hist 1/1+L'
 
@@ -309,8 +322,9 @@ def test_add_more_saved_files_while_viewing_live_switches_and_keeps_live_visible
 def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
     gui, canvas, graph, ht, xaz = _make_history_gui()
     existing = make_spectrum({450: 100.0, 650: 200.0}, name='existing')
-    gui._add_to_history(gui._captured_spectrum_for('json:existing.json', existing))
-    gui._update_graph_to(0)
+    gui._apply_state_change(
+        gui._state.add_loaded('json:existing.json', existing), 'seed'
+    )
     canvas.draw_idle_calls = 0
     ht.select_calls.clear()
     xaz.calls.clear()
@@ -319,8 +333,8 @@ def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
     # 1. Cancelled dialog: complete no-op
     monkeypatch.setattr('tobes_ui.new_plot.filedialog.askopenfilenames', lambda **_kw: ())
     gui.action_add_more_saved_files()
-    assert len(gui._history) == 1
-    assert gui._current_item is gui._history[0]
+    assert len(gui._state.history) == 1
+    assert gui._state.current is gui._state.history[0]
     assert canvas.draw_idle_calls == 0
     assert not ht.select_calls
     assert not xaz.calls
@@ -336,8 +350,8 @@ def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
     )
     monkeypatch.setattr('tobes_ui.new_plot.Loader.load', _always_fail)
     gui.action_add_more_saved_files()
-    assert len(gui._history) == 1
-    assert gui._current_item is gui._history[0]
+    assert len(gui._state.history) == 1
+    assert gui._state.current is gui._state.history[0]
     assert graph._last_data == (existing, [])
     assert canvas.draw_idle_calls == 0
     assert not ht.select_calls
@@ -361,22 +375,21 @@ def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
     )
     monkeypatch.setattr('tobes_ui.new_plot.Loader.load', _mixed_load)
     gui.action_add_more_saved_files()
-    assert len(gui._history) == 3
-    assert gui._history.current_index == 2
-    assert gui._current_item is gui._history[2]
-    assert graph._last_data == (good2, [gui._history[0], gui._history[1]])
+    assert len(gui._state.history) == 3
+    assert gui._state.history.current_index == 2
+    assert gui._state.current is gui._state.history[2]
+    assert graph._last_data == (good2, [gui._state.history[0], gui._state.history[1]])
     assert canvas.draw_idle_calls == 1
-    assert ht.select_calls == [gui._history[2]]
+    assert ht.select_calls == [gui._state.history[2]]
     assert gui._ui_elements.status_label.text == 'File load: success=2, invalid=1'
 
 
 def test_add_more_saved_files_stays_consistent_when_evicting_active_entry(monkeypatch):
     gui, canvas, graph, ht, _xaz = _make_history_gui(history_size=1)
     old_spec = make_spectrum({450: 100.0, 650: 200.0}, name='old')
-    gui._add_to_history(
-        gui._captured_spectrum_for(file=None, spectrum=old_spec, dirty=True, locked=False)
+    gui._apply_state_change(
+        gui._state.add_loaded(None, old_spec, dirty=True, locked=False), 'seed'
     )
-    gui._update_graph_to(0)
     canvas.draw_idle_calls = 0
 
     new_spec = make_spectrum({400: 80.0, 700: 320.0}, name='new')
@@ -391,12 +404,121 @@ def test_add_more_saved_files_stays_consistent_when_evicting_active_entry(monkey
 
     gui.action_add_more_saved_files()
 
-    assert len(gui._history) == 1
-    assert gui._history.current_index == 0
-    assert gui._current_item is gui._history[0]
-    assert gui._current_item.spectrum is new_spec
-    assert ht.items == [gui._history[0]]
-    assert ht.selected is gui._history[0]
+    assert len(gui._state.history) == 1
+    assert gui._state.history.current_index == 0
+    assert gui._state.current is gui._state.history[0]
+    assert gui._state.current.spectrum is new_spec
+    assert ht.items == [gui._state.history[0]]
+    assert ht.selected is gui._state.history[0]
     assert graph._last_data == (new_spec, [])
-    assert canvas.draw_idle_calls >= 1
+    assert canvas.draw_idle_calls == 1
     assert gui._ui_elements.history_label.text == 'hist 1/1'
+
+
+def test_action_locked_change_evicting_active_entry_redraws_once():
+    gui, canvas, graph, ht, _xaz = _make_history_gui(history_size=1)
+    s1 = make_spectrum({450: 100.0, 650: 200.0}, name='s1')
+    s2 = make_spectrum({420: 80.0, 680: 250.0}, name='s2')
+    gui._apply_state_change(
+        gui._state.add_loaded_many([('json:s1.json', s1), ('json:s2.json', s2)]), 'seed'
+    )
+    h1, h2 = gui._state.history[0], gui._state.history[1]
+    gui.action_select([h1.uid])
+    canvas.draw_idle_calls = 0
+    ht.select_calls.clear()
+
+    # Unlocking active h1 when len(history)=2 > max_size=1 evicts h1 cleanly
+    gui.action_locked_change([h1.uid], mode='unset')
+
+    assert gui._state.history.entries() == [h2]
+    assert gui._state.current is h2
+    assert ht.items == [h2]
+    assert ht.selected is h2
+    assert ht.select_calls == [h2]
+    assert graph._last_data == (s2, [])
+    assert canvas.draw_idle_calls == 1
+    assert gui._ui_elements.history_label.text == 'hist 1/1'
+
+
+def test_actions_use_item_uid_and_handle_live_capture_and_snapshot(monkeypatch):
+    gui, canvas, graph, ht, _xaz = _make_history_gui(history_size=5)
+    s1 = make_spectrum({450: 100.0, 650: 200.0}, name='s1')
+    s2 = make_spectrum({420: 50.0, 680: 300.0}, name='s2')
+
+    # Live acquisition with auto_capture=True registers live row at index 0 + adds history entry
+    gui._process_spectrum(s1, usable=True)
+    assert gui._ui_elements.last_spectrum_button.disabled is False
+    assert ht.items[0] is gui._state.live_item
+    assert len(gui._state.history) == 1
+    h1 = gui._state.history[0]
+    assert gui._state.current is h1
+
+    # Turn auto_capture off, acquire s2 -> live becomes current; snapshot adds h2
+    gui.action_auto_capture_into_history(False)
+    assert gui._ui_elements.snap_button.disabled is False
+    gui._process_spectrum(s2, usable=True)
+    assert gui._state.is_live_current is True
+    assert gui._state.live_item.dirty is True
+
+    gui.action_snapshot_current_spectrum()
+    assert len(gui._state.history) == 2
+    h2 = gui._state.history[1]
+    assert gui._state.is_live_current is True
+    assert gui._state.live_item.dirty is False
+
+    # Visibility change and selection by item.uid (not id(item))
+    gui.action_visibility_change([h1.uid], mode='unset')
+    assert h1.visible is False
+    assert graph._last_data == (s2, [h2])
+
+    gui.action_select([h1.uid])
+    assert gui._state.current is h1
+    assert h1.visible is True
+
+    # Rename by item.uid
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.simpledialog.askstring',
+        lambda *_a, **_kw: 'custom_name',
+    )
+    canvas.draw_idle_calls = 0
+    gui.action_rename([h1.uid])
+    assert h1.spectrum.name == 'custom_name'
+    assert h1.dirty is True
+    assert canvas.draw_idle_calls == 1
+
+    # Delete current history item by 'current'
+    gui.action_delete('current')
+    assert gui._state.history.entries() == [h2]
+    assert gui._state.current is h2
+
+
+def test_history_treeview_name_heading_click_does_not_call_action_select():
+    calls = []
+
+    class _PlotWindowStub:
+        def action_visibility_change(self, uids, mode='toggle'):
+            calls.append(('vis', uids, mode))
+
+        def action_locked_change(self, uids, mode='toggle'):
+            calls.append(('lock', uids, mode))
+
+        def action_save(self, uids):
+            calls.append(('save', uids))
+
+        def action_select(self, uids):
+            calls.append(('select', uids))
+
+    tv = HistoryTreeview.__new__(HistoryTreeview)
+    tv._plot_window = _PlotWindowStub()
+    tv._uid_to_iid = {101: 'I001', 102: 'I002'}
+    tv.identify_region = lambda _x, _y: 'heading'
+
+    # Column #4 is 'name': clicking header must NOT call action_select with all UIDs
+    tv.identify_column = lambda _x: '#4'
+    tv._on_click(SimpleNamespace(x=10, y=5, num=1))
+    assert not calls
+
+    # Column #1 is 'visible': clicking header calls action_visibility_change with all UIDs
+    tv.identify_column = lambda _x: '#1'
+    tv._on_click(SimpleNamespace(x=10, y=5, num=1))
+    assert calls == [('vis', [101, 102], 'set')]

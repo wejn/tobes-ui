@@ -114,6 +114,8 @@ class HistoryTreeview(ttk.Treeview):
 
     def _on_click(self, event):
         """Handler for clicking points on the history."""
+        if self._plot_window is None:
+            return
         region = self.identify_region(event.x, event.y)
         if region != 'heading':
             return
@@ -131,8 +133,6 @@ class HistoryTreeview(ttk.Treeview):
                 self._plot_window.action_locked_change(uids, mode=num_to_mode[event.num])
             case 'dirty':
                 self._plot_window.action_save(uids)
-            case 'name':
-                self._plot_window.action_select(uids)
             case _:
                 LOGGER.debug('action %s has no click-%d handler', col_key, event.num)
 
@@ -227,16 +227,16 @@ class HistoryTreeview(ttk.Treeview):
     def add_item(self, item : CapturedSpectrum, select=False,
                  position : int | Literal['end'] = 'end'):
         """Add item into the treeview at given position, optionally selecting it"""
-        if id(item) in self._uid_to_iid:
-            LOGGER.debug('item %s already on the list, bail', id(item))
+        if item.uid in self._uid_to_iid:
+            LOGGER.debug('item %s already on the list, bail', item.uid)
             return
 
-        iid=self.insert('', position,
-                        values=self._values_for(item),
-                        tags=self._tags_for(item))
-        LOGGER.debug("item: %s -> %s", id(item), iid)
-        self._uid_to_iid[id(item)] = iid
-        self._iid_to_uid[iid] = id(item)
+        iid = self.insert('', position,
+                          values=self._values_for(item),
+                          tags=self._tags_for(item))
+        LOGGER.debug("item: %s -> %s", item.uid, iid)
+        self._uid_to_iid[item.uid] = iid
+        self._iid_to_uid[iid] = item.uid
 
         if select:
             self.select_item(item)
@@ -246,12 +246,12 @@ class HistoryTreeview(ttk.Treeview):
 
         Returns True if item was active.
         """
-        iid = self._uid_to_iid.get(id(item), None)
+        iid = self._uid_to_iid.get(item.uid, None)
         if iid is None:
-            LOGGER.debug('item %d not on list', id(item))
+            LOGGER.debug('item %d not on list', item.uid)
             return False
         self.delete(iid)
-        self._uid_to_iid.pop(id(item), None)
+        self._uid_to_iid.pop(item.uid, None)
         self._iid_to_uid.pop(iid, None)
         if self._current_iid == iid:
             self._current_iid = None
@@ -260,13 +260,13 @@ class HistoryTreeview(ttk.Treeview):
 
     def update_item(self, item : CapturedSpectrum):
         """Update item in the treeview"""
-        iid = self._uid_to_iid.get(id(item), None)
+        iid = self._uid_to_iid.get(item.uid, None)
         if iid is None:
-            LOGGER.debug('item %d not on list', id(item))
+            LOGGER.debug('item %d not on list', item.uid)
             return
         self.item(iid,
                   values=self._values_for(item),
-                  tags=self._tags_for(item, is_current=self._current_iid==iid))
+                  tags=self._tags_for(item, is_current=self._current_iid == iid))
 
     def select_item(self, item : CapturedSpectrum | None):
         """Select given item as current, or None"""
@@ -289,11 +289,13 @@ class HistoryTreeview(ttk.Treeview):
                     self.item(child, tags=tags)
         # Now select (if any)
         if item is not None:
-            iid = self._uid_to_iid.get(id(item), None)
+            iid = self._uid_to_iid.get(item.uid, None)
             if iid is not None and self.exists(iid):
                 tags = list(self.item(iid, 'tags'))
-                tags.append(self.CURRENT_TAG)
+                if self.CURRENT_TAG not in tags:
+                    tags.append(self.CURRENT_TAG)
                 self.item(iid, tags=tags)
                 self._current_iid = iid
 
+    # pylint: disable-next=fixme
     # XXX: Breadcrumbs: tooltip probably needs <Motion> and <Leave> bindings

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """New plot window for tobes, learning from wavelength_calibration"""
 
-from collections.abc import Container
+# pylint: disable=fixme,too-many-lines
+
 from datetime import datetime
 import json
 from pathlib import Path
@@ -21,7 +22,7 @@ from tobes_ui.controls.integration import IntegrationControl
 from tobes_ui.controls.sampling import SamplingControl
 from tobes_ui.controls.smoothing import SmoothingControl
 from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
-from tobes_ui.captured_spectrum import CapturedSpectrum, LiveCapturedSpectrum
+from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.common import Timer
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.graph_options import GraphOptionsPanel, GraphOptionsStore
@@ -29,8 +30,8 @@ from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.history_treeview import HistoryTreeview
 from tobes_ui.loader import Loader
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
+from tobes_ui.plot_state import PlotState, StateChange
 from tobes_ui.spectrometer import Spectrometer
-from tobes_ui.spectrum_history import SpectrumHistory
 from tobes_ui.tooltip import ToolTip
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
@@ -62,33 +63,29 @@ from tobes_ui.ui_elements import (
 class PlotGUI(CommonGUI):
     """New plot GUI."""
 
-    def __init__(self, root, spectrometer, initial_data=None, graph_type=GraphType.SPECTRUM,
-                 refresh_type=RefreshType.DISABLED, file_template=None, history_size=50):
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        root,
+        spectrometer,
+        initial_data=None,
+        graph_type=GraphType.SPECTRUM,
+        refresh_type=RefreshType.DISABLED,
+        file_template=None,
+        history_size=50,
+    ):
         if not initial_data:
-            initial_data = []
-
-        self._current_item : None | CapturedSpectrum = None  # Currently shown on the graph
+            initial_data = {}
 
         super().__init__(root, spectrometer, "Plot window")
 
-        self._live_spectrum = LiveCapturedSpectrum(locked=True, visible=False,
-                                                   spectrum_callable=self._last_spectrum)
-        self._live_spectrum_in_history = False  # Whether self._live_spectrum is in self._history
-        self._auto_capture_history = True  # Whether to capture each newly acq spectra into history
+        self._state = PlotState(history_size=history_size, auto_capture=True)
         if 'auto_capture_button' in self._ui_elements:
             self._ui_elements.auto_capture_button.set_state(
-                    self._auto_capture_history)
+                    self._state.auto_capture)
         if 'snap_button' in self._ui_elements:
-            self._ui_elements.snap_button.disabled = self._auto_capture_history
+            self._ui_elements.snap_button.disabled = self._state.auto_capture
         if 'last_spectrum_button' in self._ui_elements:
-            self._ui_elements.last_spectrum_button.disabled = True
-
-        self._history = SpectrumHistory(history_size, on_evict=self._handle_history_eviction)
-
-        if initial_data:
-            for file, spectrum in initial_data.items():
-                self._add_to_history(self._captured_spectrum_for(file, spectrum))
-            LOGGER.debug("Initial data: %s", self._history)
+            self._ui_elements.last_spectrum_button.disabled = not self._state.has_live
 
         self._graph_type : GraphType = None  # current GraphType in use
         self._graph = None  # current tobes_ui.graphs.Graph in use
@@ -98,6 +95,12 @@ class PlotGUI(CommonGUI):
                 'xlim': self._xlim,
                 'ylim': self._ylim,
         }
+
+        if initial_data:
+            delta = self._state.add_loaded_many(initial_data.items())
+            self._apply_state_change(delta, 'initial data')
+            LOGGER.debug("Initial data: %s", self._state.history)
+
         if 'graph_type_dropdown' in self._ui_elements:
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
@@ -111,45 +114,29 @@ class PlotGUI(CommonGUI):
         self._set_refresh_type(
                 refresh_type if spectrometer else RefreshType.DISABLED)
 
-    def _last_spectrum(self) -> CapturedSpectrum:
-        """Returns last spectrum"""
-        return self._spectrum
+    def _apply_state_change(self, delta: StateChange, descriptor: str = 'state change'):
+        """Apply a PlotState delta to HistoryTreeview, controls, labels, and graph."""
+        ht = self._ui_elements.get('history_table')
+        if ht is not None:
+            if delta.live_added:
+                ht.add_item(self._state.live_item, position=0, select=False)
+            for item in delta.removed:
+                ht.delete_item(item)
+            for item in delta.added:
+                ht.add_item(item, select=False)
+            for item in delta.updated:
+                ht.update_item(item)
 
-    def _handle_history_eviction(self, entry : CapturedSpectrum):
-        """Handles history eviction of entry"""
-        LOGGER.debug('%s', id(entry))
-        if 'history_table' not in self._ui_elements:
-            LOGGER.debug('no history table, bail')
-            return
+        if 'last_spectrum_button' in self._ui_elements:
+            self._ui_elements.last_spectrum_button.disabled = not self._state.has_live
 
-        if self._ui_elements.history_table.delete_item(entry):
-            self.action_history_move(relative=0)  # active deleted -> choose new
-
-    def _captured_spectrum_for(self, file, spectrum, dirty=False, locked=True):
-        return CapturedSpectrum(
-            spectrum=spectrum,
-            file_name=file,
-            dirty=dirty,
-            visible=True,
-            locked=locked,
-        )
-
-    def _add_to_history(self, item : CapturedSpectrum, select=True) -> int:
-        """Add item to history (and update history table).
-
-        Returns the index.
-        """
-        idx = self._history.add(item, select=select)
-
-        if 'history_table' in self._ui_elements:
-            self._ui_elements.history_table.add_item(item, select)
-
-        if select:
-            self._current_item = self._history.current
-
-        self._update_bottom_labels()
-
-        return idx
+        if delta.redraw and self._graph is not None:
+            self._redraw_graph(descriptor)
+        else:
+            if delta.current_changed and ht is not None:
+                ht.select_item(self._state.current)
+            if delta.live_added or delta.added or delta.removed or delta.current_changed:
+                self._update_bottom_labels()
 
     def _setup_ui(self):
         self._root.grid_rowconfigure(0, weight=0)
@@ -378,7 +365,7 @@ class PlotGUI(CommonGUI):
 
         return outer
 
-    def _setup_capture_options_frame(self, parent):
+    def _setup_capture_options_frame(self, parent):  # pylint: disable=too-many-locals
         cof_outer = tk.Frame(parent)
         # do NOT call grid(), this is managed by CollapsiblePanedWindow
         cof_outer.grid_columnconfigure(0, weight=1)
@@ -514,59 +501,13 @@ class PlotGUI(CommonGUI):
                     " skip.")
             return
         self._update_status(f"[@{now_str}] A new {spectrum.status} spectra appears.")
-        if 'last_spectrum_button' in self._ui_elements:
-            self._ui_elements.last_spectrum_button.disabled = False
-
-        ht = None
-        if 'history_table' in self._ui_elements:
-            ht = self._ui_elements.history_table
-
-        if not self._live_spectrum_in_history:
-            if ht is not None:
-                ht.add_item(self._live_spectrum, position=0, select=False)
-                self._live_spectrum_in_history = True
-
-        new_index = None  # None = live
-        if self._auto_capture_history:
-            new_index = self._add_to_history(
-                    self._captured_spectrum_for(
-                        file=None, spectrum=self._spectrum, dirty=True, locked=False),
-                    select=False)
-            self._live_spectrum.dirty = False
-        else:
-            self._live_spectrum.dirty = True
-
-        if ht is not None and self._live_spectrum_in_history:
-            ht.update_item(self._live_spectrum)
-
-        self._update_graph_to(new_index)
-
-    def _update_graph_to(self, history_index : int | None):
-        """Updates graph to given history index. If not set (None), then to live spectrum."""
-        if history_index is not None and not 0 <= history_index < len(self._history):
-            LOGGER.debug('invalid history index %d, zeroing out', history_index)
-            history_index = None
-
-        if history_index is None:
-            if self._spectrum is not None:
-                current_item = self._live_spectrum
-                descriptor = 'live'
-            else:
-                current_item = None
-                descriptor = 'none'
-        else:
-            self._history.current_index = history_index
-            current_item = self._history.current
-            descriptor = f'cached@{history_index}'
-
-        # New current item
-        self._current_item = current_item
-
-        self._redraw_graph('-> ' + descriptor)
+        delta = self._state.record_live(self._spectrum)
+        descriptor = '-> live' if self._state.is_live_current else '-> cached'
+        self._apply_state_change(delta, descriptor)
 
     def _redraw_graph(self, descriptor='generic update'):
         """Redraws graph (and history label), citing given descriptor"""
-        current_item = self._current_item
+        current_item = self._state.current
 
         # Ensure visibility + selection
         if current_item is not None and not current_item.visible:
@@ -576,14 +517,7 @@ class PlotGUI(CommonGUI):
         if 'history_table' in self._ui_elements:
             self._ui_elements.history_table.select_item(current_item)
 
-        # Get additional visible items (not the current one)
-        additional_items = self._history.filter(
-                predicate=lambda e: e.visible and id(e) != id(current_item))
-        if (self._live_spectrum is not None
-                and self._live_spectrum.visible
-                and self._live_spectrum.spectrum is not None
-                and id(self._live_spectrum) != id(current_item)):
-            additional_items.insert(0, self._live_spectrum)
+        additional_items = self._state.additional_visible_items()
 
         # Graph it
         with Timer(f"Graph update ({descriptor})"):
@@ -631,29 +565,17 @@ class PlotGUI(CommonGUI):
         if 'history_label' not in self._ui_elements:
             return
 
-        if self._current_item is None:
-            label = f'none (-)/{len(self._history)}'
-        elif self._current_item.live:
-            label = f'live (-)/{len(self._history)}'
-        else:
-            label = f'hist {self._history.current_index+1}/{len(self._history)}'
-            if self._spectrum is not None:
-                label += '+L'
-        self._ui_elements.history_label.config(text=label)
+        self._ui_elements.history_label.config(text=self._state.history_label)
 
-        spectrum = None
-        if self._current_item is not None:
-            spectrum = self._current_item.spectrum
+        spectrum = self._state.current_spectrum
         if 'acquisition_label' in self._ui_elements:
-            if spectrum:
-                self._ui_elements.acquisition_label.config(text=spectrum.status)
-            else:
-                self._ui_elements.acquisition_label.config(text='n/a')
+            self._ui_elements.acquisition_label.config(
+                text=spectrum.status if spectrum else 'n/a'
+            )
         if 'integration_label' in self._ui_elements:
-            if spectrum:
-                self._ui_elements.integration_label.config(text=f'{spectrum.time} ms')
-            else:
-                self._ui_elements.integration_label.config(text='n/a')
+            self._ui_elements.integration_label.config(
+                text=f'{spectrum.time} ms' if spectrum else 'n/a'
+            )
 
     def _apply_capture_ctrl(self, data):
         """Applies capture control data to spectrometer"""
@@ -674,17 +596,15 @@ class PlotGUI(CommonGUI):
         """Applies Sampling Control data"""
         LOGGER.debug(data)
         super()._apply_sampling_ctrl(data)
-
-        if self._current_item and self._current_item.live:
-            self._redraw_graph('sampling ctrl')
+        delta = self._state.set_live_spectrum(self._spectrum)
+        self._apply_state_change(delta, 'sampling ctrl')
 
     def _apply_smoothing_ctrl(self, data):
         """Applies Smoothing Control data"""
         LOGGER.debug(data)
         super()._apply_smoothing_ctrl(data)
-
-        if self._current_item and self._current_item.live:
-            self._redraw_graph('smoothing ctrl')
+        delta = self._state.set_live_spectrum(self._spectrum)
+        self._apply_state_change(delta, 'smoothing ctrl')
 
     def _on_capture_stop(self):
         """Event that runs when capture ist stopped in refresh loop."""
@@ -730,90 +650,44 @@ class PlotGUI(CommonGUI):
                 LOGGER.debug("File '%s' couldn't be parsed, skipping: %s", path, exc)
                 invalid += 1
 
-        last_idx = None
-        for file, spectrum in data.items():
-            last_idx = self._add_to_history(
-                    self._captured_spectrum_for(file, spectrum),
-                    select=False)
-        if last_idx is not None:
-            self._update_graph_to(last_idx)
+        delta = self._state.add_loaded_many(data.items())
+        self._apply_state_change(delta, 'add saved files')
         self._update_status(f'File load: success={success}, invalid={invalid}')
 
     def action_show_live_capture(self):
         """Show live capture"""
-        if self._spectrum is None:
+        delta = self._state.show_live()
+        if not delta.ok:
             self._update_status('No live capture (yet)')
             return
-
-        self._update_graph_to(None)
+        self._apply_state_change(delta, '-> live')
 
     def action_history_move(self, relative=None, absolute=None):
         """Move in history by relative amount or to absolute idx."""
-        if relative is None and absolute is None:
-            LOGGER.debug('neither relative, nor absolute; nothing to do')
-            return
-
         if relative is not None and absolute is not None:
             LOGGER.debug('bug: history move by both: %s,%s', relative, absolute)
 
-        # If showing live, then relative moves to last index (if any)
-        if self._current_item and self._current_item.live and relative is not None:
-            relative = 0
-
-        cur = self._history.current_index
-        if relative is not None:
-            # Relative
-            target = cur+relative
-            direction_up = relative >= 0
-        else:
-            # Absolute
-            target = absolute if absolute >= 0 else len(self._history)+absolute
-            direction_up = absolute >= 0
-            # d.u. could be also based on current index vs target, but that seems weirder
-
-        if not 0 <= target < len(self._history):
-            return # no-op (oob)
-
-        # Try doing the move
-        visible = self._history.indexed(predicate=lambda e: e.visible)
-        if direction_up:
-            new = next((i for (i, x) in visible if i >= target), None)
-        else:
-            new = next((i for (i, x) in reversed(visible) if i <= target), None)
-
-        # Last resort -- last visible
-        if new is None and visible:
-            new = visible[-1][0]
-
-        if new is None:
-            LOGGER.debug('no visible history -- live?')
-
-        self._update_graph_to(new)
+        delta = self._state.move_history(relative=relative, absolute=absolute)
+        if not delta.ok:
+            LOGGER.debug('neither relative, nor absolute; nothing to do')
+            return
+        self._apply_state_change(delta, 'history move')
 
     def action_snapshot_current_spectrum(self):
         """Snapshot current spectrum as an entry in history."""
-        if self._auto_capture_history:
-            self._update_status('Auto capture is on, ignoring snapshot')
+        delta = self._state.snapshot_live()
+        if not delta.ok:
+            if delta.reason == 'auto_capture_on':
+                self._update_status('Auto capture is on, ignoring snapshot')
+            else:
+                self._update_status('No spectrum to snapshot, ignoring')
             return
-
-        spectrum = self._spectrum
-        if spectrum is None:
-            self._update_status('No spectrum to snapshot, ignoring')
-            return
-
-        self._add_to_history(
-                self._captured_spectrum_for(
-                    file=None, spectrum=spectrum, dirty=True, locked=False),
-                select=False)
-        if self._live_spectrum_in_history:
-            self._live_spectrum.dirty = False
-            if 'history_table' in self._ui_elements:
-                self._ui_elements.history_table.update_item(self._live_spectrum)
+        self._apply_state_change(delta, 'snapshot')
 
     def action_auto_capture_into_history(self, capture):
         """Automatically capture newly acquired spectra into history."""
 
-        self._auto_capture_history = capture
+        self._state.auto_capture = capture
         if 'snap_button' in self._ui_elements:
             self._ui_elements.snap_button.disabled = capture
 
@@ -938,115 +812,24 @@ class PlotGUI(CommonGUI):
     def action_visibility_change(self, uids : list[int],
                                  mode : Literal['set', 'toggle', 'unset'] = 'toggle'):
         """Change visible status for a list of uids, in given mode"""
-        if not isinstance(uids, Container):
-            uids = [uids]
         LOGGER.debug("%s, %s", mode, uids)
-
-        if 'history_table' not in self._ui_elements:
+        try:
+            delta = self._state.set_visibility(uids, mode=mode)
+        except ValueError:
+            LOGGER.debug('bug: unhandled mode %s', mode)
             return
-        ht = self._ui_elements.history_table
-
-        current_index = None
-        if self._current_item and not self._current_item.live:
-            current_index = self._history.current_index
-
-        items = self._history.indexed(predicate=lambda entry: id(entry) in uids)
-        if self._live_spectrum is not None and id(self._live_spectrum) in uids:
-            items.append((None, self._live_spectrum))
-
-        for i, e in items:
-            if i == current_index:
-                continue  # do not touch the current entry
-            match mode:
-                case 'set':
-                    e.visible = True
-                case 'toggle':
-                    e.visible = not e.visible
-                case 'unset':
-                    e.visible = False
-                case _:
-                    LOGGER.debug('bug: unhandled mode %s', mode)
-            ht.update_item(e)
-
-        if self._current_item and self._current_item.live:
-            self._redraw_graph('vis change')
-            return
-
-        self.action_history_move(relative=0)
+        self._apply_state_change(delta, 'vis change')
 
     def action_locked_change(self, uids : list[int],
                              mode : Literal['set', 'toggle', 'unset'] = 'toggle'):
         """Change locked status for a list of uids, in given mode"""
-        if not isinstance(uids, Container):
-            uids = [uids]
         LOGGER.debug("%s, %s", mode, uids)
-
-        if 'history_table' not in self._ui_elements:
+        try:
+            delta = self._state.set_locked(uids, mode=mode)
+        except ValueError:
+            LOGGER.debug('bug: unhandled mode %s', mode)
             return
-        ht = self._ui_elements.history_table
-
-        for uid in uids:
-            idx, entry = next(((i, x) for (i, x) in
-                               self._history.indexed(predicate=lambda e, uid=uid: id(e) == uid)),
-                              (None, None))
-            if self._live_spectrum is not None and uid == id(self._live_spectrum):
-                continue  # do not touch last acquisition (not in history table anyway)
-
-            if idx is None:
-                LOGGER.debug('not here: %d', uid)
-                continue
-
-            match mode:
-                case 'set':
-                    self._history.set_locked(idx, True)
-                case 'toggle':
-                    self._history.set_locked(idx, not entry.locked)
-                case 'unset':
-                    self._history.set_locked(idx, False)
-                case _:
-                    LOGGER.debug('bug: unhandled mode %s', mode)
-            ht.update_item(entry)
-
-    def _normalize_uids(self, uids : list[int] | Literal['current', 'all'],
-                        allow_all=False, allow_current_live=False) -> list[int]:
-        """Normalizes list of uids"""
-        if 'current' == uids:
-            if self._current_item:
-                if not allow_current_live and self._current_item.live:
-                    uids = []
-                else:
-                    uids = [id(self._current_item)]
-            else:
-                uids = []
-        elif 'all' == uids:
-            if allow_all:
-                uids = [id(e) for e in self._history.entries()]
-            else:
-                uids = []
-        if not isinstance(uids, Container):
-            uids = [uids]
-
-        return uids
-
-    def _uid_to_item(self, uid : int) -> CapturedSpectrum:
-        """Finds item for given uid, either in live or history"""
-        # Current
-        if uid == id(self._current_item):
-            return self._current_item
-
-        # Live
-        if self._live_spectrum and uid == id(self._live_spectrum):
-            return self._live_spectrum
-
-        # History
-        entry = next((x for _i, x in
-                      self._history.indexed( predicate=lambda e: id(e) == uid)),
-                     None)
-        if entry is None:
-            LOGGER.debug('no entry with uid %d', uid)
-            return None
-
-        return entry
+        self._apply_state_change(delta, 'lock change')
 
     def _path_from_template(self, filetype, item : CapturedSpectrum, with_graph_type = True):
         snap_time = item.spectrum.ts if item is not None else time.time()
@@ -1069,111 +852,105 @@ class PlotGUI(CommonGUI):
             filename = self._file_template.format(**template_values) + filetype
         return Path(filename)
 
+    def _save_single_item(self, uid: int) -> tuple[str, str | None]:
+        """Save one item by uid. Returns (outcome, saved_file_name)."""
+        item = self._state.get_item(uid)
+        if item is None or item.spectrum is None:
+            return ('invalid', None)
+        if not item.dirty:
+            return ('not_dirty', None)
+
+        file_name = item.file_name
+        if not file_name or not file_name.startswith('json:'):
+            if not file_name:
+                # No filename yet
+                path = self._path_from_template('json', item, with_graph_type=False)
+            else:
+                # Non-native file type -> add json
+                _type, file_id = file_name.split(':', 1)
+                path = Path(file_id + '.json')
+
+            name = f'"{item.spectrum.name}"' if item.spectrum.name else 'spectrum'
+            filename = filedialog.asksaveasfilename(
+                    title=f'Save {name} as...',
+                    defaultextension='.json',
+                    filetypes=[
+                        ('JSON files', '*.json'),
+                        ('All files', '*.*')
+                    ],
+                    initialfile=path.name,
+                    initialdir=path.parent,
+                    confirmoverwrite=True,  # FIXME: app-setting?
+            )
+            if not filename:
+                return ('no_filename', None)
+            file_name = 'json:' + filename
+
+        type_, file_id = file_name.split(':', 1)
+        if type_ != 'json':
+            LOGGER.debug('invalid filetype to save: %s (uid %s)', file_name, uid)
+            return ('invalid', None)
+
+        with open(file_id, 'w', encoding='utf-8') as file:
+            file.write(item.spectrum.to_json())
+        delta = self._state.mark_saved(uid, file_name=file_name)
+        self._apply_state_change(delta, 'save')
+        return ('saved', file_name)
+
     def action_save(self, uids : list[int] | Literal['current']):
         """Save given uids as raw tobes json"""
-        uids = self._normalize_uids(uids, allow_current_live=True)
+        uids = self._state.resolve_uids(uids, allow_current_live=True)
         LOGGER.debug("%s", uids)
-
-        ht = None
-        if 'history_table' in self._ui_elements:
-            ht = self._ui_elements.history_table
 
         if not uids:
             self._update_status('Nothing to save.')
+            return
 
-        invalid = 0  # no item for uid, or invalid filetype
-        no_filename = 0  # no filename given
-        not_dirty = 0  # not dirty
-        saved = 0  # actually saved
+        counts = {'saved': 0, 'not_dirty': 0, 'no_filename': 0, 'invalid': 0}
+        last_saved_name = None
         for uid in uids:
-            item = self._uid_to_item(uid)
-            if item is None:
-                invalid += 1
-                continue
-
-            if not item.dirty:
-                not_dirty += 1
-                continue
-
-            if not item.file_name or not item.file_name.startswith('json:'):
-                if not item.file_name:
-                    # No filename yet
-                    path = self._path_from_template('json', item, with_graph_type=False)
-                else:
-                    # Non-native file type -> add json
-                    type_, file_id = item.file_name.split(':', 1)
-                    path = Path(file_id + '.json')
-
-                if item.spectrum.name:
-                    name = f'"{item.spectrum.name}"'
-                else:
-                    name = 'spectrum'
-                filename = filedialog.asksaveasfilename(
-                        title=f'Save {name} as...',
-                        defaultextension='.json',
-                        filetypes=[
-                            ('JSON files', '*.json'),
-                            ('All files', '*.*')
-                            ],
-                        initialfile=path.name,
-                        initialdir=path.parent,
-                        confirmoverwrite=True,  # FIXME: app-setting?
-                )
-
-                if not filename:
-                    no_filename += 1
-                    continue
-
-                item.file_name = 'json:' + filename
-
-            type_, file_id = item.file_name.split(':', 1)
-            if type_ != 'json':
-                LOGGER.debug('invalid filetype to save: %s (uid %s)', item.file_name, uid)
-                invalid += 1
-                continue
-
-            with open(file_id, 'w', encoding='utf-8') as file:
-                file.write(item.spectrum.to_json())
-            item.dirty=False
-            saved += 1
-            if ht is not None:
-                ht.update_item(item)
+            outcome, saved_name = self._save_single_item(uid)
+            counts[outcome] += 1
+            if saved_name is not None:
+                last_saved_name = saved_name
 
         if len(uids) == 1:
-            if saved > 0:
-                self._update_status(f'Saved as: {item.file_name}')
-            elif invalid > 0:
+            if counts['saved'] > 0:
+                self._update_status(f'Saved as: {last_saved_name}')
+            elif counts['invalid'] > 0:
                 self._update_status('Not saved: invalid item.')
-            elif no_filename > 0:
+            elif counts['no_filename'] > 0:
                 self._update_status('Not saved.')
-            elif not_dirty > 0:
+            elif counts['not_dirty'] > 0:
                 self._update_status('Not saved: not dirty.')
             else:
                 self._update_status('Not saved: dunno why.')
-        else:
-            reasons = []
-            if saved > 0:
-                reasons.append(f'ok={saved}')
-            if not_dirty > 0:
-                reasons.append(f'not dirty={not_dirty}')
-            if no_filename > 0:
-                reasons.append(f'no filename={no_filename}')
-            if invalid > 0:
-                reasons.append(f'invalid={invalid}')
-            self._update_status(f'Multi-save {saved}/{len(uids)}: {", ".join(reasons)}')
+            return
+
+        labels = (
+            ('saved', 'ok'),
+            ('not_dirty', 'not dirty'),
+            ('no_filename', 'no filename'),
+            ('invalid', 'invalid'),
+        )
+        reasons = [f'{label}={counts[key]}' for key, label in labels if counts[key] > 0]
+        self._update_status(
+            f'Multi-save {counts["saved"]}/{len(uids)}: {", ".join(reasons)}'
+        )
 
     def action_plot_save(self):
         """Save current plot as png"""
-        if self._current_item is None:
+        current_item = self._state.current
+        if current_item is None:
             self._update_status('Nothing to save (yet).')
             return
         if 'plot_canvas' not in self._ui_elements:
             LOGGER.debug('no canvas')
             return
 
-        path = self._path_from_template('png', self._current_item)
-        if self._current_item.spectrum.name:
-            name = f'"{self._current_item.spectrum.name}"'
+        path = self._path_from_template('png', current_item)
+        if current_item.spectrum.name:
+            name = f'"{current_item.spectrum.name}"'
         else:
             name = 'plot'
         filename = filedialog.asksaveasfilename(
@@ -1199,79 +976,48 @@ class PlotGUI(CommonGUI):
 
     def action_rename(self, uids : list[int] | Literal['current']):
         """Rename given uids"""
-        uids = self._normalize_uids(uids, allow_current_live=True)
+        uids = self._state.resolve_uids(uids, allow_current_live=True)
         if len(uids) != 1:
             self._update_status(f'Need exactly one item to rename, got {len(uids)}')
             return
 
         uid = uids[0]
-        item = self._uid_to_item(uid)
-        if item is None:
+        item = self._state.get_item(uid)
+        if item is None or item.spectrum is None:
             return
 
         result = simpledialog.askstring("Plot name", "Plot name:",
                                         parent=self._root,
                                         initialvalue=item.spectrum.name)
         if result is not None:
-            item.spectrum.name = result
-            item.dirty = True
-            if 'history_table' in self._ui_elements:
-                self._ui_elements.history_table.update_item(item)
-            if item.visible:
-                self._redraw_graph('name change')
+            delta = self._state.rename(uid, result)
+            self._apply_state_change(delta, 'name change')
 
     def action_select(self, uids : list[int]):
         """Select given uids"""
-        uids = self._normalize_uids(uids, allow_current_live=True)
+        uids = self._state.resolve_uids(uids, allow_current_live=True)
         if len(uids) != 1:
             self._update_status(f'Need exactly one item to select, got {len(uids)}')
             return
 
-        uid = uids[0]
-        if uid == id(self._live_spectrum):
-            self._update_graph_to(None)
+        delta = self._state.select_uid(uids[0])
+        if not delta.ok:
+            if delta.reason == 'no_live':
+                self._update_status('No live capture (yet)')
+            else:
+                LOGGER.debug('no entry with uid %d', uids[0])
             return
-
-        idx, entry = next(((i, x) for (i, x) in
-                           self._history.indexed( predicate=lambda e: id(e) == uid)),
-                          (None, None))
-        if idx is None or entry is None:
-            LOGGER.debug('no entry with uid %d', uid)
-            return
-
-        self._update_graph_to(idx)
+        self._apply_state_change(delta, 'select')
 
     def action_delete(self, uids : list[int] | Literal['current', 'all']):
         """Delete given uids"""
-        uids = self._normalize_uids(uids, allow_all=True)
-
-        if uids == []:
+        # FIXME: "unsaved" dialog? (especially for > 1)
+        delta = self._state.delete(uids)
+        if not delta.ok:
             self._update_status('Nothing to delete.')
             return
+        self._apply_state_change(delta, 'deletes')
 
-        # FIXME: "unsaved" dialog? (especially for > 1)
-
-        indexes = [i for i, _x in self._history.indexed(predicate=lambda e: id(e) in uids)]
-
-        ht = None
-        if 'history_table' in self._ui_elements:
-            ht = self._ui_elements.history_table
-        for idx in sorted(indexes, reverse=True):
-            if 0 <= idx < len(self._history):
-                if ht is not None:
-                    ht.delete_item(self._history[idx])
-                self._history.remove(idx, force=True)
-
-        if self._current_item and self._current_item.live:
-            self._redraw_graph('deletes')
-            return
-
-        ci = self._history.current_index
-        if ci == -1:
-            # No data -> move to 'live' (if available)
-            self._update_graph_to(None)
-        else:
-            self.action_history_move(relative=0)
 
 if __name__ == "__main__":
     # pylint: disable=duplicate-code
