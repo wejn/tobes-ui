@@ -126,7 +126,11 @@ def _build_series(wavelengths, values) -> SpectrumSeries:
 
 @dataclass
 class Spectrum:
-    """Wraps measured spectrum"""
+    """Wraps measured spectrum.
+
+    Note: the `series` and `bounds` caches don't refresh when you manipulate
+    `spd`, `wavelengths_raw`, or `spd_raw`. Don't mutate them in place.
+    """
     status: ExposureStatus
     exposure: ExposureMode
     time: float
