@@ -12,7 +12,9 @@ from tobes_ui.captured_spectrum import (  # pylint: disable=wrong-import-positio
     CapturedSpectrum,
     LiveCapturedSpectrum,
 )
+from tobes_ui.common import AttrDict  # pylint: disable=wrong-import-position
 from tobes_ui.controls.axis_control import AxisControl  # pylint: disable=wrong-import-position
+from tobes_ui.controls.display import DisplayControl  # pylint: disable=wrong-import-position
 from tobes_ui.graph_options import (  # pylint: disable=wrong-import-position
     GraphOptionsPanel,
     GraphOptionsStore,
@@ -25,6 +27,7 @@ from tobes_ui.graphs import (  # pylint: disable=wrong-import-position
     GraphTM3018,
     XYGraph,
 )
+from tobes_ui.new_plot import PlotGUI  # pylint: disable=wrong-import-position
 from tobes_ui.spectrometer import (  # pylint: disable=wrong-import-position
     ExposureMode,
     ExposureStatus,
@@ -749,7 +752,7 @@ def test_axis_control_preserves_fixed_min_max_across_auto_and_vis_switches():
     assert changed is False
 
 
-def test_xy_graph_renders_raw_series_when_raw_data_option_enabled():
+def test_xy_graph_renders_raw_series_when_display_raw_data_enabled():
     canvas = make_canvas()
     spec = Spectrum(
         status=ExposureStatus.NORMAL,
@@ -768,7 +771,7 @@ def test_xy_graph_renders_raw_series_when_raw_data_option_enabled():
     graph = GraphLine(
         canvas,
         spectrum=spec,
-        options={'raw_data': {'enabled': True}},
+        options={'display': {'raw_data': True}},
     )
     assert list(graph._line.get_xdata()) == pytest.approx(  # pylint: disable=protected-access
         [395.5, 550.25, 705.75]
@@ -778,3 +781,151 @@ def test_xy_graph_renders_raw_series_when_raw_data_option_enabled():
     )
     assert graph.xlim == pytest.approx((395.5, 705.75))
     assert graph.ylim == pytest.approx((0.0, 250.0 * XYGraph.Y_MARGIN))
+
+    # Toggling raw_data back to False via apply_options re-renders interpolated spd
+    assert graph.apply_options('display', {'raw_data': False}) is True
+    assert list(graph._line.get_xdata()) == pytest.approx([400.0, 700.0])  # pylint: disable=protected-access
+    assert list(graph._line.get_ydata()) == pytest.approx([10.0, 20.0])  # pylint: disable=protected-access
+    assert graph.xlim == pytest.approx((400.0, 700.0))
+
+    # Redundant same-value display emit does not force redraw
+    assert graph.apply_options('display', {'raw_data': False}) is False
+
+    # Toggling back to True restores raw series
+    assert graph.apply_options('display', {'raw_data': True}) is True
+    assert list(graph._line.get_xdata()) == pytest.approx(  # pylint: disable=protected-access
+        [395.5, 550.25, 705.75]
+    )
+
+
+def test_graph_spectrum_raw_data_updates_rainbow_range():
+    canvas = make_canvas()
+    spec = Spectrum(
+        status=ExposureStatus.NORMAL,
+        exposure=ExposureMode.MANUAL,
+        time=10.0,
+        spd={400: 10.0, 700: 20.0},
+        wavelength_range=range(400, 700),
+        wavelengths_raw=[348.8, 550.2, 812.4],
+        spd_raw=[5.0, 150.0, 10.0],
+        ts=datetime(2026, 1, 1, 12, 0, 0),
+        name='raw-spec',
+        y_axis='Counts',
+        device='fake',
+        meta={},
+    )
+    graph = GraphSpectrum(canvas, spectrum=spec)
+    assert graph._range == range(400, 700)  # pylint: disable=protected-access
+
+    assert graph.apply_options('display', {'raw_data': True}) is True
+    assert graph._range == range(348, 813)  # pylint: disable=protected-access
+    extent = graph._im.get_extent()  # pylint: disable=protected-access
+    assert (extent[0], extent[1]) == pytest.approx((348, 813))
+    assert (extent[2], extent[3]) == pytest.approx((0.0, 150.0 * XYGraph.Y_MARGIN))
+
+
+def test_y_axis_option_change_preserves_zoomed_x_axis():
+    for graph_cls in (GraphLine, GraphSpectrum):
+        canvas = make_canvas()
+        spec = make_spectrum({380: 10.0, 550: 200.0, 780: 50.0}, wl_range=range(380, 780))
+        graph = graph_cls(canvas, spectrum=spec)
+
+        # Simulate XAxisZoomControl zooming into 500..600
+        canvas.axis.set_xlim(500.0, 600.0)
+
+        # Changing Y-axis must NOT clobber the zoomed X range
+        assert graph.apply_options('y_axis', {'mode': 'fixed', 'min': 0.0, 'max': 500.0}) is True
+        assert canvas.axis.get_ylim() == pytest.approx((0.0, 500.0))
+        assert canvas.axis.get_xlim() == pytest.approx((500.0, 600.0))
+        if isinstance(graph, GraphSpectrum):
+            extent = graph._im.get_extent()  # pylint: disable=protected-access
+            assert (extent[2], extent[3]) == pytest.approx((0.0, 500.0))
+
+        # Changing X-axis explicitly DOES update X limits
+        assert graph.apply_options('x_axis', {'mode': 'vis'}) is True
+        assert canvas.axis.get_xlim() == pytest.approx(AxisControl.VISIBLE_SPECTRUM)
+        assert canvas.axis.get_ylim() == pytest.approx((0.0, 500.0))
+
+
+def test_plot_gui_option_change_zoom_sync():
+    class _StubZoom:
+        def __init__(self, showing_all=False):
+            self.showing_all = showing_all
+            self.calls = []
+
+        def update_limits(self, xlim=None, reset_zoom=False):
+            self.calls.append((xlim, reset_zoom))
+
+    canvas = make_canvas()
+    spec = Spectrum(
+        status=ExposureStatus.NORMAL,
+        exposure=ExposureMode.MANUAL,
+        time=10.0,
+        spd={400: 10.0, 700: 200.0},
+        wavelength_range=range(400, 700),
+        wavelengths_raw=[390.5, 550.0, 710.5],
+        spd_raw=[5.0, 250.0, 15.0],
+        ts=datetime(2026, 1, 1, 12, 0, 0),
+        name='zoom-sync',
+        y_axis='Counts',
+        device='fake',
+        meta={},
+    )
+    graph = GraphLine(canvas, spectrum=spec)
+    canvas.axis.set_xlim(500.0, 600.0)
+
+    gui = PlotGUI.__new__(PlotGUI)
+    gui._graph = graph  # pylint: disable=protected-access
+    gui._graph_type = GraphType.LINE  # pylint: disable=protected-access
+    gui._graph_options_store = GraphOptionsStore()  # pylint: disable=protected-access
+    xaz = _StubZoom(showing_all=False)
+    gui._ui_elements = AttrDict(xaxis_zoom=xaz)  # pylint: disable=protected-access
+
+    # 1. Y-axis change: does NOT touch xaxis_zoom and keeps zoomed X on axis
+    gui._on_graph_option_change(  # pylint: disable=protected-access
+        'y_axis', {'mode': 'fixed', 'min': 0.0, 'max': 100.0}
+    )
+    assert not xaz.calls
+    assert canvas.axis.get_xlim() == pytest.approx((500.0, 600.0))
+    assert canvas.axis.get_ylim() == pytest.approx((0.0, 100.0))
+
+    # 2. Display raw_data toggle: updates zoom limits preserving current zoom (reset_zoom=False)
+    gui._on_graph_option_change('display', {'raw_data': True})  # pylint: disable=protected-access
+    assert xaz.calls == [((390.5, 710.5), False)]
+
+    # 3. X-axis change: resets zoom (reset_zoom=True)
+    gui._on_graph_option_change('x_axis', {'mode': 'vis'})  # pylint: disable=protected-access
+    assert xaz.calls[-1] == (AxisControl.VISIBLE_SPECTRUM, True)
+
+
+def test_locus_and_tm30_ignore_raw_data_on_non_uniform_real_spectrum():
+    # Non-uniform sub-nm raw wavelengths (like OceanOptics Flame-S) must not crash colorimetry
+    spec = Spectrum.from_file('examples/cali-sample.json')
+
+    canvas_locus = make_canvas()
+    locus = GraphCIE1931(canvas_locus, spectrum=spec, options={'display': {'raw_data': True}})
+    assert locus._point is not None  # pylint: disable=protected-access
+
+    canvas_tm30 = make_canvas()
+    tm30 = GraphTM3018(canvas_tm30, spectrum=spec, options={'display': {'raw_data': True}})
+    assert tm30.xlim == (-1.5, 1.5)
+
+
+def test_display_control_option_spec_and_shared_store():
+    display_spec = next(s for s in XYGraph.OPTION_PANELS if s.key == 'display')
+    assert display_spec.control_cls is DisplayControl
+    assert display_spec.shared is True
+    assert display_spec.default_data == {'raw_data': False}
+    assert dict(DisplayControl.default_data) == {'raw_data': False}
+
+    # Y-axis spec keeps spinbox width <= 7 and supports negative/large float bounds
+    y_spec = next(s for s in XYGraph.OPTION_PANELS if s.key == 'y_axis')
+    assert y_spec.kwargs['spinbox_width'] == 7
+    assert y_spec.kwargs['absolute_limits'][0] < 0.0
+    assert y_spec.kwargs['absolute_limits'][1] > 65535.0
+
+    store = GraphOptionsStore()
+    changed, eff = store.set(GraphType.LINE, display_spec, {'raw_data': True})
+    assert changed is True
+    assert eff == {'raw_data': True}
+    assert store.get(GraphType.SPECTRUM, display_spec) == {'raw_data': True}

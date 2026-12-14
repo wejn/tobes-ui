@@ -625,8 +625,12 @@ class PlotGUI(CommonGUI):
             return
         LOGGER.debug("graph option %s -> %s", key, effective)
         needs_redraw = self._graph.apply_options(key, effective)
-        if key == 'x_axis' and self._graph.zoomable and 'xaxis_zoom' in self._ui_elements:
-            self._ui_elements.xaxis_zoom.update_limits(xlim=self._graph.xlim, reset_zoom=True)
+        if self._graph.zoomable and 'xaxis_zoom' in self._ui_elements:
+            xaz = self._ui_elements.xaxis_zoom
+            if key == 'x_axis':
+                xaz.update_limits(xlim=self._graph.xlim, reset_zoom=True)
+            elif key == 'display' and needs_redraw:
+                xaz.update_limits(xlim=self._graph.xlim, reset_zoom=xaz.showing_all)
         if needs_redraw:
             self._graph.redraw()
 

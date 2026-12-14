@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 import copy
+import math
 import warnings
 
 import colour
@@ -22,6 +23,7 @@ import numpy as np
 
 from .common import ColourBug1426Workaround
 from .controls.axis_control import AxisControl
+from .controls.display import DisplayControl
 from .graph_options import OptionSpec
 from .rainbow import get_rainbow_for_range
 from .types import GraphType
@@ -55,11 +57,6 @@ class Graph(ABC):
         self._ylim = None  # Default (boom)
         self._last_data = (None, [])
         self._options = self._init_options(options)
-
-    @property
-    def _use_raw(self) -> bool:
-        """Whether this graph should render raw (uninterpolated) spectrum data."""
-        return bool(self._options.get('raw_data', {}).get('enabled', False))
 
     @classmethod
     def default_options(cls) -> dict[str, dict]:
@@ -157,12 +154,21 @@ class XYGraph(Graph, ABC):
             control_cls=AxisControl,
             title='Y-Axis',
             kwargs={
-                'absolute_limits': (0.0, 65535.0),
+                'absolute_limits': (-1e6, 1e9),
+                'spinbox_width': 7,
             },
             lim_fetcher='ylim',
             shared=True,
             managed_keys=frozenset({'mode', 'min', 'max'}),
             default={'mode': AxisControl.DEFAULT_MODE, 'min': 0.0, 'max': 65535.0},
+        ),
+        OptionSpec(
+            key='display',
+            control_cls=DisplayControl,
+            title='Display',
+            shared=True,
+            managed_keys=frozenset({'raw_data'}),
+            default={'raw_data': False},
         ),
     )
 
@@ -175,6 +181,11 @@ class XYGraph(Graph, ABC):
         self._axis.set_title(self.DEFAULT_TITLE)
         self._axis.grid(True, alpha=0.3)
         self._axis.set_aspect('auto')
+
+    @property
+    def _use_raw(self) -> bool:
+        """Whether this graph should render raw (uninterpolated) spectrum data."""
+        return bool(self._options.get('display', {}).get('raw_data', False))
 
     def _reset_xy_state(self):
         """Restore default labels and recompute/apply axis limits."""
@@ -225,17 +236,37 @@ class XYGraph(Graph, ABC):
         hi = max(b.y_max for b in bounds)
         return (0.0, hi * self.Y_MARGIN) if hi > 0 else (0.0, 1.0)
 
-    def _apply_limits(self):
-        """Apply current X and Y limits to the matplotlib axis."""
+    def _apply_x_limit(self):
+        """Apply current X limits to the matplotlib axis."""
         self._axis.set_xlim(*self._xlim)
+
+    def _apply_y_limit(self):
+        """Apply current Y limits to the matplotlib axis."""
         self._axis.set_ylim(*self._ylim)
 
+    def _apply_limits(self):
+        """Apply current X and Y limits to the matplotlib axis."""
+        self._apply_x_limit()
+        self._apply_y_limit()
+
     def apply_options(self, key: str, options: dict) -> bool:
-        """Apply updated options; recompute limits for X/Y axis changes."""
+        """Apply updated options; fast-path X/Y limits or re-render on display changes."""
+        prev_raw = self._use_raw
         super().apply_options(key, options)
-        if key in ('x_axis', 'y_axis'):
+        if key == 'x_axis':
             self._compute_axis_limits()
-            self._apply_limits()
+            self._apply_x_limit()
+            return True
+        if key == 'y_axis':
+            self._compute_axis_limits()
+            self._apply_y_limit()
+            return True
+        if key == 'display' and self._use_raw != prev_raw:
+            spectrum, additional_items = self._last_data
+            if spectrum is None:
+                self._clear()
+            else:
+                self._update(spectrum, additional_items)
             return True
         return False
 
@@ -316,8 +347,15 @@ class GraphSpectrum(XYGraph):
             self._clear()
             return
 
-        if self._range is None or self._range != spectrum.wavelength_range:
-            self._range = spectrum.wavelength_range
+        if self._use_raw:
+            lo_wl = math.floor(series.bounds.x_min)
+            hi_wl = math.ceil(series.bounds.x_max)
+            wl_range = range(lo_wl, max(lo_wl + 1, hi_wl))
+        else:
+            wl_range = spectrum.wavelength_range
+
+        if self._range is None or self._range != wl_range:
+            self._range = wl_range
             rainbow = get_rainbow_for_range(self._range.start, self._range.stop)
             self._im.set_data(rainbow)
 
@@ -339,14 +377,14 @@ class GraphSpectrum(XYGraph):
         self._compute_axis_limits()
         self._apply_limits()
 
-    def _apply_limits(self):
-        """Sync rainbow image extent to effective Y limits before applying axis limits."""
+    def _apply_y_limit(self):
+        """Sync rainbow image extent to effective Y limits before applying Y axis limits."""
         if self._range is not None:
             x0, x1 = self._range.start, self._range.stop
         else:
             x0, x1 = self._xlim
         self._im.set_extent([x0, x1, self._ylim[0], self._ylim[1]])
-        super()._apply_limits()
+        super()._apply_y_limit()
 
 
 class LocusGraph(Graph):
@@ -399,11 +437,11 @@ class LocusGraph(Graph):
 
     def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
-        if spectrum.series(raw=self._use_raw).empty:
+        if spectrum.series().empty:
             self._clear()
             return
 
-        spd = spectrum.to_spectral_distribution(raw=self._use_raw)
+        spd = spectrum.to_spectral_distribution()
         with warnings.catch_warnings():
             warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
             xy_point = XYZ_to_xy(sd_to_XYZ(spd))
@@ -495,11 +533,11 @@ class GraphTM3018(Graph):
 
     def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
-        if spectrum.series(raw=self._use_raw).empty:
+        if spectrum.series().empty:
             self._clear()
             return
 
-        spd = spectrum.to_spectral_distribution(raw=self._use_raw)
+        spd = spectrum.to_spectral_distribution()
 
         # FIXME: Can we do all this without full redraw (expensive)?
 
