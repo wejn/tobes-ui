@@ -125,47 +125,24 @@ class Aggregator:
                 f"expected one of {sorted(self._VALID_FUNCS)}"
             )
 
-        self._window_size = window_size
         self._func = func
-
-        # Lazily initialized from the first instance.
-        self._data = None
-        self._sum = None
-        self._max = None
-
-        self._size = 0
-        self._pos = 0
+        self._buf = deque(maxlen=window_size)
+        self._n_features = None
+        self._dtype = None
 
     @property
     def window_size(self) -> int:
         """Get current window size."""
-        return self._window_size
+        return self._buf.maxlen
 
     @window_size.setter
     def window_size(self, value: int):
         """Resize the window, retaining the newest values."""
         if value < 1:
             raise ValueError("window_size must be positive")
-
-        if value == self._window_size:
+        if value == self._buf.maxlen:
             return
-
-        # No data yet: just change the configured capacity.
-        if self._data is None:
-            self._window_size = value
-            return
-
-        # Get existing samples in oldest -> newest order.
-        current = self._ordered_data()
-
-        # Keep only the newest `value` samples if shrinking.
-        if len(current) > value:
-            current = current[-value:]
-
-        self._window_size = value
-
-        self._rebuild(current)
-
+        self._buf = deque(self._buf, maxlen=value)
 
     @property
     def func(self) -> str:
@@ -180,19 +157,11 @@ class Aggregator:
                 f"Invalid func {value!r}; "
                 f"expected one of {sorted(self._VALID_FUNCS)}"
             )
-
         self._func = value
 
     def clear(self):
         """Clear all buffers while retaining configuration."""
-        self._size = 0
-        self._pos = 0
-
-        if self._sum is not None:
-            self._sum.fill(0)
-
-        if self._max is not None:
-            self._max.fill(-np.inf)
+        self._buf.clear()
 
     def add(self, instance):
         """Add a reading and return the processed result."""
@@ -203,150 +172,39 @@ class Aggregator:
                 f"instance must be 1-dimensional, got shape {instance.shape}"
             )
 
-        # First value establishes the number of features.
-        if self._data is None:
-            self._initialize(instance)
-
-        elif instance.shape[0] != self._data.shape[1]:
+        if self._n_features is None:
+            self._n_features = instance.shape[0]
+            self._dtype = (
+                instance.dtype
+                if np.issubdtype(instance.dtype, np.floating)
+                else np.float32
+            )
+        elif instance.shape[0] != self._n_features:
             raise ValueError(
-                f"Expected {self._data.shape[1]} features, "
+                f"Expected {self._n_features} features, "
                 f"got {instance.shape[0]}"
             )
 
-        # Convert to our storage dtype.
-        instance = instance.astype(self._data.dtype, copy=False)
-
-        if self._size < self._window_size:
-            # Buffer isn't full yet.
-            self._data[self._pos] = instance
-
-            self._sum += instance
-            self._max = np.maximum(self._max, instance)
-
-            self._size += 1
-            self._pos = (self._pos + 1) % self._window_size
-
-        else:
-            # Replace oldest instance.
-            old = self._data[self._pos]
-
-            self._sum += instance - old
-            self._data[self._pos] = instance
-
-            # If the removed value was the max, recompute only
-            # the affected columns.
-            was_max = old >= self._max
-
-            self._max = np.maximum(self._max, instance)
-
-            if np.any(was_max):
-                self._max[was_max] = np.max(
-                    self._data[:self._size, was_max],
-                    axis=0,
-                )
-
-            self._pos = (self._pos + 1) % self._window_size
-
+        self._buf.append(instance.astype(self._dtype, copy=True))
         return self._aggregate()
 
-    def _initialize(self, instance):
-        n_features = instance.shape[0]
-
-        # Preserve input precision for the stored spectra.
-        dtype = instance.dtype
-        if not np.issubdtype(dtype, np.floating):
-            dtype = np.float32
-
-        self._data = np.empty(
-            (self._window_size, n_features),
-            dtype=dtype,
-        )
-
-        # Accumulate averages in float64.
-        self._sum = np.zeros(
-            n_features,
-            dtype=np.float64,
-        )
-
-        self._max = np.full(
-            n_features,
-            -np.inf,
-            dtype=dtype,
-        )
-
     def _aggregate(self):
-        if self._size == 0:
+        if not self._buf:
             return None
 
+        arr = np.stack(self._buf)
         if self._func == "avg":
-            return self._sum / self._size
-
+            return np.mean(arr, axis=0, dtype=np.float64)
         if self._func == "max":
-            return self._max.copy()
-
-        # Median.
-        return np.median(
-            self._data[:self._size],
-            axis=0,
-        )
-
-    def _ordered_data(self):
-        """Return current data in oldest -> newest order."""
-        if self._size == 0:
-            return self._data[:0]
-
-        if self._size < self._window_size:
-            return self._data[:self._size].copy()
-
-        # Ring has wrapped.
-        return np.concatenate(
-            (
-                self._data[self._pos:],
-                self._data[:self._pos],
-            )
-        )
-
-    def _rebuild(self, data):
-        """Reallocate storage and rebuild incremental aggregates."""
-        n_features = self._data.shape[1]
-
-        self._data = np.empty(
-            (self._window_size, n_features),
-            dtype=self._data.dtype,
-        )
-
-        self._sum = np.zeros(
-            n_features,
-            dtype=np.float64,
-        )
-
-        self._max = np.full(
-            n_features,
-            -np.inf,
-            dtype=self._data.dtype,
-        )
-
-        self._size = len(data)
-
-        # Store existing data in oldest -> newest order.
-        if self._size:
-            self._data[:self._size] = data
-
-            self._sum[:] = self._data[:self._size].sum(
-                axis=0,
-                dtype=np.float64,
-            )
-
-            self._max[:] = self._data[:self._size].max(axis=0)
-
-        # Next insertion goes after the newest element.
-        self._pos = self._size % self._window_size
+            return np.max(arr, axis=0)
+        return np.median(arr, axis=0)
 
     def describe(self):
         """Describe currently active aggregation function"""
-        if self._size == self._window_size:
-            return f"(agg:{self._func}, win:{self._size})"
-        return f"(agg:{self._func}, win:{self._size}/{self._window_size})"
+        size = len(self._buf)
+        if size == self._buf.maxlen:
+            return f"(agg:{self._func}, win:{size})"
+        return f"(agg:{self._func}, win:{size}/{self._buf.maxlen})"
 
     def last(self):
         """Return last value for current aggregator (what add() would)"""
@@ -363,33 +221,22 @@ class ExposureStatusAggregator:
         if window_size < 1:
             raise ValueError("window_size must be positive")
 
-        self._window_size = window_size
         self._func = func
-
-        self._data = []
-        self._size = 0
+        self._buf = deque(maxlen=window_size)
 
     @property
     def window_size(self) -> int:
         """Get current window size."""
-        return self._window_size
+        return self._buf.maxlen
 
     @window_size.setter
     def window_size(self, value: int):
         """Resize the window, retaining the newest values."""
         if value < 1:
             raise ValueError("window_size must be positive")
-
-        if value == self._window_size:
+        if value == self._buf.maxlen:
             return
-
-        # No data yet: just change the configured capacity.
-        self._window_size = value
-        self._rightsize()
-
-    def _rightsize(self):
-        self._data = self._data[-self._window_size:]
-        self._size = len(self._data)
+        self._buf = deque(self._buf, maxlen=value)
 
     @property
     def func(self) -> str:
@@ -403,33 +250,27 @@ class ExposureStatusAggregator:
 
     def clear(self):
         """Clear all buffers while retaining configuration."""
-        self._size = 0
-        self._data = []
+        self._buf.clear()
 
     def add(self, instance):
         """Add a reading and return the processed result."""
-
-        instance = instance.item()  # back to scalar
-
-        self._data.append(instance)
-        self._size += 1
-
-        if self._size >= max(100, self._window_size*2):
-            self._rightsize()
-
+        if hasattr(instance, "item"):
+            instance = instance.item()
+        self._buf.append(instance)
         return self._aggregate()
 
     def _aggregate(self):
-        ds = set(self._data[-self._window_size:])
-        if len(ds) < 2:
-            return next(iter(ds), None)
+        statuses = set(self._buf)
+        if len(statuses) < 2:
+            return next(iter(statuses), None)
         return ExposureStatus.MIXED
 
     def describe(self):
         """Describe currently active aggregation function"""
-        if self._size == self._window_size:
-            return f"(es-agg:{self._func}, win:{self._size})"
-        return f"(es-agg:{self._func}, win:{self._size}/{self._window_size})"
+        size = len(self._buf)
+        if size == self._buf.maxlen:
+            return f"(es-agg:{self._func}, win:{size})"
+        return f"(es-agg:{self._func}, win:{size}/{self._buf.maxlen})"
 
     def last(self):
         """Return last value for current aggregator (what add() would)"""
@@ -531,6 +372,7 @@ class SpectrumProcessor:
         }
         if 'status' in update:
             changes['status'] = update['status']
+        # pylint: disable-next=fixme
         # FIXME: mark transformation in metadata
         return replace(self._last, **changes)
 
