@@ -1,12 +1,28 @@
 """Overlay graph supporting multi-spectrum rendering and reference scaling."""
 
+import math
+
 from matplotlib.lines import Line2D
+import numpy as np
 
 from .artist_pool import ArtistPool, ColorAllocator
 from .controls.reference_scale import ReferenceScaleControl
-from .graph_base import Graph, OptionApplyResult, XYGraph, extract_spectrum, item_key
+from .graph_base import (
+    CursorReadout,
+    Graph,
+    OptionApplyResult,
+    XYGraph,
+    extract_spectrum,
+    format_cursor_value,
+    item_key,
+    nearest_series_point,
+)
 from .graph_options import OptionSpec
-from .reference_scaling import VALID_REFERENCE_MODES, scale_series_against_reference
+from .reference_scaling import (
+    VALID_REFERENCE_MODES,
+    eval_at_wavelength,
+    scale_series_against_reference,
+)
 from .spectrometer import SpectrumSeries
 
 
@@ -17,6 +33,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     MIXED_YLABEL = 'mixed'
     MAX_LEGEND_ITEMS = 10
     MAX_LABEL_LEN = 32
+    MAX_CURSOR_LABEL_LEN = 20
     LINE_WIDTH = 1.0
     DIMMED_ALPHA = 0.5
     REFERENCE_COLOR = '#111111'
@@ -39,6 +56,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._line_pool = ArtistPool()
         self._color_allocator = ColorAllocator()
         self._plotted_series: dict[object, SpectrumSeries] = {}
+        self._ref_series: SpectrumSeries | None = None
         self._ref_bounds = None
         self._legend = None
         self._legend_signature = None
@@ -71,6 +89,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     def _reset_overlay_artists(self):
         self._line_pool.clear(remove_fn=self._remove_line)
         self._plotted_series.clear()
+        self._ref_series = None
         self._ref_bounds = None
         if self._legend is not None:
             self._legend.remove()
@@ -183,9 +202,12 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return f'{base_ylabel} (no reference)'
         return base_ylabel
 
-    def _compute_ref_bounds(self, ref_key, ref_base_series, ref_series):
+    def _compute_ref_series(
+        self, ref_key, ref_base_series, ref_series
+    ) -> SpectrumSeries | None:
         if ref_key is not None and ref_key in self._plotted_series:
-            return self._plotted_series[ref_key].bounds
+            series = self._plotted_series[ref_key]
+            return None if series.empty else series
         if ref_base_series is not None and not ref_base_series.empty:
             ref_scaled, _ = scale_series_against_reference(
                 ref_base_series,
@@ -193,7 +215,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 mode=self._ref_mode,
                 match_wavelength=self._match_wavelength,
             )
-            return ref_scaled.bounds
+            return None if ref_scaled.empty else ref_scaled
         return None
 
     def _update(self, spectrum, additional_items, *, update_x_limit: bool = True):  # pylint: disable=arguments-differ,too-many-locals
@@ -244,7 +266,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             remove_fn=self._remove_line,
         )
 
-        self._ref_bounds = self._compute_ref_bounds(ref_key, ref_base_series, ref_series)
+        self._ref_series = self._compute_ref_series(ref_key, ref_base_series, ref_series)
+        self._ref_bounds = self._ref_series.bounds if self._ref_series is not None else None
         scaling_active = any(e.meta.get('scaling_applied') for e in self._line_pool.values())
         self._ratio_guide.set_visible(ref_mode == 'ratio' and scaling_active)
         if ref_mode == 'match' and scaling_active:
@@ -283,18 +306,19 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         return [s.bounds for s in self._plotted_series.values() if s.bounds is not None]
 
     @classmethod
-    def _format_legend_label(cls, entry) -> str:
+    def _format_legend_label(cls, entry, max_len: int | None = None) -> str:
         item = entry.meta.get('item')
         spec = entry.meta['spec']
         is_live = bool(getattr(item, 'live', False))
         is_ref = bool(entry.meta.get('is_ref', False))
         base = 'Live' if (is_live and not spec.name) else (spec.name or str(spec.ts))
         label = f'{base} [ref]' if is_ref else base
-        if len(label) > cls.MAX_LABEL_LEN:
-            return label[: cls.MAX_LABEL_LEN - 1] + '…'
+        limit = cls.MAX_LABEL_LEN if max_len is None else max_len
+        if len(label) > limit:
+            return label[: limit - 1] + '…'
         return label
 
-    def _sync_legend(self):
+    def _prioritized_entries(self):
         plotted = [
             entry for entry in self._line_pool.values()
             if (series := self._plotted_series.get(entry.key)) is not None and not series.empty
@@ -306,6 +330,126 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         )
         prioritized = [e for e in (current_entry, ref_entry) if e is not None]
         prioritized.extend(e for e in plotted if e not in (current_entry, ref_entry))
+        return prioritized, current_entry
+
+    @staticmethod
+    def _eval_series_finite(
+        series: SpectrumSeries | None, wavelength: float
+    ) -> float | None:
+        if series is None or series.empty or not math.isfinite(wavelength):
+            return None
+        wls = series.wavelengths
+        vals = series.values
+        idx = int(np.searchsorted(wls, wavelength))
+        for cand in (idx - 1, idx):
+            if 0 <= cand < wls.size and abs(float(wls[cand]) - wavelength) <= 1e-9:
+                val = float(vals[cand])
+                return val if math.isfinite(val) else None
+        val = eval_at_wavelength(series, wavelength)
+        if val is None or not math.isfinite(val):
+            return None
+        return float(val)
+
+    def _snap_overlay_wavelength(self, entries, current_entry, x_pos: float) -> float | None:
+        if current_entry is not None:
+            pt = nearest_series_point(self._plotted_series.get(current_entry.key), x_pos)
+            if pt is not None:
+                return pt[0]
+        candidates = []
+        for entry in entries:
+            pt = nearest_series_point(self._plotted_series.get(entry.key), x_pos)
+            if pt is not None:
+                candidates.append((abs(pt[0] - x_pos), pt[0]))
+        if not candidates:
+            return None
+        return min(candidates)[1]
+
+    @staticmethod
+    def _format_diff_suffix(val: float | None, base_val: float | None, *, is_base: bool) -> str:
+        if is_base:
+            return '(   ref   )'
+        if val is None or base_val is None or base_val == 0.0:
+            return '(   n/a   )'
+        perc = (val / base_val - 1.0) * 100.0
+        if -1000.0 < perc < 1000.0:
+            return f'({perc:>+8.1f}%)'
+        return f'({perc:>+8.1e}%)'
+
+    def _format_diff_table(  # pylint: disable=too-many-arguments
+        self,
+        snap_wl: float,
+        prioritized,
+        values_by_key: dict[object, float | None],
+        base_key,
+        base_val: float | None,
+    ) -> str:
+        shown = prioritized[: self.MAX_LEGEND_ITEMS]
+        hidden_count = max(0, len(prioritized) - self.MAX_LEGEND_ITEMS)
+        rows = [
+            (
+                self._format_legend_label(entry, max_len=self.MAX_CURSOR_LABEL_LEN),
+                'n/a'
+                if (val := values_by_key.get(entry.key)) is None
+                else format_cursor_value(val),
+                self._format_diff_suffix(val, base_val, is_base=entry.key == base_key),
+            )
+            for entry in shown
+        ]
+        max_label = max(len(lbl) for lbl, _v, _s in rows)
+        max_val = max(len(vstr) for _l, vstr, _s in rows)
+
+        lines = [f'λ: {snap_wl:.1f} nm']
+        lines.extend(
+            f'{lbl:<{max_label}}  {vstr:>{max_val}} {suffix}'
+            for lbl, vstr, suffix in rows
+        )
+        if hidden_count > 0:
+            lines.append(f'+ {hidden_count} more')
+        return '\n'.join(lines)
+
+    def _cursor_readout(self, x_pos: float) -> CursorReadout | None:
+        """Build multi-curve % diff CursorReadout snapped to visible wavelength."""
+        prioritized, current_entry = self._prioritized_entries()
+        if not prioritized:
+            return None
+        snap_wl = self._snap_overlay_wavelength(prioritized, current_entry, x_pos)
+        if snap_wl is None:
+            return None
+
+        values_by_key = {
+            entry.key: self._eval_series_finite(self._plotted_series.get(entry.key), snap_wl)
+            for entry in prioritized
+        }
+        cur_val = values_by_key.get(current_entry.key) if current_entry is not None else None
+        if self._reference is not None:
+            base_key = item_key(self._reference)
+            base_val = self._eval_series_finite(self._ref_series, snap_wl)
+        else:
+            base_entry = current_entry if current_entry is not None else prioritized[0]
+            base_key = base_entry.key
+            base_val = values_by_key.get(base_key)
+
+        if len(prioritized) == 1 and self._reference is None:
+            val_str = format_cursor_value(cur_val) if cur_val is not None else 'n/a'
+            text = f'λ: {snap_wl:.1f} nm\nValue: {val_str}'
+            monospace = False
+        else:
+            text = self._format_diff_table(
+                snap_wl, prioritized, values_by_key, base_key, base_val
+            )
+            monospace = True
+
+        dot_y = None if (cur_val is None or (self._log_y and cur_val <= 0)) else cur_val
+        return CursorReadout(
+            x=snap_wl,
+            y=dot_y,
+            text=text,
+            show_vline=True,
+            monospace=monospace,
+        )
+
+    def _sync_legend(self):
+        prioritized, _ = self._prioritized_entries()
 
         shown = prioritized[: self.MAX_LEGEND_ITEMS]
         hidden_count = max(0, len(prioritized) - self.MAX_LEGEND_ITEMS)

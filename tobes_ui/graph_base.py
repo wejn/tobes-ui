@@ -4,10 +4,15 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 import copy
 from dataclasses import dataclass
+import math
+
+from matplotlib.lines import Line2D
+import numpy as np
 
 from .controls.axis_control import AxisControl
 from .controls.display import DisplayControl
 from .graph_options import OptionSpec
+from .spectrometer import SpectrumSeries
 
 
 @dataclass(frozen=True)
@@ -17,6 +22,172 @@ class OptionApplyResult:
     redraw: bool = False
     xlim_changed: bool = False
     reset_zoom: bool = False
+
+
+@dataclass(frozen=True)
+class CursorReadout:
+    """Data-coordinate readout rendered by an interactive XY cursor."""
+
+    x: float
+    y: float | None
+    text: str
+    show_vline: bool = False
+    monospace: bool = False
+
+
+def format_cursor_value(val: float) -> str:
+    """Format a finite spectral intensity value for interactive cursor readouts."""
+    return f'{val:.4f}' if val == 0.0 or abs(val) >= 1e-3 else f'{val:.3e}'
+
+
+def nearest_series_point(
+    series: SpectrumSeries | None, x_pos: float
+) -> tuple[float, float] | None:
+    """Snap x_pos to the nearest finite point in series, returning (wl, val) or None."""
+    if series is None or series.empty or not math.isfinite(x_pos):
+        return None
+    wls = series.wavelengths
+    vals = series.values
+    if x_pos < wls[0] or x_pos > wls[-1]:
+        return None
+    idx = int(np.searchsorted(wls, x_pos))
+    if idx <= 0:
+        best = 0
+    elif idx >= wls.size:
+        best = wls.size - 1
+    elif x_pos - wls[idx - 1] <= wls[idx] - x_pos:
+        best = idx - 1
+    else:
+        best = idx
+    val = float(vals[best])
+    if not math.isfinite(val):
+        return None
+    return (float(wls[best]), val)
+
+
+class _XYCursor:
+    """Lazy Matplotlib artist manager for XYGraph hover dot, guide, and annotation."""
+
+    def __init__(self, axis):
+        self._axis = axis
+        self._dot = None
+        self._vline = None
+        self._annot = None
+        self.visible = False
+        self.hover_x: float | None = None
+        self.state_token = None
+
+    def _ensure_artists(self, *, need_vline: bool) -> None:
+        if self._dot is None:
+            dot = Line2D(
+                [], [],
+                marker='o',
+                markersize=6,
+                markerfacecolor='black',
+                markeredgecolor='white',
+                markeredgewidth=1.5,
+                linestyle='none',
+                zorder=19,
+                visible=False,
+                label='_nolegend_',
+            )
+            self._axis.add_line(dot)
+            self._dot = dot
+        if self._annot is None:
+            self._annot = self._axis.annotate(
+                '',
+                xy=(0, 0),
+                xytext=(12, 12),
+                textcoords='offset points',
+                zorder=20,
+                bbox={'boxstyle': 'round', 'fc': 'white', 'alpha': 0.85},
+                visible=False,
+            )
+        if need_vline and self._vline is None:
+            self._vline = self._axis.axvline(
+                0.0,
+                color='k',
+                linestyle='--',
+                linewidth=0.8,
+                alpha=0.5,
+                zorder=18,
+                visible=False,
+                label='_nolegend_',
+            )
+
+    def _quadrant(self, x: float, y: float, *, log_y: bool) -> tuple[int, int, str, str]:
+        x0, x1 = self._axis.get_xlim()
+        y0, y1 = self._axis.get_ylim()
+        x_mid = 0.5 * (x0 + x1)
+        ha, dx = ('right', -12) if x > x_mid else ('left', 12)
+        y_mid = (
+            math.sqrt(y0 * y1) if (log_y and y0 > 0 and y1 > 0) else 0.5 * (y0 + y1)
+        )
+        va, dy = ('top', -12) if y > y_mid else ('bottom', 12)
+        return dx, dy, ha, va
+
+    def show(self, readout: CursorReadout, *, log_y: bool) -> bool:
+        """Show/update cursor artists for readout; return True if anything changed."""
+        y0, y1 = self._axis.get_ylim()
+        anchor_y = readout.y if readout.y is not None else min(y0, y1)
+        dx, dy, ha, va = self._quadrant(readout.x, anchor_y, log_y=log_y)
+        state = (readout, anchor_y, dx, dy, ha, va)
+        if self.visible and state == self.state_token:
+            return False
+
+        self._ensure_artists(need_vline=readout.show_vline)
+        if readout.y is not None:
+            self._dot.set_data([readout.x], [readout.y])
+            self._dot.set_visible(True)
+        else:
+            self._dot.set_data([], [])
+            self._dot.set_visible(False)
+
+        if self._vline is not None:
+            if readout.show_vline:
+                self._vline.set_xdata([readout.x, readout.x])
+                self._vline.set_visible(True)
+            else:
+                self._vline.set_visible(False)
+
+        self._annot.xy = (readout.x, anchor_y)
+        self._annot.set_text(readout.text)
+        self._annot.set_position((dx, dy))
+        self._annot.set_ha(ha)
+        self._annot.set_va(va)
+        self._annot.set_fontfamily('monospace' if readout.monospace else 'sans-serif')
+        self._annot.set_visible(True)
+
+        self.visible = True
+        self.state_token = state
+        return True
+
+    def hide(self, *, clear_hover: bool = True) -> bool:
+        """Hide cursor artists; return True if cursor was previously visible."""
+        if clear_hover:
+            self.hover_x = None
+        self.state_token = None
+        if not self.visible:
+            return False
+        for artist in (self._dot, self._vline, self._annot):
+            if artist is not None:
+                artist.set_visible(False)
+        self.visible = False
+        return True
+
+    def destroy(self) -> None:
+        """Remove created cursor artists and reset state."""
+        for attr in ('_dot', '_vline', '_annot'):
+            artist = getattr(self, attr)
+            if artist is not None:
+                try:
+                    artist.remove()
+                except (ValueError, NotImplementedError):
+                    pass
+                setattr(self, attr, None)
+        self.visible = False
+        self.hover_x = None
+        self.state_token = None
 
 
 def extract_spectrum(item):
@@ -101,6 +272,16 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
     @abstractmethod
     def _update(self, spectrum, additional_items):
         """Update the graph artists for a non-None spectrum and additional items."""
+
+    def on_motion(self, event) -> bool:
+        """Handle pointer motion event; return True if canvas needs redraw."""
+        del event
+        return False
+
+    def on_leave(self, event=None) -> bool:
+        """Handle pointer axes-leave event; return True if canvas needs redraw."""
+        del event
+        return False
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
         """Store updated option values for key and describe required UI updates."""
@@ -263,6 +444,7 @@ class XYGraph(Graph, ABC):
         self._axis.set_title(self.DEFAULT_TITLE)
         self._axis.grid(True, alpha=0.3)
         self._axis.set_aspect('auto')
+        self._cursor = _XYCursor(self._axis)
 
     @property
     def _use_raw(self) -> bool:
@@ -277,8 +459,46 @@ class XYGraph(Graph, ABC):
             and self._options.get('y_axis', {}).get('scale') == 'log'
         )
 
+    def on_motion(self, event) -> bool:
+        """Snap cursor to nearest visible data point on hover; return True to redraw."""
+        if event is None or event.inaxes is not self._axis or event.xdata is None:
+            return self.on_leave(event)
+        self._cursor.hover_x = float(event.xdata)
+        return self._refresh_cursor()
+
+    def on_leave(self, event=None) -> bool:
+        """Hide cursor when pointer leaves axes; return True if visibility changed."""
+        del event
+        return self._cursor.hide(clear_hover=True)
+
+    def _cursor_readout(self, x_pos: float) -> CursorReadout | None:
+        """Build CursorReadout at x_pos for primary spectrum, or None if unavailable."""
+        spectrum = self._last_data[0]
+        if spectrum is None:
+            return None
+        pt = nearest_series_point(spectrum.series(raw=self._use_raw), x_pos)
+        if pt is None:
+            return None
+        wl, val = pt
+        dot_y = None if (self._log_y and val <= 0) else val
+        return CursorReadout(
+            x=wl,
+            y=dot_y,
+            text=f'λ: {wl:.1f} nm\nValue: {format_cursor_value(val)}',
+        )
+
+    def _refresh_cursor(self) -> bool:
+        """Refresh active cursor readout if hovering; return True if canvas dirty."""
+        if self._cursor.hover_x is None:
+            return False
+        readout = self._cursor_readout(self._cursor.hover_x)
+        if readout is None:
+            return self._cursor.hide(clear_hover=False)
+        return self._cursor.show(readout, log_y=self._log_y)
+
     def _reset_xy_state(self):
-        """Restore default labels and recompute/apply axis limits."""
+        """Restore default labels, hide cursor, and recompute/apply axis limits."""
+        self._cursor.hide(clear_hover=True)
         self._axis.set_ylabel(self.DEFAULT_YLABEL)
         self._axis.set_title(self.DEFAULT_TITLE)
         self._compute_axis_limits()
@@ -377,8 +597,9 @@ class XYGraph(Graph, ABC):
         return (lo * cls.Y_MARGIN, hi * cls.Y_MARGIN)
 
     def _apply_x_limit(self):
-        """Apply current X limits to the matplotlib axis."""
+        """Apply current X limits to the matplotlib axis and refresh hover cursor."""
         self._axis.set_xlim(*self._xlim)
+        self._refresh_cursor()
 
     def _apply_y_limit(self):
         """Apply current Y scale and limits to the matplotlib axis without warnings."""
@@ -393,6 +614,7 @@ class XYGraph(Graph, ABC):
             if current_scale != 'linear':
                 self._axis.set_yscale('linear')
             self._axis.set_ylim(*self._ylim)
+        self._refresh_cursor()
 
     def _apply_limits(self):
         """Apply current X and Y limits to the matplotlib axis."""
@@ -415,3 +637,8 @@ class XYGraph(Graph, ABC):
             self._reupdate_from_last_data()
             return OptionApplyResult(redraw=True, xlim_changed=True)
         return OptionApplyResult()
+
+    def destroy(self):
+        """Remove cursor artists and destroy XY graph."""
+        self._cursor.destroy()
+        super().destroy()

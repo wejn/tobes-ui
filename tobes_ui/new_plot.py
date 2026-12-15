@@ -436,8 +436,9 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         fig.set_layout_engine('compressed')
 
         canvas.mpl_connect('scroll_event', self._on_plot_scroll)
-        # FIXME: enable these when ready
-        #canvas.mpl_connect('motion_notify_event', self._on_motion)
+        canvas.mpl_connect('motion_notify_event', self._on_plot_motion)
+        canvas.mpl_connect('axes_leave_event', self._on_plot_leave)
+        # FIXME: enable when ready
         #canvas.mpl_connect('key_press_event', self._on_keypress)
 
         self._ui_elements.plot_canvas = canvas
@@ -447,6 +448,14 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
     def _on_plot_scroll(self, event):
         if 'xaxis_zoom' in self._ui_elements:
             self._ui_elements.xaxis_zoom.scroll_handler(event)
+
+    def _on_plot_motion(self, event):
+        if self._graph is not None and self._graph.on_motion(event):
+            self._graph.redraw()
+
+    def _on_plot_leave(self, event):
+        if self._graph is not None and self._graph.on_leave(event):
+            self._graph.redraw()
 
     def _setup_graph_options_frame(self, parent):
         outer = tk.Frame(parent)
