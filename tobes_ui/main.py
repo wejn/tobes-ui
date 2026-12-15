@@ -403,6 +403,9 @@ def main():  # pylint: disable=too-many-locals
                     history_size=argv.history_size)
             app.start_plot()
         case ToolMode.WLC:
+            if meter is None:
+                print('Wavelength calibration requires an input device (spectrometer).')
+                sys.exit(1)
             if not meter.supports_wavelength_calibration():
                 print("Spectrometer doesn't support WL calibration.")
                 sys.exit(2)

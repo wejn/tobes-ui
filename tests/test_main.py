@@ -256,3 +256,45 @@ def test_main_atexit_preserved_on_early_exit_and_handed_off_to_tk_gui(monkeypatc
     mod.main()
     assert not atexit_cbs
     assert gui_closed == [True]
+
+
+def test_main_wlc_requires_input_device(monkeypatch, capsys):
+    """-m wlc without input_device must exit cleanly with an error instead of AttributeError."""
+    from types import SimpleNamespace  # pylint: disable=import-outside-toplevel
+    import tobes_ui.main as main_mod  # pylint: disable=import-outside-toplevel
+    from tobes_ui.logger import LogLevel  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import GraphType  # pylint: disable=import-outside-toplevel
+
+    argv = SimpleNamespace(
+        log_level=LogLevel.WARN,
+        log_file=None,
+        backends=False,
+        loaders=False,
+        input_device=None,
+        exposure='auto',
+        set_property=[],
+        properties=False,
+        data=None,
+        no_refresh=False,
+        oneshot=False,
+        quick_graph=False,
+        graph_type=GraphType.LINE,
+        file_template=None,
+        history_size=10,
+        mode=main_mod.ToolMode.WLC,
+    )
+    mod, _meter, _atexit_cbs, _gui_closed = _setup_main_atexit_case(monkeypatch, argv)
+
+    def _unexpected(*_a, **_kw):
+        raise AssertionError("should not initialize spectrometer or Tk GUI without input_device")
+
+    monkeypatch.setattr(mod.Spectrometer, 'create', _unexpected)
+    monkeypatch.setattr(mod.tk, 'Tk', _unexpected)
+    monkeypatch.setattr(mod, 'WavelengthCalibrationGUI', _unexpected)
+
+    with pytest.raises(SystemExit) as exc_info:
+        mod.main()
+
+    assert exc_info.value.code == 1
+    out = capsys.readouterr().out
+    assert 'Wavelength calibration requires an input device' in out
