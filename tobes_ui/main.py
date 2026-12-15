@@ -13,7 +13,6 @@ import pprint
 import signal
 import sys
 import tkinter as tk
-from tkinter import ttk
 
 import matplotlib
 from matplotlib.backend_tools import default_toolbar_tools
@@ -255,6 +254,34 @@ def _init_meter(meter, argv):
     pprint.pprint(basic_info)
 
 
+def _shutdown_signal_handler(_signum, _frame):
+    """Trigger graceful shutdown by unwinding the stack instead of cleaning up reentrantly."""
+    raise SystemExit(0)
+
+
+def _run_tk_gui(root, gui):
+    """Run the Tk event loop and ensure the GUI is closed cleanly on exit."""
+    try:
+        root.mainloop()
+    finally:
+        gui.close()
+
+
+def _install_signal_handlers():
+    """Install process signal handlers for graceful shutdown and debug logging."""
+    signal.signal(signal.SIGINT, _shutdown_signal_handler)
+    signal.signal(signal.SIGTERM, _shutdown_signal_handler)
+
+    def usr1_handler(_signum, _frame):
+        """USR1 signal handler -- enable debug logging"""
+        print('enabling debug logging...')
+        LOGGER.setLevel(logging.DEBUG)
+
+    if 'SIGUSR1' in dir(signal):
+        # Doesn't work on windows
+        signal.signal(signal.SIGUSR1, usr1_handler)
+
+
 def main():  # pylint: disable=too-many-locals
     """Zee main(), like in C"""
     argv = parse_args()
@@ -292,6 +319,8 @@ def main():  # pylint: disable=too-many-locals
                 print(f"{name}:\n\t{reason}")
         sys.exit(0)
 
+    _install_signal_handlers()
+
     if argv.input_device:
         try:
             meter = Spectrometer.create(argv.input_device)
@@ -301,25 +330,6 @@ def main():  # pylint: disable=too-many-locals
             sys.exit(1)
 
         atexit.register(meter.cleanup)
-
-        def signal_handler(_signum, _frame):
-            """Signal handler to trigger cleanup"""
-            print("\nReceived interrupt signal, shutting down gracefully...")
-            meter.cleanup()
-            sys.exit(0)
-
-        signal.signal(signal.SIGINT, signal_handler)
-        signal.signal(signal.SIGTERM, signal_handler)
-
-        def usr1_handler(_signum, _frame):
-            """USR1 signal handler -- enable debug logging"""
-            print('enabling debug logging...')
-            LOGGER.setLevel(logging.DEBUG)
-
-        if 'SIGUSR1' in dir(signal):
-            # Doesn't work on windows
-            signal.signal(signal.SIGUSR1, usr1_handler)
-
         _init_meter(meter, argv)
     else:
         meter = None
@@ -395,29 +405,18 @@ def main():  # pylint: disable=too-many-locals
                 print("Spectrometer doesn't support WL calibration.")
                 sys.exit(2)
             root = tk.Tk()
-            WavelengthCalibrationGUI(root, meter)
-            root.mainloop()
+            gui = WavelengthCalibrationGUI(root, meter)
+            _run_tk_gui(root, gui)
         case ToolMode.PLOT_NEW:
             root = tk.Tk()
-
-            # FIXME: I hate you, ttk
-            style = ttk.Style(root)
-            style.configure('Flat.TButton', relief="flat", borderwidth=0)
-            style.configure('Flat.TCheckbutton', relief="flat", padding=3)
-            style.map("Flat.TCheckbutton", relief=[
-                ("!selected", "flat"),
-                ("selected", "sunken"),
-            ])
-            style.layout('Flat.TCheckbutton', style.layout('TButton'))
-
-            PlotGUI(root,
-                    spectrometer=meter,
-                    initial_data=data,
-                    graph_type=GraphType.LINE if argv.quick_graph else argv.graph_type,
-                    refresh_type=refresh,
-                    file_template=argv.file_template,
-                    history_size=argv.history_size)
-            root.mainloop()
+            gui = PlotGUI(root,
+                          spectrometer=meter,
+                          initial_data=data,
+                          graph_type=GraphType.LINE if argv.quick_graph else argv.graph_type,
+                          refresh_type=refresh,
+                          file_template=argv.file_template,
+                          history_size=argv.history_size)
+            _run_tk_gui(root, gui)
         case _:
             print(f"Unsupported mode: {argv.mode}")
             sys.exit(2)

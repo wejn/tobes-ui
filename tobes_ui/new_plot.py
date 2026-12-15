@@ -122,6 +122,19 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
 
         self._start_loop()
 
+    def _pre_setup_ui(self):
+        super()._pre_setup_ui()
+
+        # FIXME: I hate you, ttk
+        style = ttk.Style(self._root)
+        style.configure('Flat.TButton', relief="flat", borderwidth=0)
+        style.configure('Flat.TCheckbutton', relief="flat", padding=3)
+        style.map("Flat.TCheckbutton", relief=[
+            ("!selected", "flat"),
+            ("selected", "sunken"),
+        ])
+        style.layout('Flat.TCheckbutton', style.layout('TButton'))
+
     def _apply_state_change(self, delta: StateChange, descriptor: str = 'state change'):
         """Apply a PlotState delta to HistoryTreeview, controls, labels, and graph."""
         ht = self._ui_elements.get('history_table')

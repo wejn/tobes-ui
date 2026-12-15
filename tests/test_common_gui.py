@@ -323,6 +323,50 @@ def test_plot_gui_disabled_with_spectrometer_creates_no_capture_ui(monkeypatch):
     )
 
 
+
+def test_plot_gui_pre_setup_ui_configures_flat_ttk_styles(monkeypatch):
+    configured = []
+    mapped = []
+    layouts = []
+
+    class _StyleStub:
+        def __init__(self, root):
+            self.root = root
+
+        def configure(self, style_name, **kwargs):
+            configured.append((style_name, kwargs))
+
+        def map(self, style_name, **kwargs):
+            mapped.append((style_name, kwargs))
+
+        def layout(self, style_name, layoutspec=None):
+            if layoutspec is None:
+                return [('Button.border', {'children': []})]
+            layouts.append((style_name, layoutspec))
+            return None
+
+    class _FontStub:
+        def metrics(self):
+            return {'linespace': 18}
+
+    monkeypatch.setattr('tobes_ui.common_gui.tkfont.nametofont', lambda _n: _FontStub())
+    monkeypatch.setattr('tobes_ui.common_gui.ttk.Style', _StyleStub)
+    monkeypatch.setattr('tobes_ui.new_plot.ttk.Style', _StyleStub)
+
+    gui = PlotGUI.__new__(PlotGUI)
+    gui._root = _FakeRoot()
+    gui._pre_setup_ui()
+
+    style_names = [name for name, _kw in configured]
+    assert 'Treeview' in style_names
+    assert ('Flat.TButton', {'relief': 'flat', 'borderwidth': 0}) in configured
+    assert ('Flat.TCheckbutton', {'relief': 'flat', 'padding': 3}) in configured
+    assert mapped == [
+        ('Flat.TCheckbutton', {'relief': [('!selected', 'flat'), ('selected', 'sunken')]})
+    ]
+    assert layouts == [('Flat.TCheckbutton', [('Button.border', {'children': []})])]
+
+
 def test_wavelength_calibration_gui_initializes_before_start(monkeypatch):
     root = _FakeRoot()
     observed = {}
