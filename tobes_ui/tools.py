@@ -1,13 +1,18 @@
 """Matplotlib toolbar tools for the (old plot) UI"""
 
-import os
+from importlib import resources
 from tkinter import simpledialog
 
 from matplotlib.backend_tools import ToolBase, ToolToggleBase
 
 from .types import GraphType, RefreshType
 
-# pylint: disable=too-many-arguments
+# pylint: disable=too-many-arguments,fixme
+
+
+def _icon_path(name: str) -> str:
+    """Return filesystem path prefix (without .png) for a packaged toolbar icon."""
+    return str(resources.files('tobes_ui').joinpath('icons').joinpath(name))
 
 
 class GraphSelectTool(ToolToggleBase):
@@ -18,37 +23,36 @@ class GraphSelectTool(ToolToggleBase):
         self.plot = plot
         self.graph_type = graph_type
         self.default_toggled = self.plot.graph_type == graph_type
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/quick")
+        self.image = _icon_path('quick')
         match graph_type:
             case GraphType.LINE:
                 self.description = 'Line graph\n(keys: Q, L)'
                 self.default_keymap = ['Q', 'q', 'L', 'l']
-                self.image = os.path.join(script_dir, "../icons/line_graph")
+                self.image = _icon_path('line_graph')
             case GraphType.SPECTRUM:
                 self.description = 'Spectrum graph\n(key: C)'
                 self.default_keymap = ['C', 'c']
-                self.image = os.path.join(script_dir, "../icons/spectrum_graph")
+                self.image = _icon_path('spectrum_graph')
             case GraphType.CIE1931:
                 self.description = 'CIE1931 locus graph\n(key: 3)'
                 self.default_keymap = ['3']
-                self.image = os.path.join(script_dir, "../icons/cie1931_graph")
+                self.image = _icon_path('cie1931_graph')
             case GraphType.CIE1960UCS:
                 self.description = 'CIE1960UCS locus graph\n(key: 6)'
                 self.default_keymap = ['6']
-                self.image = os.path.join(script_dir, "../icons/cie1960ucs_graph")
+                self.image = _icon_path('cie1960ucs_graph')
             case GraphType.CIE1976UCS:
                 self.description = 'CIE1976UCS locus graph\n(key: 7)'
                 self.default_keymap = ['7']
-                self.image = os.path.join(script_dir, "../icons/cie1976ucs_graph")
+                self.image = _icon_path('cie1976ucs_graph')
             case GraphType.TM30:
                 self.description = 'TM30 graph\n(key: T)'
                 self.default_keymap = ['t', 'T']
-                self.image = os.path.join(script_dir, "../icons/tm30_graph")
+                self.image = _icon_path('tm30_graph')
             case GraphType.OVERLAY:
                 self.description = 'Overlay graph\n(key: V)'
                 self.default_keymap = ['v', 'V']
-                self.image = os.path.join(script_dir, "../icons/overlay_graph")
+                self.image = _icon_path('overlay_graph')
             case _:
                 raise ValueError(f'weird graph type: {graph_type}')
 
@@ -69,8 +73,7 @@ class PlotSaveTool(ToolBase):
     def __init__(self, *args, plot, file_template, **kwargs):
         self.plot = plot
         self.file_template = file_template
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/plot_save")
+        self.image = _icon_path('plot_save')
         super().__init__(*args, **kwargs)
 
     def trigger(self, *_args, **_kwargs):
@@ -99,8 +102,7 @@ class RawSaveTool(ToolBase):
     def __init__(self, *args, plot, file_template, **kwargs):
         self.plot = plot
         self.file_template = file_template
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/raw_save")
+        self.image = _icon_path('raw_save')
         super().__init__(*args, **kwargs)
 
     def trigger(self, *_args, **_kwargs):
@@ -129,8 +131,7 @@ class OneShotTool(ToolBase):
 
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/oneshot")
+        self.image = _icon_path('oneshot')
         super().__init__(*args, **kwargs)
 
     def trigger(self, *_args, **_kwargs):
@@ -149,8 +150,7 @@ class PowerTool(ToolBase):
 
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/power")
+        self.image = _icon_path('power')
         super().__init__(*args, **kwargs)
 
     def trigger(self, *_args, **_kwargs):
@@ -165,8 +165,7 @@ class RefreshTool(ToolToggleBase):
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
         self.default_toggled = self.plot.refresh_type == RefreshType.CONTINUOUS
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/refresh")
+        self.image = _icon_path('refresh')
         super().__init__(*args, **kwargs)
 
     def enable(self, event=None):
@@ -185,8 +184,7 @@ class HistoryBackTool(ToolBase):
 
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/hist_back")
+        self.image = _icon_path('hist_back')
         super().__init__(*args, **kwargs)
 
     def trigger(self, *_args, **_kwargs):
@@ -200,8 +198,7 @@ class HistoryForwardTool(ToolBase):
 
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/hist_forward")
+        self.image = _icon_path('hist_forward')
         super().__init__(*args, **kwargs)
 
     def trigger(self, *_args, **_kwargs):
@@ -215,8 +212,7 @@ class HistoryStartTool(ToolBase):
 
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/hist_start")
+        self.image = _icon_path('hist_start')
         super().__init__(*args, **kwargs)
 
     def trigger(self, *_args, **_kwargs):
@@ -230,8 +226,7 @@ class HistoryEndTool(ToolBase):
 
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/hist_end")
+        self.image = _icon_path('hist_end')
         super().__init__(*args, **kwargs)
 
     def trigger(self, *_args, **_kwargs):
@@ -248,8 +243,7 @@ class FixYRangeTool(ToolToggleBase):
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
         self.default_toggled = self.plot.fix_y_range
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/yrange_fix")
+        self.image = _icon_path('yrange_fix')
         super().__init__(*args, **kwargs)
 
     def enable(self, event=None):
@@ -272,8 +266,7 @@ class FixYRangeGlobalTool(ToolToggleBase):
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
         self.default_toggled = self.plot.fix_y_range_global
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/yrange_global_fix")
+        self.image = _icon_path('yrange_global_fix')
         super().__init__(*args, **kwargs)
 
     def enable(self, event=None):
@@ -294,8 +287,7 @@ class LogYScaleTool(ToolToggleBase):
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
         self.default_toggled = self.plot.log_y_scale
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/log_yscale")
+        self.image = _icon_path('log_yscale')
         super().__init__(*args, **kwargs)
 
     def enable(self, event=None):
@@ -316,8 +308,7 @@ class VisXTool(ToolToggleBase):
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
         self.default_toggled = self.plot.log_y_scale
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/visx")
+        self.image = _icon_path('visx')
         super().__init__(*args, **kwargs)
 
     def enable(self, event=None):
@@ -336,8 +327,7 @@ class NameTool(ToolBase):
 
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/name")
+        self.image = _icon_path('name')
         super().__init__(*args, **kwargs)
 
     def trigger(self, *_args, **_kwargs):
@@ -362,8 +352,7 @@ class RemoveTool(ToolBase):
 
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/remove")
+        self.image = _icon_path('remove')
         super().__init__(*args, **kwargs)
 
     def trigger(self, *_args, **_kwargs):
@@ -377,8 +366,7 @@ class ClearTool(ToolBase):
 
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/clear")
+        self.image = _icon_path('clear')
         super().__init__(*args, **kwargs)
 
     def trigger(self, *_args, **_kwargs):
@@ -394,8 +382,7 @@ class SpectrumOverlayTool(ToolToggleBase):
     def __init__(self, *args, plot, **kwargs):
         self.plot = plot
         self.default_toggled = self.plot.log_y_scale
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.image = os.path.join(script_dir, "../icons/spec_ovl")
+        self.image = _icon_path('spec_ovl')
         super().__init__(*args, **kwargs)
 
     def enable(self, event=None):

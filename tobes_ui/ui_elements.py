@@ -4,7 +4,7 @@
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-import os
+from importlib import resources
 import tkinter as tk
 from tkinter import ttk
 
@@ -14,14 +14,10 @@ from tobes_ui.tooltip import ToolTip
 from tobes_ui.types import GraphType
 
 
-def _load_icon(name):
-    """Load icon as a PhotoImage. Returns None on failure."""
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    path = os.path.join(script_dir, '..', 'icons', f'{name}.png')
-    try:
-        return tk.PhotoImage(file=path)
-    except Exception:  # pylint: disable=broad-exception-caught
-        return None
+def _load_icon(name: str) -> tk.PhotoImage:
+    """Load a packaged icon as a Tk PhotoImage."""
+    icon_resource = resources.files('tobes_ui').joinpath('icons').joinpath(f'{name}.png')
+    return tk.PhotoImage(data=icon_resource.read_bytes())
 
 
 # ---------------------------------------------------------------------------

@@ -1,18 +1,22 @@
 """Headless unit tests for ActionSpec, action widgets, dropdowns, and PlotGUI shortcuts."""
 
 from dataclasses import FrozenInstanceError
+from importlib import resources
 from pathlib import Path
+import tkinter as tk
 from tkinter import ttk
 
 import pytest
 
 from tobes_ui.icon_dropdown import IconDropdown
+from tobes_ui.tools import _icon_path
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
     ActionSpec,
     Button,
     GraphTypeDropdown,
     ToggleButton,
+    _load_icon,
     create_action_widget,
     format_shortcut_tooltip,
 )
@@ -457,9 +461,9 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
     ] == ['graph_type_dropdown']
 
     # Every referenced icon PNG exists on disk and every spec defines plain tooltip + shortcuts
-    icons_dir = Path(__file__).resolve().parent.parent / 'icons'
+    icons_dir = resources.files('tobes_ui').joinpath('icons')
     for spec in all_specs:
-        assert (icons_dir / f'{spec.icon}.png').is_file(), f'Missing icon: {spec.icon}.png'
+        assert icons_dir.joinpath(f'{spec.icon}.png').is_file(), f'Missing icon: {spec.icon}.png'
         assert spec.tooltip
         assert '\n(key' not in spec.tooltip
         assert spec.shortcuts
@@ -860,3 +864,38 @@ def test_create_button_groups_skips_empty_groups_at_all_positions(monkeypatch):
         [],
     )
     assert _run_case([[], []], stretch_sep_last=True) == ([], [])
+
+
+def test_load_icon_missing_raises_file_not_found():
+    with pytest.raises(FileNotFoundError):
+        _load_icon('nonexistent_icon_name')
+
+
+def test_load_icon_loads_all_packaged_ui_and_tool_icons():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.withdraw()
+
+    try:
+        gui = _make_action_probe_gui(refresh_type=RefreshType.NONE)
+        action_icons = [
+            item.icon
+            for group in (*gui._toolbar_action_groups(), *gui._history_action_groups())
+            for item in group
+            if isinstance(item, ActionSpec)
+        ]
+        for icon_name in action_icons:
+            img = _load_icon(icon_name)
+            assert isinstance(img, tk.PhotoImage)
+            assert img.width() > 0 and img.height() > 0
+
+        for entry in GraphTypeDropdown.GRAPHS:
+            img = entry['icon']()
+            assert isinstance(img, tk.PhotoImage)
+            assert img.width() > 0 and img.height() > 0
+
+        assert Path(f'{_icon_path("line_graph")}.png').is_file()
+    finally:
+        root.destroy()

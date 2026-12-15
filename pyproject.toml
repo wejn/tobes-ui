@@ -32,8 +32,8 @@ Homepage = "https://github.com/wejn/tobes-ui"
 where = ["."]
 exclude = ["scratch*", "helpers*"]
 
-[tool.setuptools.data-files]
-"assets" = ["*.png", "icons/*.png"]
+[tool.setuptools.package-data]
+tobes_ui = ["icons/*.png"]
 
 [tool.setuptools]
 include-package-data = true

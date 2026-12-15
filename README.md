@@ -114,30 +114,30 @@ There are several icons on the toolbar:
 
 | Icon | Key | Explanation |
 |:---|:---:|:---|
-| ![name](icons/name.png) | `Enter`, `A` | Name the current spectrum data |
-| ![save](icons/plot_save.png) | `S` | Saves rendered graph as png |
-| ![download](icons/raw_save.png) | `D` | Save raw data as json |
-| ![refresh](icons/refresh.png) | `R` | Keep refreshing data |
-| ![oneshot](icons/oneshot.png) | `1`, `O` | One good acquisition |
-| ![remove](icons/remove.png) | `Delete`, `X` | Remove the current spectrum data _(from UI)_ |
-| ![clear](icons/clear.png) | `-` | Remove all the spectrum data _(from UI)_ |
-| ![history start](icons/hist_start.png) | `Home`, `H` | Go to start of history |
-| ![history back](icons/hist_back.png) | `←`, `P` | Go to previous sample |
-| ![history forward](icons/hist_forward.png) | `→`, `N` | Go to next sample |
-| ![history start](icons/hist_start.png) | `End`, `E` | Go to end of history |
-| ![line graph](icons/line_graph.png) | `Q`, `L` | Line graph |
-| ![spectral graph](icons/spectrum_graph.png) | `C` | Spectrum graph _(slow to draw)_ |
-| ![cie1931 locus](icons/cie1931_graph.png) | `3` | CIE1931 locus graph |
-| ![cie1960UCS locus](icons/cie1960ucs_graph.png) | `6` | CIE1960UCS locus graph |
-| ![cie1976UCS locus](icons/cie1976ucs_graph.png) | `7` | CIE1976UCS locus graph |
-| ![tm30 graph](icons/tm30_graph.png) | `T` | TM30 graph |
-| ![overlay graph](icons/overlay_graph.png) | `V` | Overlay graph -- all spectra at once |
-| ![fix y range](icons/yrange_fix.png) | `Y` | Only line+spectrum: Fix Y-axis range based on current graph |
-| ![global fix y range](icons/yrange_global_fix.png) | `G` | Only line+spectrum: Fix Y-axis range based on all graphs |
-| ![log y axis](icons/log_yscale.png) | `K` | Only line+overlay: Use logarithmic Y-axis |
-| ![visible spectrum](icons/visx.png) | `Z` | Only line, spectrum, overlay: Limit X axis to visible spectrum (380..750 nm)|
-| ![spectrum overlay](icons/spec_ovl.png) | `\|` | Only line, overlay: Show spectrum + photosensitivities overlay |
-| ![power](icons/power.png) | `Esc`, `Ctrl+Q` | Quit the app |
+| ![name](tobes_ui/icons/name.png) | `Enter`, `A` | Name the current spectrum data |
+| ![save](tobes_ui/icons/plot_save.png) | `S` | Saves rendered graph as png |
+| ![download](tobes_ui/icons/raw_save.png) | `D` | Save raw data as json |
+| ![refresh](tobes_ui/icons/refresh.png) | `R` | Keep refreshing data |
+| ![oneshot](tobes_ui/icons/oneshot.png) | `1`, `O` | One good acquisition |
+| ![remove](tobes_ui/icons/remove.png) | `Delete`, `X` | Remove the current spectrum data _(from UI)_ |
+| ![clear](tobes_ui/icons/clear.png) | `-` | Remove all the spectrum data _(from UI)_ |
+| ![history start](tobes_ui/icons/hist_start.png) | `Home`, `H` | Go to start of history |
+| ![history back](tobes_ui/icons/hist_back.png) | `←`, `P` | Go to previous sample |
+| ![history forward](tobes_ui/icons/hist_forward.png) | `→`, `N` | Go to next sample |
+| ![history start](tobes_ui/icons/hist_start.png) | `End`, `E` | Go to end of history |
+| ![line graph](tobes_ui/icons/line_graph.png) | `Q`, `L` | Line graph |
+| ![spectral graph](tobes_ui/icons/spectrum_graph.png) | `C` | Spectrum graph _(slow to draw)_ |
+| ![cie1931 locus](tobes_ui/icons/cie1931_graph.png) | `3` | CIE1931 locus graph |
+| ![cie1960UCS locus](tobes_ui/icons/cie1960ucs_graph.png) | `6` | CIE1960UCS locus graph |
+| ![cie1976UCS locus](tobes_ui/icons/cie1976ucs_graph.png) | `7` | CIE1976UCS locus graph |
+| ![tm30 graph](tobes_ui/icons/tm30_graph.png) | `T` | TM30 graph |
+| ![overlay graph](tobes_ui/icons/overlay_graph.png) | `V` | Overlay graph -- all spectra at once |
+| ![fix y range](tobes_ui/icons/yrange_fix.png) | `Y` | Only line+spectrum: Fix Y-axis range based on current graph |
+| ![global fix y range](tobes_ui/icons/yrange_global_fix.png) | `G` | Only line+spectrum: Fix Y-axis range based on all graphs |
+| ![log y axis](tobes_ui/icons/log_yscale.png) | `K` | Only line+overlay: Use logarithmic Y-axis |
+| ![visible spectrum](tobes_ui/icons/visx.png) | `Z` | Only line, spectrum, overlay: Limit X axis to visible spectrum (380..750 nm)|
+| ![spectrum overlay](tobes_ui/icons/spec_ovl.png) | `\|` | Only line, overlay: Show spectrum + photosensitivities overlay |
+| ![power](tobes_ui/icons/power.png) | `Esc`, `Ctrl+Q` | Quit the app |
 
 ## Exported data
 

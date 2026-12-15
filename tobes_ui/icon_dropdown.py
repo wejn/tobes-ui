@@ -361,7 +361,7 @@ if __name__ == "__main__":
         root = tk.Tk()
         root.title("Icon dropdown")
 
-        icons = Path("/home/wejn/work/tobes-ui/icons")
+        icons = Path(__file__).resolve().parent / "icons"
         items = [
             {"name": "CIE1931", "icon": icons / "cie1931_graph.png", "key_shortcuts": ["a"]},
             {"name": "Spectrum", "icon": icons / "spectrum_graph.png", "key_shortcuts": ["b"]},
