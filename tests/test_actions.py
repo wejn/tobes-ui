@@ -1,0 +1,778 @@
+"""Headless unit tests for ActionSpec, action widgets, dropdowns, and PlotGUI shortcuts."""
+
+from dataclasses import FrozenInstanceError
+from pathlib import Path
+import threading
+from tkinter import ttk
+
+import pytest
+
+from tobes_ui.common import AttrDict
+from tobes_ui.icon_dropdown import IconDropdown
+from tobes_ui.new_plot import PlotGUI
+from tobes_ui.types import GraphType, RefreshType
+from tobes_ui.ui_elements import (
+    ActionSpec,
+    Button,
+    GraphTypeDropdown,
+    ToggleButton,
+    create_action_widget,
+    format_shortcut_tooltip,
+)
+
+# pylint: disable=missing-function-docstring,missing-class-docstring,protected-access
+# pylint: disable=too-few-public-methods,too-many-public-methods
+
+
+class _FakeRoot:
+    """Headless Tk root stub supporting bind and simulated event firing."""
+
+    def __init__(self):
+        self._next_id = 0
+        self.bindings: dict[str, list[tuple[str, object]]] = {}
+
+    def bind(self, sequence, func, add=None):
+        self._next_id += 1
+        funcid = f'cb#{self._next_id}'
+        if add == '+':
+            self.bindings.setdefault(sequence, []).append((funcid, func))
+        else:
+            self.bindings[sequence] = [(funcid, func)]
+        return funcid
+
+    def fire(self, sequence, event=None):
+        """Simulate Tk dispatching ``sequence`` through registered handlers."""
+        result = None
+        for _fid, fn in list(self.bindings.get(sequence, ())):
+            result = fn(event)
+            if result == 'break':
+                return 'break'
+        return result
+
+    def winfo_toplevel(self):
+        return self
+
+
+class _FakeChildFrame:
+    """Minimal parent frame stub pointing to a _FakeRoot via winfo_toplevel()."""
+
+    def __init__(self, root):
+        self._root = root
+
+    def winfo_toplevel(self):
+        return self._root
+
+
+class _FakeBoolVar:
+    """Headless stand-in for tk.BooleanVar."""
+
+    def __init__(self, value=False):
+        self._value = bool(value)
+
+    def get(self):
+        return self._value
+
+    def set(self, value):
+        self._value = bool(value)
+
+
+def _patch_headless_tk_buttons(monkeypatch):
+    """Patch Tk base initializers so real Button/ToggleButton work without a display."""
+
+    tooltips = []
+    commands = {}
+
+    def _fake_widget_init(self, parent, **kwargs):
+        self.parent = parent
+        commands[self] = kwargs.get('command')
+        self._states = set()
+
+    def _state(self, statespec=None):
+        if statespec is None:
+            return tuple(sorted(self._states))
+        for spec in statespec:
+            if spec.startswith('!'):
+                self._states.discard(spec[1:])
+            else:
+                self._states.add(spec)
+        return ()
+
+    def _instate(self, statespec):
+        for spec in statespec:
+            if spec.startswith('!'):
+                if spec[1:] in self._states:
+                    return False
+            elif spec not in self._states:
+                return False
+        return True
+
+    monkeypatch.setattr('tobes_ui.ui_elements._load_icon', lambda _name: None)
+    monkeypatch.setattr(
+        'tobes_ui.ui_elements.ToolTip',
+        lambda widget, text=None: tooltips.append((widget, text)),
+    )
+    monkeypatch.setattr('tobes_ui.ui_elements.tk.BooleanVar', _FakeBoolVar)
+    monkeypatch.setattr(ttk.Button, '__init__', _fake_widget_init)
+    monkeypatch.setattr(ttk.Button, 'state', _state)
+    monkeypatch.setattr(ttk.Button, 'instate', _instate)
+    monkeypatch.setattr(ttk.Checkbutton, '__init__', _fake_widget_init)
+    monkeypatch.setattr(ttk.Checkbutton, 'state', _state)
+    monkeypatch.setattr(ttk.Checkbutton, 'instate', _instate)
+    return tooltips, commands
+
+
+def _patch_headless_icon_dropdown(monkeypatch):
+    """Patch Tk primitives used by IconDropdown.__init__ so it runs headlessly."""
+
+    class _FakeStyle:
+        def __init__(self, _widget):
+            pass
+
+        def configure(self, *_args, **_kwargs):
+            pass
+
+        def map(self, *_args, **_kwargs):
+            pass
+
+    class _FakeDropdownButton:
+        def __init__(self, parent, **kwargs):
+            self.parent = parent
+            self.kwargs = kwargs
+            self._states = set()
+            self.configured = {}
+
+        def grid(self, **_kwargs):
+            pass
+
+        def configure(self, **kwargs):
+            self.configured.update(kwargs)
+
+        def update_idletasks(self):
+            pass
+
+        def winfo_reqwidth(self):
+            return 80
+
+        def state(self, statespec=None):
+            if statespec is None:
+                return tuple(sorted(self._states))
+            for spec in statespec:
+                if spec.startswith('!'):
+                    self._states.discard(spec[1:])
+                else:
+                    self._states.add(spec)
+            return ()
+
+        def instate(self, statespec):
+            for spec in statespec:
+                if spec.startswith('!'):
+                    if spec[1:] in self._states:
+                        return False
+                elif spec not in self._states:
+                    return False
+            return True
+
+    def _fake_frame_init(self, parent, **_kwargs):
+        self.parent = parent
+
+    monkeypatch.setattr('tobes_ui.ui_elements._load_icon', lambda _name: None)
+    monkeypatch.setattr('tobes_ui.icon_dropdown.ttk.Frame.__init__', _fake_frame_init)
+    monkeypatch.setattr(
+        'tobes_ui.icon_dropdown.ttk.Frame.grid_rowconfigure', lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        'tobes_ui.icon_dropdown.ttk.Frame.grid_columnconfigure', lambda *_a, **_k: None
+    )
+    monkeypatch.setattr('tobes_ui.icon_dropdown.ttk.Frame.bind', lambda *_a, **_k: None)
+    monkeypatch.setattr('tobes_ui.icon_dropdown.ttk.Style', _FakeStyle)
+    monkeypatch.setattr('tobes_ui.icon_dropdown.ttk.Button', _FakeDropdownButton)
+    monkeypatch.setattr('tobes_ui.icon_dropdown.ToolTip', lambda *_a, **_k: None)
+
+
+# ---------------------------------------------------------------------------
+# 1. ActionSpec + create_action_widget + Button/ToggleButton disabled guards
+# ---------------------------------------------------------------------------
+
+
+def test_action_spec_defaults_and_immutability():
+    spec = ActionSpec(
+        name='demo',
+        icon='snapshot',
+        tooltip='Demo tooltip',
+        callback=lambda: None,
+    )
+    assert isinstance(spec.shortcuts, tuple) and not spec.shortcuts
+    assert spec.toggle is False
+    assert spec.default_value is False
+    assert not hasattr(spec, 'allow_in_text_input')
+    with pytest.raises(FrozenInstanceError):
+        spec.name = 'mutated'
+
+
+def test_format_shortcut_tooltip_covers_modifiers_special_keys_and_dedup():
+    assert format_shortcut_tooltip('Plain', ()) == 'Plain'
+    assert format_shortcut_tooltip('Refresh', ('<Control-r>', '<Control-R>')) == (
+        'Refresh\n(key: Ctrl+R)'
+    )
+    assert format_shortcut_tooltip('Quit', ('<Control-Escape>', '<Control-q>', '<Control-Q>')) == (
+        'Quit\n(keys: Ctrl+Esc, Ctrl+Q)'
+    )
+    assert format_shortcut_tooltip('Rename', ('<Control-Return>',)) == 'Rename\n(key: Ctrl+Enter)'
+    assert format_shortcut_tooltip('Line', ('<Control-Key-1>',)) == 'Line\n(key: Ctrl+1)'
+    assert format_shortcut_tooltip('Opts', ('<Shift-F4>',)) == 'Opts\n(key: Shift+F4)'
+    assert format_shortcut_tooltip('Clear', ('<Control-F12>',)) == 'Clear\n(key: Ctrl+F12)'
+    assert format_shortcut_tooltip('Remove', ('<F12>',)) == 'Remove\n(key: F12)'
+    assert format_shortcut_tooltip('Oneshot', ('<F5>', '<Control-g>', '<Control-G>')) == (
+        'Oneshot\n(keys: F5, Ctrl+G)'
+    )
+    assert format_shortcut_tooltip('Start', ('<Alt-Up>', '<Alt-Home>')) == (
+        'Start\n(keys: Alt+Up (↑), Alt+Home)'
+    )
+    assert format_shortcut_tooltip('End', ('<Alt-Down>', '<Alt-End>')) == (
+        'End\n(keys: Alt+Down (↓), Alt+End)'
+    )
+    assert format_shortcut_tooltip('Back', ('<Alt-Left>', '<Control-Prior>')) == (
+        'Back\n(keys: Alt+Left (←), Ctrl+PgUp)'
+    )
+    assert format_shortcut_tooltip('Forward', ('<Alt-Right>', '<Control-Next>')) == (
+        'Forward\n(keys: Alt+Right (→), Ctrl+PgDn)'
+    )
+
+
+def test_create_action_widget_regular_button_and_disabled_guard(monkeypatch):
+    tooltips, commands = _patch_headless_tk_buttons(monkeypatch)
+    root = _FakeRoot()
+    parent = _FakeChildFrame(root)
+    calls = []
+
+    spec = ActionSpec(
+        name='snap_button',
+        icon='snapshot',
+        tooltip='Take snapshot',
+        callback=lambda: calls.append('snap'),
+        shortcuts=('<F3>',),
+    )
+    widget = create_action_widget(parent, spec, root=root)
+
+    assert isinstance(widget, Button)
+    assert widget.disabled is False
+    assert tooltips == [(widget, 'Take snapshot\n(key: F3)')]
+    assert set(root.bindings) == {'<F3>'}
+
+    # Click command, programmatic trigger, and shortcut all fire while enabled
+    commands[widget]()
+    widget.trigger()
+    root.fire('<F3>')
+    assert calls == ['snap', 'snap', 'snap']
+
+    # Once disabled, click command, trigger, AND shortcut must NOT fire
+    widget.disabled = True
+    assert widget.disabled is True
+    commands[widget]()
+    widget.trigger()
+    root.fire('<F3>')
+    assert calls == ['snap', 'snap', 'snap']
+
+    # Re-enabling restores shortcut and trigger
+    widget.disabled = False
+    root.fire('<F3>')
+    assert calls == ['snap', 'snap', 'snap', 'snap']
+
+
+def test_create_action_widget_falls_back_to_parent_toplevel_and_handles_empty_shortcuts(
+    monkeypatch,
+):
+    tooltips, _commands = _patch_headless_tk_buttons(monkeypatch)
+    root = _FakeRoot()
+    parent = _FakeChildFrame(root)
+    calls = []
+
+    spec = ActionSpec(
+        name='save_plot',
+        icon='plot_save',
+        tooltip='Save plot',
+        callback=lambda: calls.append('save_plot'),
+        shortcuts=('<Shift-F2>',),
+    )
+    save_widget = create_action_widget(parent, spec)
+    assert set(root.bindings) == {'<Shift-F2>'}
+    root.fire('<Shift-F2>')
+    assert calls == ['save_plot']
+
+    no_shortcut_root = _FakeRoot()
+    no_shortcut_spec = ActionSpec(
+        name='plain',
+        icon='snapshot',
+        tooltip='Plain',
+        callback=lambda: calls.append('plain'),
+    )
+    plain_widget = create_action_widget(no_shortcut_root, no_shortcut_spec)
+    assert not no_shortcut_root.bindings
+    assert tooltips == [
+        (save_widget, 'Save plot\n(key: Shift+F2)'),
+        (plain_widget, 'Plain'),
+    ]
+
+
+def test_create_action_widget_toggle_button_and_disabled_guard(monkeypatch):
+    tooltips, _commands = _patch_headless_tk_buttons(monkeypatch)
+    root = _FakeRoot()
+    calls = []
+
+    spec = ActionSpec(
+        name='capture_options_toggle_button',
+        icon='capture_opts',
+        tooltip='Capture options',
+        callback=calls.append,
+        shortcuts=('<Shift-F4>',),
+        toggle=True,
+        default_value=False,
+    )
+    widget = create_action_widget(root, spec, root=root)
+
+    assert isinstance(widget, ToggleButton)
+    assert tooltips == [(widget, 'Capture options\n(key: Shift+F4)')]
+    assert widget._var.get() is False
+    assert set(root.bindings) == {'<Shift-F4>'}
+
+    # Shortcut toggles state True -> False
+    root.fire('<Shift-F4>')
+    assert widget._var.get() is True
+    root.fire('<Shift-F4>')
+    assert widget._var.get() is False
+    assert calls == [True, False]
+
+    # Disabled guard blocks toggle(), _command(), AND shortcut without flipping state
+    widget.disabled = True
+    widget.toggle()
+    widget._command()
+    root.fire('<Shift-F4>')
+    assert widget._var.get() is False
+    assert calls == [True, False]
+
+    # set_state updates without invoking callback
+    widget.disabled = False
+    widget.set_state(True)
+    assert widget._var.get() is True
+    assert calls == [True, False]
+
+
+# ---------------------------------------------------------------------------
+# 2. IconDropdown and GraphTypeDropdown direct bindings and disabled guard
+# ---------------------------------------------------------------------------
+
+
+def test_graph_type_dropdown_direct_bindings_and_disabled_guard(monkeypatch):
+    _patch_headless_icon_dropdown(monkeypatch)
+    root = _FakeRoot()
+    parent = _FakeChildFrame(root)
+    selected_types = []
+
+    dropdown = GraphTypeDropdown(
+        parent,
+        on_change=selected_types.append,
+    )
+
+    expected_keys = {
+        '<Control-Key-1>',
+        '<Control-Key-2>',
+        '<Control-Key-3>',
+        '<Control-Key-6>',
+        '<Control-Key-7>',
+        '<Control-Key-8>',
+        '<Control-Key-9>',
+        '<F11>',
+    }
+    assert set(root.bindings) == expected_keys
+
+    # Dispatching a shortcut invokes on_change with the GraphType enum value
+    root.fire('<Control-Key-8>')
+    assert selected_types == [GraphType.TM30]
+
+    # Suppressed when dropdown is disabled
+    dropdown.disabled = True
+    root.fire('<F11>')
+    assert selected_types == [GraphType.TM30]
+    assert dropdown.selected['graph_key'] == GraphType.TM30
+
+    # Re-enabled + shortcut works again, and set_active(suppress_callback=True) skips callback
+    dropdown.disabled = False
+    root.fire('<F11>')
+    assert selected_types == [GraphType.TM30, GraphType.OVERLAY]
+
+    dropdown.set_active(GraphType.CIE1931, suppress_callback=True)
+    assert dropdown.selected['graph_key'] == GraphType.CIE1931
+    assert selected_types == [GraphType.TM30, GraphType.OVERLAY]
+
+    with pytest.raises(ValueError, match='not known'):
+        dropdown.set_active('invalid_graph_type')
+
+
+def test_icon_dropdown_bind_shortcuts_disabled_guard_and_false(monkeypatch):
+    _patch_headless_icon_dropdown(monkeypatch)
+    items = [
+        {'name': 'One', 'icon': lambda: None, 'key_shortcuts': ['<Control-Key-1>']},
+        {'name': 'Two', 'icon': lambda: None, 'key_shortcuts': ['<Control-Key-2>']},
+    ]
+
+    # Default mode binds directly on toplevel and honors disabled state
+    root = _FakeRoot()
+    chosen = []
+    dropdown = IconDropdown(root, items, on_change=lambda item: chosen.append(item['name']))
+    assert set(root.bindings) == {'<Control-Key-1>', '<Control-Key-2>'}
+    root.fire('<Control-Key-2>')
+    assert chosen == ['Two']
+
+    dropdown.disabled = True
+    root.fire('<Control-Key-1>')
+    assert chosen == ['Two']
+    assert dropdown.selected['name'] == 'Two'
+
+    # bind_shortcuts=False binds nothing
+    root_unbound = _FakeRoot()
+    IconDropdown(root_unbound, items, bind_shortcuts=False)
+    assert not root_unbound.bindings
+
+
+# ---------------------------------------------------------------------------
+# 3. PlotGUI declarative action specs, unique non-conflicting shortcuts, dispatch
+# ---------------------------------------------------------------------------
+
+
+def _make_action_probe_gui(refresh_type=RefreshType.NONE):
+    gui = PlotGUI.__new__(PlotGUI)
+    gui._root = _FakeRoot()
+    gui._refresh_type = refresh_type
+    gui._refresh_cond = threading.Condition()
+    gui._ui_elements = AttrDict()
+    return gui
+
+
+def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
+    gui = _make_action_probe_gui(refresh_type=RefreshType.NONE)
+    toolbar_groups = gui._toolbar_action_groups()
+    history_groups = gui._history_action_groups()
+
+    toolbar_specs = [
+        item for group in toolbar_groups for item in group if isinstance(item, ActionSpec)
+    ]
+    history_specs = [
+        item for group in history_groups for item in group if isinstance(item, ActionSpec)
+    ]
+    all_specs = toolbar_specs + history_specs
+
+    assert {s.name for s in toolbar_specs} == {
+        'name_button',
+        'plot_save_button',
+        'raw_save_button',
+        'history_toggle_button',
+        'auto_capture_button',
+        'snap_button',
+        'capture_options_toggle_button',
+        'refresh_toggle_button',
+        'oneshot_button',
+        'graph_options_toggle_button',
+        'app_options_button',
+        'power_button',
+    }
+    assert {s.name for s in history_specs} == {
+        'last_spectrum_button',
+        'history_start_button',
+        'history_back_button',
+        'history_forward_button',
+        'history_end_button',
+        'remove_button',
+        'clear_button',
+    }
+    assert len(all_specs) == 19
+
+    # Dropdown factory is present in toolbar groups
+    assert [
+        item[0] for group in toolbar_groups for item in group if isinstance(item, tuple)
+    ] == ['graph_type_dropdown']
+
+    # Every referenced icon PNG exists on disk and every spec defines plain tooltip + shortcuts
+    icons_dir = Path(__file__).resolve().parent.parent / 'icons'
+    for spec in all_specs:
+        assert (icons_dir / f'{spec.icon}.png').is_file(), f'Missing icon: {spec.icon}.png'
+        assert spec.tooltip
+        assert '\n(key' not in spec.tooltip
+        assert spec.shortcuts
+
+    # Verify the 8 refactored shortcuts and formatted tooltips explicitly
+    specs_by_name = {s.name: s for s in all_specs}
+    expected_refactored = {
+        'capture_options_toggle_button': (
+            ('<Shift-F4>',),
+            'Capture options\n(key: Shift+F4)',
+        ),
+        'plot_save_button': (
+            ('<Shift-F2>',),
+            'Save plot data as png\n(key: Shift+F2)',
+        ),
+        'history_toggle_button': (
+            ('<F6>',),
+            'Show history panel\n(key: F6)',
+        ),
+        'remove_button': (
+            ('<F12>',),
+            'Remove the current spectrum data\n(key: F12)',
+        ),
+        'history_start_button': (
+            ('<Alt-Up>', '<Alt-Home>'),
+            'Go to the start of history\n(keys: Alt+Up (↑), Alt+Home)',
+        ),
+        'history_back_button': (
+            ('<Alt-Left>', '<Control-Prior>'),
+            'Go back in history\n(keys: Alt+Left (←), Ctrl+PgUp)',
+        ),
+        'history_forward_button': (
+            ('<Alt-Right>', '<Control-Next>'),
+            'Go forward in history\n(keys: Alt+Right (→), Ctrl+PgDn)',
+        ),
+        'history_end_button': (
+            ('<Alt-Down>', '<Alt-End>'),
+            'Go to the end of history\n(keys: Alt+Down (↓), Alt+End)',
+        ),
+    }
+    for name, (expected_shortcuts, expected_tooltip) in expected_refactored.items():
+        spec = specs_by_name[name]
+        assert spec.shortcuts == expected_shortcuts
+        assert format_shortcut_tooltip(spec.tooltip, spec.shortcuts) == expected_tooltip
+
+    # Collect every PlotGUI shortcut (19 buttons + 7 graph types + F7/F8) and assert uniqueness
+    all_keys = [
+        *(key for spec in all_specs for key in spec.shortcuts),
+        *(key for graph in GraphTypeDropdown.GRAPHS for key in graph['key_shortcuts']),
+        '<F7>',
+        '<F8>',
+    ]
+    assert len(all_keys) == len(set(all_keys)), 'Duplicate shortcuts detected!'
+    registered = set(all_keys)
+
+    # None of the text-input-conflicting shortcuts may remain
+    assert registered.isdisjoint({
+        '<Control-c>',
+        '<Control-C>',
+        '<Control-e>',
+        '<Control-E>',
+        '<Control-h>',
+        '<Control-H>',
+        '<Control-x>',
+        '<Control-X>',
+        '<Control-Delete>',
+        '<Shift-Delete>',
+        '<Control-Left>',
+        '<Control-Right>',
+        '<Control-Up>',
+        '<Control-Down>',
+        '<Control-Home>',
+        '<Control-End>',
+    })
+
+    # Spot-check safe & refactored key shortcuts across all groups
+    assert {
+        '<Control-Return>',
+        '<Shift-F2>',
+        '<Shift-F4>',
+        '<Control-s>',
+        '<F2>',
+        '<F3>',
+        '<F4>',
+        '<F5>',
+        '<F6>',
+        '<F7>',
+        '<F8>',
+        '<F9>',
+        '<F10>',
+        '<F11>',
+        '<F12>',
+        '<Control-r>',
+        '<Control-g>',
+        '<Control-l>',
+        '<Control-F12>',
+        '<Control-q>',
+        '<Control-Escape>',
+        '<Alt-Left>',
+        '<Alt-Right>',
+        '<Alt-Up>',
+        '<Alt-Down>',
+        '<Alt-Home>',
+        '<Alt-End>',
+        '<Control-Prior>',
+        '<Control-Next>',
+        '<Control-Key-1>',
+        '<Control-Key-9>',
+    }.issubset(registered)
+
+
+def test_plot_gui_action_specs_dispatch_to_expected_handlers(monkeypatch):
+    gui = _make_action_probe_gui(refresh_type=RefreshType.NONE)
+    calls = []
+
+    monkeypatch.setattr(gui, 'action_rename', lambda uids: calls.append(('rename', uids)))
+    monkeypatch.setattr(gui, 'action_plot_save', lambda: calls.append(('plot_save',)))
+    monkeypatch.setattr(gui, 'action_save', lambda uids: calls.append(('save', uids)))
+    monkeypatch.setattr(
+        gui, 'action_show_history_panel', lambda v: calls.append(('history_panel', v))
+    )
+    monkeypatch.setattr(
+        gui, 'action_auto_capture_into_history', lambda v: calls.append(('auto_capture', v))
+    )
+    monkeypatch.setattr(
+        gui, 'action_snapshot_current_spectrum', lambda: calls.append(('snapshot',))
+    )
+    monkeypatch.setattr(
+        gui, 'action_show_capture_options_panel', lambda v: calls.append(('capture_panel', v))
+    )
+    monkeypatch.setattr(gui, 'action_set_refresh', lambda rt: calls.append(('refresh', rt)))
+    monkeypatch.setattr(
+        gui, 'action_show_graph_options_panel', lambda v: calls.append(('graph_panel', v))
+    )
+    monkeypatch.setattr(gui, 'action_quit', lambda: calls.append(('quit',)))
+    monkeypatch.setattr(gui, 'action_show_live_capture', lambda: calls.append(('live',)))
+    monkeypatch.setattr(
+        gui,
+        'action_history_move',
+        lambda relative=None, absolute=None: calls.append(('move', relative, absolute)),
+    )
+    monkeypatch.setattr(gui, 'action_delete', lambda uids: calls.append(('delete', uids)))
+    monkeypatch.setattr(gui, '_update_status', lambda msg: calls.append(('status', msg)))
+
+    specs = {
+        item.name: item
+        for group in gui._toolbar_action_groups() + gui._history_action_groups()
+        for item in group
+        if isinstance(item, ActionSpec)
+    }
+
+    specs['name_button'].callback()
+    specs['plot_save_button'].callback()
+    specs['raw_save_button'].callback()
+    specs['history_toggle_button'].callback(True)
+    specs['auto_capture_button'].callback(False)
+    specs['snap_button'].callback()
+    specs['capture_options_toggle_button'].callback(True)
+    specs['refresh_toggle_button'].callback(True)
+    specs['refresh_toggle_button'].callback(False)
+    specs['oneshot_button'].callback()
+    specs['graph_options_toggle_button'].callback(True)
+    specs['app_options_button'].callback()
+    specs['power_button'].callback()
+    specs['last_spectrum_button'].callback()
+    specs['history_start_button'].callback()
+    specs['history_back_button'].callback()
+    specs['history_forward_button'].callback()
+    specs['history_end_button'].callback()
+    specs['remove_button'].callback()
+    specs['clear_button'].callback()
+
+    assert calls == [
+        ('rename', 'current'),
+        ('plot_save',),
+        ('save', 'current'),
+        ('history_panel', True),
+        ('auto_capture', False),
+        ('snapshot',),
+        ('capture_panel', True),
+        ('refresh', RefreshType.CONTINUOUS),
+        ('refresh', RefreshType.NONE),
+        ('refresh', RefreshType.ONESHOT),
+        ('graph_panel', True),
+        ('status', 'Application options not implemented yet.'),
+        ('quit',),
+        ('live',),
+        ('move', None, 0),
+        ('move', -1, None),
+        ('move', 1, None),
+        ('move', None, -1),
+        ('delete', 'current'),
+        ('delete', 'all'),
+    ]
+
+
+def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch):
+    tooltips, _commands = _patch_headless_tk_buttons(monkeypatch)
+    _patch_headless_icon_dropdown(monkeypatch)
+
+    class _FrameStub:
+        def __init__(self, parent, **_kw):
+            self._parent = parent
+
+        def grid(self, **_kw):
+            pass
+
+        def grid_columnconfigure(self, *_a, **_kw):
+            pass
+
+        def winfo_toplevel(self):
+            return self._parent.winfo_toplevel()
+
+    class _SeparatorStub:
+        def __init__(self, _parent, **_kw):
+            pass
+
+        def grid(self, **_kw):
+            pass
+
+    monkeypatch.setattr('tobes_ui.new_plot.tk.Frame', _FrameStub)
+    monkeypatch.setattr('tobes_ui.new_plot.Separator', _SeparatorStub)
+    monkeypatch.setattr(Button, 'grid', lambda *_a, **_kw: None)
+    monkeypatch.setattr(ToggleButton, 'grid', lambda *_a, **_kw: None)
+    monkeypatch.setattr(GraphTypeDropdown, 'grid', lambda *_a, **_kw: None)
+
+    gui = _make_action_probe_gui(refresh_type=RefreshType.NONE)
+    events = []
+    monkeypatch.setattr(
+        gui, 'action_switch_graph_type', lambda prev: events.append(('switch', prev))
+    )
+    monkeypatch.setattr(
+        gui, 'action_set_graph_type', lambda gt: events.append(('graph', gt))
+    )
+    monkeypatch.setattr(
+        gui,
+        'action_show_capture_options_panel',
+        lambda val: events.append(('capture_opts', val)),
+    )
+    monkeypatch.setattr(gui, 'action_plot_save', lambda: events.append(('plot_save',)))
+    monkeypatch.setattr(gui, 'action_delete', lambda uids: events.append(('delete', uids)))
+    monkeypatch.setattr(
+        gui,
+        'action_history_move',
+        lambda relative=None, absolute=None: events.append(('move', relative, absolute)),
+    )
+
+    gui._setup_icon_frame(parent=gui._root)
+    gui._create_button_groups(
+        _FrameStub(gui._root), gui._history_action_groups(), stretch_sep_last=False
+    )
+
+    tooltip_by_widget = dict(tooltips)
+    assert tooltip_by_widget[gui._ui_elements.refresh_toggle_button] == (
+        'Keep refreshing data\n(key: Ctrl+R)'
+    )
+    assert tooltip_by_widget[gui._ui_elements.power_button] == (
+        'Quit application\n(keys: Ctrl+Esc, Ctrl+Q)'
+    )
+    assert tooltip_by_widget[gui._ui_elements.history_back_button] == (
+        'Go back in history\n(keys: Alt+Left (←), Ctrl+PgUp)'
+    )
+
+    # Dispatch representative bindings directly through root
+    gui._root.fire('<F7>')
+    gui._root.fire('<F8>')
+    gui._root.fire('<Shift-F4>')
+    gui._root.fire('<Shift-F2>')
+    gui._root.fire('<F12>')
+    gui._root.fire('<Alt-Left>')
+    gui._root.fire('<Control-Key-8>')
+
+    assert events == [
+        ('switch', True),
+        ('switch', False),
+        ('capture_opts', True),
+        ('plot_save',),
+        ('delete', 'current'),
+        ('move', -1, None),
+        ('graph', GraphType.TM30),
+    ]

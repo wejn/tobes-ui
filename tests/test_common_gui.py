@@ -322,6 +322,24 @@ def test_plot_gui_disabled_with_spectrometer_creates_no_capture_ui(monkeypatch):
         for _cls, kwargs in created_widgets
     )
 
+    # _setup_icon_frame must not include capture_group or history capture buttons
+    recorded_groups = []
+    monkeypatch.setattr(
+        gui,
+        '_create_button_groups',
+        lambda _frame, groups, **_kw: recorded_groups.extend(groups),
+    )
+    gui._setup_icon_frame(parent=None)
+    flat_names = [
+        item[0] if isinstance(item, tuple) else item.name
+        for group in recorded_groups
+        for item in group
+    ]
+    assert 'capture_options_toggle_button' not in flat_names
+    assert 'refresh_toggle_button' not in flat_names
+    assert 'oneshot_button' not in flat_names
+    assert 'auto_capture_button' not in flat_names
+    assert 'snap_button' not in flat_names
 
 
 def test_plot_gui_pre_setup_ui_configures_flat_ttk_styles(monkeypatch):

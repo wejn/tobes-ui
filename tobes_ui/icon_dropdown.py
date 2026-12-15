@@ -27,7 +27,15 @@ class IconDropdown(ttk.Frame):  # pylint: disable=too-many-ancestors
     STYLE = "IconDropdown.TButton"
     ROW_STYLE = "Row.IconDropdown.TButton"
 
-    def __init__(self, parent, items, on_change=None, **kwargs):
+    def __init__(
+        self,
+        parent,
+        items,
+        on_change=None,
+        *,
+        bind_shortcuts=True,
+        **kwargs,
+    ):
         super().__init__(parent, **kwargs)
 
         if not items:
@@ -72,14 +80,28 @@ class IconDropdown(ttk.Frame):  # pylint: disable=too-many-ancestors
         self.bind("<Destroy>", self._on_destroy, add="+")
 
         # Map key shortcuts
-        tl = parent.winfo_toplevel()
-        for index, item in enumerate(self._items):
-            for key in list(item.get('key_shortcuts', [])):
-                tl.bind(key, lambda _e, i=index: self.select(i))
+        if bind_shortcuts:
+            tl = parent.winfo_toplevel()
+            for index, item in enumerate(self._items):
+                for key in list(item.get('key_shortcuts', [])):
+                    tl.bind(
+                        key,
+                        lambda _e, i=index: self._select_if_enabled(i),
+                    )
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    @property
+    def disabled(self):
+        """Getter for disabled state."""
+        return self.button.instate(['disabled'])
+
+    @disabled.setter
+    def disabled(self, disabled):
+        """Setter for disabled state."""
+        self.button.state(['disabled' if disabled else '!disabled'])
 
     @property
     def selected(self):
@@ -192,6 +214,10 @@ class IconDropdown(ttk.Frame):  # pylint: disable=too-many-ancestors
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
+
+    def _select_if_enabled(self, index):
+        if not self.disabled:
+            self.select(index)
 
     def _setup_styles(self):
         style = ttk.Style(self)

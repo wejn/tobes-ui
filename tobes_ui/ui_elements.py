@@ -2,15 +2,17 @@
 
 # pylint: disable=too-many-ancestors
 
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 import os
-
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.tooltip import ToolTip
 from tobes_ui.icon_dropdown import IconDropdown
 from tobes_ui.logger import LOGGER
-from tobes_ui.types import GraphType, RefreshType
+from tobes_ui.tooltip import ToolTip
+from tobes_ui.types import GraphType
+
 
 def _load_icon(name):
     """Load icon as a PhotoImage. Returns None on failure."""
@@ -20,6 +22,7 @@ def _load_icon(name):
         return tk.PhotoImage(file=path)
     except Exception:  # pylint: disable=broad-exception-caught
         return None
+
 
 # ---------------------------------------------------------------------------
 #
@@ -36,11 +39,9 @@ class Separator(ttk.Separator):
 
 
 class Button(ttk.Button):
-    """Image-labeled button with tooltip, key shortcuts, and on_change function."""
+    """Image-labeled button with tooltip and on_change callback."""
 
-    def __init__(self, parent, icon_name, tooltip, key_shortcuts=None, on_change=None):
-        if key_shortcuts is None:
-            key_shortcuts = []
+    def __init__(self, parent, icon_name, tooltip, on_change=None):
         img = _load_icon(icon_name)
         if img:
             self._image_holder = img  # prevent GC
@@ -53,13 +54,15 @@ class Button(ttk.Button):
                          takefocus=False)
         ToolTip(self, text=tooltip)
 
-        tl = parent.winfo_toplevel()
-        for key in key_shortcuts:
-            tl.bind(key, lambda _e: self._command())
-
         self._on_change = on_change
 
+    def trigger(self):
+        """Trigger the button callback unless disabled."""
+        self._command()
+
     def _command(self):
+        if self.disabled:
+            return
         if self._on_change:
             self._on_change()
 
@@ -88,12 +91,10 @@ class Button(ttk.Button):
 
 
 class ToggleButton(ttk.Checkbutton):
-    """Image-labeled toggle button with tooltip, key shortcuts, and on_change function."""
+    """Image-labeled toggle button with tooltip and on_change callback."""
 
-    def __init__(self, parent, icon_name, tooltip, key_shortcuts=None, on_change=None,
+    def __init__(self, parent, icon_name, tooltip, on_change=None,
                  default_value=False):
-        if key_shortcuts is None:
-            key_shortcuts = []
         img = _load_icon(icon_name)
         if img:
             self._image_holder = img  # prevent GC
@@ -109,14 +110,12 @@ class ToggleButton(ttk.Checkbutton):
                          width=3)
         ToolTip(self, text=tooltip)
 
-        tl = parent.winfo_toplevel()
-        for key in key_shortcuts:
-            tl.bind(key, lambda _e: self.toggle())
-
         self._on_change = on_change
 
     def toggle(self):
-        """Toggle the button (with on_change cb)."""
+        """Toggle the button (with on_change cb) unless disabled."""
+        if self.disabled:
+            return
         self._var.set(not self._var.get())
         self._command()
 
@@ -125,6 +124,8 @@ class ToggleButton(ttk.Checkbutton):
         self._var.set(state)
 
     def _command(self):
+        if self.disabled:
+            return
         if self._on_change:
             self._on_change(self._var.get())
 
@@ -150,6 +151,95 @@ class ToggleButton(ttk.Checkbutton):
             self.state(["disabled"])
         else:
             self.state(["!disabled"])
+
+
+@dataclass(frozen=True)
+class ActionSpec:
+    """Declarative specification for a toolbar or history action button."""
+
+    name: str
+    icon: str
+    tooltip: str
+    callback: Callable[..., None]
+    shortcuts: tuple[str, ...] = ()
+    toggle: bool = False
+    default_value: bool = False
+
+
+_SHORTCUT_MODIFIERS = {
+    'Control': 'Ctrl',
+    'Shift': 'Shift',
+    'Alt': 'Alt',
+}
+
+_SHORTCUT_KEYS = {
+    'Escape': 'Esc',
+    'Return': 'Enter',
+    'Prior': 'PgUp',
+    'Next': 'PgDn',
+    'Up': 'Up (↑)',
+    'Down': 'Down (↓)',
+    'Left': 'Left (←)',
+    'Right': 'Right (→)',
+}
+
+
+def _format_shortcut(sequence: str) -> str:
+    """Format a Tk event sequence like ``'<Control-r>'`` as ``'Ctrl+R'``."""
+    parts = [p for p in sequence.strip().strip('<>').split('-') if p]
+    if not parts:
+        return sequence
+    key = parts[-1]
+    modifiers = [_SHORTCUT_MODIFIERS.get(part, part) for part in parts[:-1] if part != 'Key']
+    if key in _SHORTCUT_KEYS:
+        key_label = _SHORTCUT_KEYS[key]
+    elif len(key) == 1:
+        key_label = key.upper()
+    else:
+        key_label = key
+    return '+'.join([*modifiers, key_label])
+
+
+def format_shortcut_tooltip(tooltip: str, shortcuts: Iterable[str]) -> str:
+    """Append deduplicated human-readable shortcut hints to ``tooltip``."""
+    labels = list(dict.fromkeys(_format_shortcut(seq) for seq in shortcuts if seq))
+    if not labels:
+        return tooltip
+    prefix = 'key' if len(labels) == 1 else 'keys'
+    return f'{tooltip}\n({prefix}: {", ".join(labels)})'
+
+
+def create_action_widget(
+    parent,
+    spec: ActionSpec,
+    root=None,
+) -> Button | ToggleButton:
+    """Build a Button or ToggleButton from ``spec`` and wire its shortcuts."""
+    tooltip = format_shortcut_tooltip(spec.tooltip, spec.shortcuts)
+    if spec.toggle:
+        widget: Button | ToggleButton = ToggleButton(
+            parent=parent,
+            icon_name=spec.icon,
+            tooltip=tooltip,
+            on_change=spec.callback,
+            default_value=spec.default_value,
+        )
+        shortcut_callback = widget.toggle
+    else:
+        widget = Button(
+            parent=parent,
+            icon_name=spec.icon,
+            tooltip=tooltip,
+            on_change=spec.callback,
+        )
+        shortcut_callback = widget.trigger
+
+    if spec.shortcuts:
+        target = parent.winfo_toplevel() if root is None else root
+        for key in spec.shortcuts:
+            target.bind(key, lambda _e, cb=shortcut_callback: cb())
+
+    return widget
 
 
 class CollapsiblePanedWindow(tk.PanedWindow):
@@ -229,175 +319,11 @@ class CollapsiblePanedWindow(tk.PanedWindow):
         return panel
 
 
-
 # ---------------------------------------------------------------------------
 #
 # Specific classes
 #
 # ---------------------------------------------------------------------------
-
-
-class NameButton(Button):
-    """Name this spectra button"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='name',
-                         tooltip='Name the current spectrum data\n(key: Ctrl+Enter)',
-                         key_shortcuts=['<Control-Return>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_rename('current')
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class PlotSaveButton(Button):
-    """Save plot data (png) button"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='plot_save',
-                         tooltip='Save plot data as png\n(key: Ctrl+E)',
-                         key_shortcuts=['<Control-e>', '<Control-E>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_plot_save()
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class RawSaveButton(Button):
-    """Save raw spectra (json)"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='raw_save',
-                         tooltip='Save raw data as json\n(keys: Ctrl+S, F2)',
-                         key_shortcuts=['<Control-s>', '<Control-S>', '<F2>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_save('current')
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class PowerButton(Button):
-    """Quit the app button"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='power',
-                         tooltip='Quit application\n(keys: Ctrl+Esc, Ctrl+Q)',
-                         key_shortcuts=['<Control-q>', '<Control-Q>', '<Control-Escape>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_quit()
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class CaptureOptionsToggleButton(ToggleButton):
-    """Show me capture options toggle button"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='capture_opts',
-                         tooltip='Capture options\n(key: Ctrl+C)',
-                         key_shortcuts=['<Control-c>', '<Control-C>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self, value):
-        if self._plot_window:
-            self._plot_window.action_show_capture_options_panel(value)
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class OneShotButton(Button):
-    """One good capture button"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='oneshot',
-                         tooltip='One good acquisition\n(keys: F5, Ctrl+G)',
-                         key_shortcuts=['<F5>', '<Control-g>', '<Control-G>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_set_refresh(RefreshType.ONESHOT)
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class RefreshToggleButton(ToggleButton):
-    """Continuous capture (refresh) toggle"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='refresh',
-                         tooltip='Keep refreshing data\n(key: Ctrl+R)',
-                         key_shortcuts=['<Control-r>', '<Control-R>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self, value):
-        if self._plot_window:
-            self._plot_window.action_set_refresh(
-                    RefreshType.CONTINUOUS if value else RefreshType.NONE)
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class RemoveButton(Button):
-    """Remove the current spectrum data"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='remove',
-                         tooltip='Remove the current spectrum data\n(key: Ctrl+Delete, Ctrl+X)',
-                         key_shortcuts=['<Control-Delete>', '<Control-x>', '<Control-X>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_delete('current')
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class ClearButton(Button):
-    """Clear all spectrum data"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='clear',
-                         tooltip='Clear all spectrum data\n(key: Ctrl+F12)',
-                         key_shortcuts=['<Control-F12>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_delete('all')
-        else:
-            LOGGER.debug("no-op (no window)")
 
 
 class GraphTypeDropdown(IconDropdown):
@@ -449,197 +375,27 @@ class GraphTypeDropdown(IconDropdown):
             }
     ]
 
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         items=self.GRAPHS,
-                         on_change=self._action)
-        self._plot_window = plot_window
+    def __init__(
+        self,
+        parent,
+        on_change: Callable[[GraphType], None] | None = None,
+    ):
+        self._graph_on_change = on_change
+        super().__init__(
+            parent=parent,
+            items=self.GRAPHS,
+            on_change=self._action,
+        )
 
     def _action(self, value):
-        if self._plot_window:
-            self._plot_window.action_set_graph_type(value['graph_key'])
+        if self._graph_on_change is not None:
+            self._graph_on_change(value['graph_key'])
         else:
-            LOGGER.debug("no-op (no window)")
+            LOGGER.debug("no-op (no on_change handler)")
 
-    def set_active(self, value : GraphType, suppress_callback=True):
+    def set_active(self, value: GraphType, suppress_callback=True):
         """Select given graph type as active, optionally suppressing callback."""
         idx = next((i for i, d in enumerate(self.GRAPHS) if d['graph_key'] == value), None)
         if idx is None:
             raise ValueError(f"graph type: {value} not known")
         self.select(idx, suppress_callback)
-
-class GraphOptionsToggleButton(ToggleButton):
-    """Show me graph options toggle button"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='graph_opts',
-                         tooltip='Graph options\n(key: F4)',
-                         key_shortcuts=['<F4>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self, value):
-        if self._plot_window:
-            self._plot_window.action_show_graph_options_panel(value)
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class AppOptionsButton(Button):
-    """Show me application options button"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='app_opts',
-                         tooltip='Application options\n(key: F10)',
-                         key_shortcuts=['<F10>'],
-                         on_change=lambda: print("AppOptions button"))  # FIXME
-        self._plot_window = plot_window
-
-
-class HistoryToggleButton(ToggleButton):
-    """Show history frame toggle"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='history',
-                         tooltip='Show history panel\n(keys: F6, Ctrl+H)',
-                         key_shortcuts=['<F6>', '<Control-h>', '<Control-H>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self, value):
-        if self._plot_window:
-            self._plot_window.action_show_history_panel(value)
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class AutoCaptureToggleButton(ToggleButton):
-    """Automatically capture newly acquired spectra into history toggle"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='auto_capture',
-                         tooltip='Capture each newly acquired spectra into history\n(key: F9)',
-                         key_shortcuts=['<F9>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self, value):
-        if self._plot_window:
-            self._plot_window.action_auto_capture_into_history(value)
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class SnapshotButton(Button):
-    """Snapshot the current live spectrum button"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='snapshot',
-                         tooltip=('Snapshot the current live spectrum into history.\n'
-                                  'Available when auto capture is off.\n'
-                                  '(key: F3)'),
-                         key_shortcuts=['<F3>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_snapshot_current_spectrum()
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-
-class HistoryBackButton(Button):
-    """Go back in history"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='hist_back',
-                         tooltip=('Go back in history\n(keys: Ctrl+Left (←), Ctrl+PgUp)'),
-                         key_shortcuts=['<Control-Left>', '<Control-Prior>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_history_move(relative=-1)
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class HistoryForwardButton(Button):
-    """Go forward in history"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='hist_forward',
-                         tooltip=('Go forward in history\n(keys: Ctrl+Right (→), Ctrl+PgDn)'),
-                         key_shortcuts=['<Control-Right>', '<Control-Next>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_history_move(relative=1)
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class HistoryStartButton(Button):
-    """Go to the start of history"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='hist_start',
-                         tooltip=('Go to the start of history\n(keys: Ctrl+Up (↑), Ctrl+Home)'),
-                         key_shortcuts=['<Control-Up>', '<Control-Home>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_history_move(absolute=0)
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class HistoryEndButton(Button):
-    """Go to the end of history"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='hist_end',
-                         tooltip=('Go to the end of history\n(keys: Ctrl+Down (↓), Ctrl+End)'),
-                         key_shortcuts=['<Control-Down>', '<Control-End>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_history_move(absolute=-1)
-        else:
-            LOGGER.debug("no-op (no window)")
-
-
-class HistoryLastSpectrumButton(Button):
-    """Go to the live spectrum"""
-
-    def __init__(self, parent, plot_window=None):
-        super().__init__(parent=parent,
-                         icon_name='hist_live',
-                         tooltip=('Go to the last acquired spectrum\n(key: Ctrl+L)'),
-                         key_shortcuts=['<Control-l>', '<Control-L>'],
-                         on_change=self._action)
-        self._plot_window = plot_window
-
-    def _action(self):
-        if self._plot_window:
-            self._plot_window.action_show_live_capture()
-        else:
-            LOGGER.debug("no-op (no window)")

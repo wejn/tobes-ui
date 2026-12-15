@@ -31,28 +31,11 @@ from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.tooltip import ToolTip
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
-        AppOptionsButton,
-        AutoCaptureToggleButton,
-        CaptureOptionsToggleButton,
+        ActionSpec,
         CollapsiblePanedWindow,
-        ClearButton,
         GraphTypeDropdown,
-        GraphOptionsToggleButton,
-        HistoryBackButton,
-        HistoryEndButton,
-        HistoryForwardButton,
-        HistoryLastSpectrumButton,
-        HistoryStartButton,
-        HistoryToggleButton,
-        NameButton,
-        OneShotButton,
-        PlotSaveButton,
-        PowerButton,
-        RawSaveButton,
-        RefreshToggleButton,
-        RemoveButton,
         Separator,
-        SnapshotButton,
+        create_action_widget,
 )
 from tobes_ui.wrap_frame import WrapFrame
 
@@ -122,6 +105,11 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
 
         self._start_loop()
 
+    def _action_app_options(self):
+        """Placeholder handler for application options action."""
+        LOGGER.debug("Application options not implemented yet")
+        self._update_status('Application options not implemented yet.')
+
     def _pre_setup_ui(self):
         super()._pre_setup_ui()
 
@@ -177,50 +165,147 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         bottom_frame = self._setup_bottom_frame(self._root)
         bottom_frame.grid(row=2, column=0, sticky="ew")
 
-    def _setup_icon_frame(self, parent):
-        frame = tk.Frame(parent)
-
+    def _toolbar_action_groups(self):
+        """Return declarative toolbar groups (ActionSpecs and widget factories)."""
         capture_group = []
         history_group = []
         if self.refresh_type != RefreshType.DISABLED:
             capture_group = [
-                    ('capture_options_toggle_button', CaptureOptionsToggleButton),
-                    ('refresh_toggle_button', RefreshToggleButton),
-                    OneShotButton,
+                ActionSpec(
+                    'capture_options_toggle_button', 'capture_opts', 'Capture options',
+                    self.action_show_capture_options_panel, ('<Shift-F4>',), toggle=True,
+                ),
+                ActionSpec(
+                    'refresh_toggle_button', 'refresh', 'Keep refreshing data',
+                    lambda v: self.action_set_refresh(
+                        RefreshType.CONTINUOUS if v else RefreshType.NONE
+                    ),
+                    ('<Control-r>', '<Control-R>'), toggle=True,
+                ),
+                ActionSpec(
+                    'oneshot_button', 'oneshot', 'One good acquisition',
+                    lambda: self.action_set_refresh(RefreshType.ONESHOT),
+                    ('<F5>', '<Control-g>', '<Control-G>'),
+                ),
             ]
             history_group = [
-                    ('auto_capture_button', AutoCaptureToggleButton),
-                    ('snap_button', SnapshotButton),
+                ActionSpec(
+                    'auto_capture_button', 'auto_capture',
+                    'Capture each newly acquired spectra into history',
+                    self.action_auto_capture_into_history, ('<F9>',), toggle=True,
+                ),
+                ActionSpec(
+                    'snap_button', 'snapshot',
+                    'Snapshot the current live spectrum into history.\n'
+                    'Available when auto capture is off.',
+                    self.action_snapshot_current_spectrum, ('<F3>',),
+                ),
             ]
-        tool_groups = [
-                [NameButton, PlotSaveButton, RawSaveButton],
-                [HistoryToggleButton] + history_group,
-                capture_group,
-                [
-                    ('graph_type_dropdown', GraphTypeDropdown),
-                    ('graph_options_toggle_button', GraphOptionsToggleButton),
-                ],
-                [AppOptionsButton, PowerButton],
+
+        return [
+            [
+                ActionSpec(
+                    'name_button', 'name', 'Name the current spectrum data',
+                    lambda: self.action_rename('current'), ('<Control-Return>',),
+                ),
+                ActionSpec(
+                    'plot_save_button', 'plot_save', 'Save plot data as png',
+                    self.action_plot_save, ('<Shift-F2>',),
+                ),
+                ActionSpec(
+                    'raw_save_button', 'raw_save', 'Save raw data as json',
+                    lambda: self.action_save('current'), ('<Control-s>', '<Control-S>', '<F2>'),
+                ),
+            ],
+            [
+                ActionSpec(
+                    'history_toggle_button', 'history', 'Show history panel',
+                    self.action_show_history_panel, ('<F6>',), toggle=True,
+                ),
+                *history_group,
+            ],
+            capture_group,
+            [
+                (
+                    'graph_type_dropdown',
+                    lambda parent: GraphTypeDropdown(parent, on_change=self.action_set_graph_type),
+                ),
+                ActionSpec(
+                    'graph_options_toggle_button', 'graph_opts', 'Graph options',
+                    self.action_show_graph_options_panel, ('<F4>',), toggle=True,
+                ),
+            ],
+            [
+                ActionSpec(
+                    'app_options_button', 'app_opts', 'Application options',
+                    self._action_app_options, ('<F10>',),
+                ),
+                ActionSpec(
+                    'power_button', 'power', 'Quit application',
+                    self.action_quit, ('<Control-Escape>', '<Control-q>', '<Control-Q>'),
+                ),
+            ],
         ]
 
-        self._create_button_groups(frame, tool_groups)
+    def _history_action_groups(self):
+        """Return declarative action groups for the history panel toolbar."""
+        return [
+            [
+                ActionSpec(
+                    'last_spectrum_button', 'hist_live', 'Go to the last acquired spectrum',
+                    self.action_show_live_capture, ('<Control-l>', '<Control-L>'),
+                ),
+            ],
+            [
+                ActionSpec(
+                    'history_start_button', 'hist_start', 'Go to the start of history',
+                    lambda: self.action_history_move(absolute=0), ('<Alt-Up>', '<Alt-Home>'),
+                ),
+                ActionSpec(
+                    'history_back_button', 'hist_back', 'Go back in history',
+                    lambda: self.action_history_move(relative=-1),
+                    ('<Alt-Left>', '<Control-Prior>'),
+                ),
+                ActionSpec(
+                    'history_forward_button', 'hist_forward', 'Go forward in history',
+                    lambda: self.action_history_move(relative=1),
+                    ('<Alt-Right>', '<Control-Next>'),
+                ),
+                ActionSpec(
+                    'history_end_button', 'hist_end', 'Go to the end of history',
+                    lambda: self.action_history_move(absolute=-1), ('<Alt-Down>', '<Alt-End>'),
+                ),
+            ],
+            [
+                ActionSpec(
+                    'remove_button', 'remove', 'Remove the current spectrum data',
+                    lambda: self.action_delete('current'), ('<F12>',),
+                ),
+                ActionSpec(
+                    'clear_button', 'clear', 'Clear all spectrum data',
+                    lambda: self.action_delete('all'), ('<Control-F12>',),
+                ),
+            ],
+        ]
 
-        # Extra key bindings...
-        self._root.bind('<F7>',
-                        lambda _e: self.action_switch_graph_type(prev=True))  # prev graph type
-        self._root.bind('<F8>',
-                        lambda _e: self.action_switch_graph_type(prev=False))  # next graph type
+    def _setup_icon_frame(self, parent):
+        frame = tk.Frame(parent)
+
+        self._create_button_groups(frame, self._toolbar_action_groups())
+
+        # Extra key bindings (non-button graph-switching shortcuts).
+        self._root.bind('<F7>', lambda _e: self.action_switch_graph_type(prev=True))
+        self._root.bind('<F8>', lambda _e: self.action_switch_graph_type(prev=False))
 
         return frame
 
     def _create_button_groups(self, frame, tool_groups, stretch_sep_last=True):
-        """Creates button groups within a given frame"""
-
+        """Creates button groups within a given frame."""
         col = 0
 
         for gi, group in enumerate(tool_groups):
             if gi != 0:
-                if stretch_sep_last and gi == len(tool_groups)-1:
+                if stretch_sep_last and gi == len(tool_groups) - 1:
                     stretch_sep = tk.Frame(frame)
                     stretch_sep.grid(row=0, column=col, sticky='nsew')
                     frame.grid_columnconfigure(col, weight=1)
@@ -230,17 +315,17 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
                     sep.grid(row=0, column=col, sticky='ns', padx=3, pady=2)
                     col += 1
 
-            for _ti, tool in enumerate(group):
-                ui_element = None
-                if isinstance(tool, tuple):
-                    ui_element, tool = tool
+            for tool in group:
+                if isinstance(tool, ActionSpec):
+                    widget = create_action_widget(frame, tool, root=self._root)
+                    self._ui_elements[tool.name] = widget
+                else:
+                    ui_element, factory = tool
+                    widget = factory(frame)
+                    if ui_element:
+                        self._ui_elements[ui_element] = widget
 
-                t = tool(frame, plot_window=self)
-
-                if ui_element:
-                    self._ui_elements[ui_element] = t
-
-                t.grid(row=0, column=col, padx=1, pady=1)
+                widget.grid(row=0, column=col, padx=1, pady=1)
                 col += 1
 
 
@@ -290,18 +375,9 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         buttons.grid(row=1, column=0, sticky="n")
         buttons.grid_columnconfigure(0, weight=1)  # everything
 
-        tool_groups = [
-            [('last_spectrum_button', HistoryLastSpectrumButton)],
-            [
-                HistoryStartButton,
-                HistoryBackButton,
-                HistoryForwardButton,
-                HistoryEndButton,
-            ],
-            [RemoveButton, ClearButton],
-        ]
-
-        self._create_button_groups(buttons, tool_groups, stretch_sep_last=False)
+        self._create_button_groups(
+            buttons, self._history_action_groups(), stretch_sep_last=False
+        )
 
         tree_frame = tk.Frame(frame)
         tree_frame.grid(row=2, column=0, sticky='nsew')
