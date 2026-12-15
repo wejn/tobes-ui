@@ -330,23 +330,40 @@ def test_plot_gui_wires_motion_and_leave_callbacks(monkeypatch):
 
     spy = _SpyGraph(make_canvas())
     stub_gui._graph = spy
-    ev_move = SimpleNamespace(inaxes=spy._axis, xdata=500.0)
-    mpl_callbacks['motion_notify_event'](ev_move)
-    assert spy.motion_calls == [ev_move]
+    ev1, ev2, ev3 = (
+        SimpleNamespace(inaxes=spy._axis, xdata=wl) for wl in (420.0, 460.0, 500.0)
+    )
+    for ev in (ev1, ev2, ev3):
+        mpl_callbacks['motion_notify_event'](ev)
+    assert len(stub_gui._root.after_calls) == 1 and (
+        stub_gui._root.after_calls[0][1] == stub_gui.CURSOR_COALESCE_MS
+    )
+    assert not spy.motion_calls
+    assert stub_gui._root.flush_after() == 1 and spy.motion_calls == [ev3]
     assert spy.redraws == 1
 
     spy.next_motion = False
-    mpl_callbacks['motion_notify_event'](ev_move)
-    assert spy.redraws == 1
+    mpl_callbacks['motion_notify_event'](ev3)
+    assert stub_gui._root.flush_after() == 1 and spy.redraws == 1
 
+    # Pending motion followed by leave cancels deferred timer instead of resurrecting cursor
+    mpl_callbacks['motion_notify_event'](ev1)
+    pending_id = stub_gui._motion_after_id
     ev_leave = SimpleNamespace(inaxes=spy._axis)
     mpl_callbacks['axes_leave_event'](ev_leave)
-    assert spy.leave_calls == [ev_leave]
-    assert spy.redraws == 1
+    assert pending_id in stub_gui._root.cancelled_after_ids
+    assert stub_gui._root.flush_after() == 0
+    assert spy.leave_calls == [ev_leave] and spy.redraws == 1
 
     spy.next_leave = True
     mpl_callbacks['axes_leave_event'](ev_leave)
     assert spy.redraws == 2
+
+    # Closing window cancels any queued motion callback
+    mpl_callbacks['motion_notify_event'](ev2)
+    close_pending_id = stub_gui._motion_after_id
+    stub_gui.close()
+    assert close_pending_id in stub_gui._root.cancelled_after_ids
 
 
 def test_plot_gui_graph_switch_cleans_cursor_and_reroutes_hover():
@@ -366,6 +383,7 @@ def test_plot_gui_graph_switch_cleans_cursor_and_reroutes_hover():
     first_graph = gui._graph
     assert isinstance(first_graph, GraphLine)
     assert gui._on_plot_motion(_motion(canvas.axis, 550.0)) is None
+    assert gui._root.flush_after() == 1
     assert first_graph._cursor.visible is True
     assert canvas.draw_idle_calls >= 2
 
@@ -376,16 +394,23 @@ def test_plot_gui_graph_switch_cleans_cursor_and_reroutes_hover():
     overlay_graph = gui._graph
     assert isinstance(overlay_graph, GraphOverlay)
     gui._on_plot_motion(_motion(canvas.axis, 550.0))
+    assert gui._root.flush_after() == 1
     assert overlay_graph._cursor.visible is True
     assert overlay_graph._cursor._vline.get_visible() is True
 
-    # Switching to CIE1931 destroys Overlay cursor and routes hover to locus crosshair
+    # Unflushed motion before graph switch is cancelled and never fires on new graph
+    gui._on_plot_motion(_motion(canvas.axis, 600.0))
+    cancelled_id = gui._motion_after_id
     gui.action_set_graph_type(GraphType.CIE1931)
+    assert cancelled_id in gui._root.cancelled_after_ids
     assert overlay_graph._cursor._dot is None
     assert overlay_graph._cursor._vline is None
     locus_graph = gui._graph
     assert isinstance(locus_graph, GraphCIE1931)
+    assert gui._root.flush_after() == 0
+    assert locus_graph._cursor.visible is False
     gui._on_plot_motion(_motion(canvas.axis, 0.3, 0.3))
+    assert gui._root.flush_after() == 1
     assert locus_graph._cursor.visible is True
     assert locus_graph._cursor._dot is None
     assert locus_graph._cursor._vline.get_visible() is True

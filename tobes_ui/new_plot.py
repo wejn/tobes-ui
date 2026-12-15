@@ -43,6 +43,7 @@ from tobes_ui.wrap_frame import WrapFrame
 class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
     """New plot GUI."""
 
+    CURSOR_COALESCE_MS = 16
     GRAPH_TYPE_ORDER: tuple[GraphType, ...] = tuple(
         item['graph_key'] for item in GraphTypeDropdown.GRAPHS
     )
@@ -81,6 +82,8 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         self._file_template = file_template
         self._io = SpectrumIO(file_template=file_template)
         self._capture_flags: dict[str, bool] = {}
+        self._pending_motion_event = None
+        self._motion_after_id = None
 
         self._build_ui()
 
@@ -449,12 +452,38 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         if 'xaxis_zoom' in self._ui_elements:
             self._ui_elements.xaxis_zoom.scroll_handler(event)
 
+    def _cancel_pending_motion(self):
+        """Cancel any coalesced pointer-motion callback and drop its queued event."""
+        self._pending_motion_event = None
+        after_id = self._motion_after_id
+        self._motion_after_id = None
+        if after_id is not None:
+            try:
+                self._root.after_cancel(after_id)
+            except Exception:  # pylint: disable=broad-exception-caught
+                LOGGER.debug("after_cancel(%s) failed", after_id, exc_info=True)
+
     def _on_plot_motion(self, event):
-        if self._graph is not None and self._graph.on_motion(event):
+        if self._graph is None or self._closed:
+            return
+        self._pending_motion_event = event
+        if self._motion_after_id is None:
+            self._motion_after_id = self._root.after(
+                self.CURSOR_COALESCE_MS, self._flush_plot_motion
+            )
+
+    def _flush_plot_motion(self):
+        self._motion_after_id = None
+        event = self._pending_motion_event
+        self._pending_motion_event = None
+        if event is None or self._graph is None or self._closed:
+            return
+        if self._graph.on_motion(event):
             self._graph.redraw()
 
     def _on_plot_leave(self, event):
-        if self._graph is not None and self._graph.on_leave(event):
+        self._cancel_pending_motion()
+        if self._graph is not None and not self._closed and self._graph.on_leave(event):
             self._graph.redraw()
 
     def _setup_graph_options_frame(self, parent):
@@ -837,6 +866,10 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         else:
             self._ui_elements.plot_and_opt_frame.set_collapsible(None)
 
+    def _on_close(self):
+        self._cancel_pending_motion()
+        super()._on_close()
+
     def action_quit(self):
         """Quit button action handler"""
         # FIXME: Maybe conditional (on unsaved spectra)?
@@ -882,6 +915,8 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         LOGGER.debug("%s", value)
         if value == self._graph_type:
             return
+
+        self._cancel_pending_motion()
 
         xaz = None
         if 'xaxis_zoom' in self._ui_elements:

@@ -21,6 +21,7 @@ class HeadlessRoot:  # pylint: disable=too-many-instance-attributes
         self.bindings: dict[str, list[tuple[str, object]]] = {}
         self.after_calls: list[tuple[str, int, object]] = []
         self.cancelled_after_ids: list[str] = []
+        self._flushed_after_ids: set[str] = set()
         self.destroy_calls = 0
         self._next_bind_id = 0
         self._next_after_id = 0
@@ -78,6 +79,17 @@ class HeadlessRoot:  # pylint: disable=too-many-instance-attributes
         with self._lock:
             self.cancelled_after_ids.append(after_id)
 
+    def flush_after(self) -> int:
+        """Run queued non-cancelled ``after`` callbacks once and return count."""
+        ran = 0
+        for after_id, _delay_ms, callback in list(self.after_calls):
+            if after_id in self.cancelled_after_ids or after_id in self._flushed_after_ids:
+                continue
+            self._flushed_after_ids.add(after_id)
+            callback()
+            ran += 1
+        return ran
+
     def destroy(self):
         """Record window destruction."""
         self.destroy_calls += 1
@@ -126,6 +138,8 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-acce
     gui._file_template = file_template
     gui._io = SpectrumIO(file_template=file_template) if io is None else io
     gui._capture_flags = {}
+    gui._pending_motion_event = None
+    gui._motion_after_id = None
 
     if ui_elements:
         gui._ui_elements.update(ui_elements)
