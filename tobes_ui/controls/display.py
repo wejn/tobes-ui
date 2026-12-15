@@ -69,7 +69,7 @@ class DisplayControl(ControlPanel):  # pylint: disable=too-many-ancestors
             self._add_toggle(
                 row,
                 'Shadows',
-                "Show other visible spectra as dotted outlines",
+                "Show other visible spectra as shadows",
                 self._show_shadows,
             )
 

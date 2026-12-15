@@ -1,5 +1,7 @@
 """Headless unit tests for XYGraph negative baselines and GraphOverlay."""
 
+from datetime import datetime
+
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 import pytest
 
@@ -16,6 +18,7 @@ from tobes_ui.graphs import (
     XYGraph,
     graph_class_for_type,
 )
+from tobes_ui.spectrometer import ExposureMode, ExposureStatus, Spectrum
 from tobes_ui.types import GraphType
 
 from tests.test_graph_options import make_canvas, make_spectrum
@@ -139,7 +142,7 @@ def test_graph_overlay_multi_curve_reuse_and_style_only_switch():
     assert len(graph._line_pool) == 3
     assert canvas.axis.get_title() == 'Overlay (3 spectra)'
     assert graph.xlim == (400, 700)
-    assert graph.ylim == pytest.approx((0.0, 300.0 * XYGraph.Y_MARGIN))
+    assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
 
     lines = {uid: graph._line_pool.get(uid).artist for uid in (c1.uid, c2.uid, c3.uid)}
     colors = {uid: line.get_color() for uid, line in lines.items()}
@@ -165,6 +168,7 @@ def test_graph_overlay_multi_curve_reuse_and_style_only_switch():
 
     graph.update(c2.spectrum, [c1, c3], current_item=c2)
     assert not set_data_calls
+    assert graph.ylim == pytest.approx((0.0, 200.0 * XYGraph.Y_MARGIN))
     assert graph._line_pool.get(c1.uid).artist is lines[c1.uid]
     assert graph._line_pool.get(c2.uid).artist is lines[c2.uid]
     assert lines[c1.uid].get_color() == colors[c1.uid]
@@ -328,14 +332,14 @@ def test_graph_overlay_reference_scaling_hidden_ref_guides_and_zoom_preservation
     # Simulate user zooming X axis before enabling reference scaling
     canvas.axis.set_xlim(480.0, 620.0)
 
-    # 1. Switch to ratio scaling with hidden reference
+    # 1. Switch to ratio scaling with hidden reference (auto Y scales to Ref = 1.0)
     res_ratio = graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
     assert res_ratio == OptionApplyResult(redraw=True)
     assert canvas.axis.get_xlim() == pytest.approx((480.0, 620.0))  # X zoom preserved!
     assert len(graph._line_pool) == 1  # hidden reference is NOT drawn
     assert graph._line_pool.get(cur.uid).artist.get_ydata() == pytest.approx([0.5, 2.0, 2.0])
-    assert graph.ylim == pytest.approx((0.0, 2.0 * XYGraph.Y_MARGIN))
-    assert canvas.axis.get_ylim() == pytest.approx((0.0, 2.0 * XYGraph.Y_MARGIN))
+    assert graph.ylim == pytest.approx((0.0, 1.0 * XYGraph.Y_MARGIN))
+    assert canvas.axis.get_ylim() == pytest.approx((0.0, 1.0 * XYGraph.Y_MARGIN))
     assert graph._ratio_guide.get_visible() is True
     assert graph._match_guide.get_visible() is False
     assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
@@ -392,6 +396,7 @@ def test_graph_overlay_and_graph_line_options_store_coexistence():
     store = GraphOptionsStore()
     overlay_disp = next(s for s in GraphOverlay.OPTION_PANELS if s.key == 'display')
     line_disp = next(s for s in GraphLine.OPTION_PANELS if s.key == 'display')
+    spec_disp = next(s for s in GraphSpectrum.OPTION_PANELS if s.key == 'display')
     locus_disp = next(s for s in GraphCIE1931.OPTION_PANELS if s.key == 'display')
 
     changed, eff = store.set(
@@ -400,22 +405,23 @@ def test_graph_overlay_and_graph_line_options_store_coexistence():
     assert changed is True
     assert eff == {'raw_data': True, 'show_legend': False}
 
-    # GraphLine only sees 'raw_data'
-    assert store.get(GraphType.LINE, line_disp) == {'raw_data': True}
+    # GraphLine sees raw_data + show_shadows; GraphSpectrum sees raw_data
+    assert store.get(GraphType.LINE, line_disp) == {'raw_data': True, 'show_shadows': False}
+    assert store.get(GraphType.SPECTRUM, spec_disp) == {'raw_data': True}
 
-    # Toggling raw_data on GraphLine preserves GraphOverlay's show_legend=False
-    store.set(GraphType.LINE, line_disp, {'raw_data': False})
-    assert store.get(GraphType.OVERLAY, overlay_disp) == {
-        'raw_data': False,
-        'show_legend': False,
-    }
-
-    # Locus show_shadows shares across Locus types without clobbering raw_data or show_legend
-    assert store.get(GraphType.CIE1931, locus_disp) == {'show_shadows': False}
-    changed, eff = store.set(GraphType.CIE1931, locus_disp, {'show_shadows': True})
+    # Toggling show_shadows on GraphLine shares with Locus types without clobbering show_legend
+    changed, eff = store.set(
+        GraphType.LINE, line_disp, {'raw_data': True, 'show_shadows': True}
+    )
     assert changed is True
-    assert eff == {'show_shadows': True}
+    assert eff == {'raw_data': True, 'show_shadows': True}
+    assert store.get(GraphType.CIE1931, locus_disp) == {'show_shadows': True}
     assert store.get(GraphType.CIE1976UCS, locus_disp) == {'show_shadows': True}
+
+    # Toggling raw_data on GraphSpectrum preserves GraphOverlay's show_legend and Line/Locus shadows
+    store.set(GraphType.SPECTRUM, spec_disp, {'raw_data': False})
+    assert store.get(GraphType.LINE, line_disp) == {'raw_data': False, 'show_shadows': True}
+    assert store.get(GraphType.CIE1931, locus_disp) == {'show_shadows': True}
     assert store.get(GraphType.OVERLAY, overlay_disp) == {
         'raw_data': False,
         'show_legend': False,
@@ -516,3 +522,231 @@ def test_locus_graph_shadows_incremental_reuse_ref_styling_and_clear(monkeypatch
     assert len(graph._shadow_pool) == 0
     assert len(canvas.axis.lines) == bg_lines + 1
     graph.destroy()
+
+
+def _make_raw_spec(name: str, spd: dict[int, float], raw_wls: list[float], raw_vals: list[float]):
+    return Spectrum(
+        status=ExposureStatus.NORMAL,
+        exposure=ExposureMode.MANUAL,
+        time=10.0,
+        spd=spd,
+        wavelength_range=range(380, 780),
+        wavelengths_raw=raw_wls,
+        spd_raw=raw_vals,
+        ts=datetime(2026, 1, 1, 12, 0, 0),
+        name=name,
+        y_axis='Counts',
+        device='fake',
+        meta={},
+    )
+
+
+def test_graph_line_shadows_optional_dashed_gray_reuse_raw_and_clear():
+    canvas = make_canvas()
+    graph = GraphLine(canvas)
+    c1 = CapturedSpectrum(
+        spectrum=_make_raw_spec(
+            'c1', {400: 10.0, 550: 100.0, 700: 40.0}, [395.5, 550.5], [8.0, 110.0]
+        ),
+        visible=True,
+    )
+    c2 = CapturedSpectrum(
+        spectrum=_make_raw_spec(
+            'c2', {400: 20.0, 550: 200.0, 700: 60.0}, [398.2, 552.4], [15.0, 210.0]
+        ),
+        visible=True,
+    )
+    c3 = CapturedSpectrum(
+        spectrum=_make_raw_spec(
+            'c3', {400: 30.0, 550: 300.0, 700: 80.0}, [401.1, 554.0], [25.0, 310.0]
+        ),
+        visible=True,
+        reference=True,
+    )
+
+    # Shadows start OFF by default
+    graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=c3)
+    assert len(graph._shadow_pool) == 0
+    assert len(canvas.axis.lines) == 1
+
+    # Redundant show_shadows=False emit is a no-op
+    assert graph.apply_options('display', {'raw_data': False, 'show_shadows': False}) == (
+        OptionApplyResult()
+    )
+
+    # Simulate zoomed X axis before enabling shadows
+    canvas.axis.set_xlim(450.0, 650.0)
+    assert graph.apply_options('display', {'raw_data': False, 'show_shadows': True}) == (
+        OptionApplyResult(redraw=True)
+    )
+    assert canvas.axis.get_xlim() == pytest.approx((450.0, 650.0))
+    assert len(graph._shadow_pool) == 2
+    assert len(canvas.axis.lines) == 3
+
+    line2 = graph._shadow_pool.get(c2.uid).artist
+    line3 = graph._shadow_pool.get(c3.uid).artist
+    assert line2.get_linestyle() == GraphLine.SHADOW_LINESTYLE == '--'
+    assert line2.get_linewidth() == pytest.approx(GraphLine.SHADOW_LINEWIDTH)
+    assert line2.get_color() == GraphLine.SHADOW_COLOR
+    assert line2.get_alpha() == pytest.approx(GraphLine.SHADOW_ALPHA)
+    assert line2.get_zorder() == 2 < graph._line.get_zorder()
+    assert line3.get_color() == GraphLine.SHADOW_REF_COLOR
+    assert line3.get_alpha() == pytest.approx(GraphLine.SHADOW_REF_ALPHA)
+    assert line3.get_zorder() == 3 < graph._line.get_zorder()
+
+    # Updating primary or switching reference does NOT call set_data on unchanged shadows
+    set_data_calls = []
+    for uid in (c2.uid, c3.uid):
+        artist = graph._shadow_pool.get(uid).artist
+        orig = artist.set_data
+
+        def _spy(xdata, ydata, _uid=uid, _orig=orig):
+            set_data_calls.append(_uid)
+            return _orig(xdata, ydata)
+
+        artist.set_data = _spy
+
+    c3.reference = False
+    c2.reference = True
+    graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=c2)
+    assert not set_data_calls
+    assert line2.get_color() == GraphLine.SHADOW_REF_COLOR
+    assert line2.get_zorder() == 3
+    assert line3.get_color() == GraphLine.SHADOW_COLOR
+    assert line3.get_zorder() == 2
+
+    # Toggling raw_data=True updates shadows to raw wavelengths and values
+    assert graph.apply_options('display', {'raw_data': True, 'show_shadows': True}) == (
+        OptionApplyResult(redraw=True, xlim_changed=True)
+    )
+    assert list(line2.get_xdata()) == pytest.approx([398.2, 552.4])
+    assert list(line2.get_ydata()) == pytest.approx([15.0, 210.0])
+
+    # Evict one shadow, toggle off, clear, and destroy
+    graph.update(c1.spectrum, [c2], current_item=c1, reference=c2)
+    assert c3.uid not in graph._shadow_pool
+    assert graph.apply_options('display', {'raw_data': True, 'show_shadows': False}) == (
+        OptionApplyResult(redraw=True)
+    )
+    assert len(graph._shadow_pool) == 0
+
+    graph.apply_options('display', {'raw_data': True, 'show_shadows': True})
+    assert len(graph._shadow_pool) == 1
+    graph.update(None, [])
+    assert len(graph._shadow_pool) == 0
+    graph.destroy()
+
+
+def test_graph_overlay_ylabel_same_and_mixed_units():
+    canvas = make_canvas()
+    graph = GraphOverlay(canvas)
+    c1 = CapturedSpectrum(
+        spectrum=make_spectrum({400: 10.0, 550: 100.0}, name='c1', y_axis='Counts'),
+        visible=True,
+    )
+    c2 = CapturedSpectrum(
+        spectrum=make_spectrum({400: 20.0, 550: 200.0}, name='c2', y_axis='Counts'),
+        visible=True,
+    )
+    c3 = CapturedSpectrum(
+        spectrum=make_spectrum({400: 0.1, 550: 1.0}, name='c3', y_axis='$W\\cdot{}m^{-2}$'),
+        visible=True,
+    )
+    hidden_diff = CapturedSpectrum(
+        spectrum=make_spectrum({400: 0.2, 550: 2.0}, name='hdiff', y_axis='Irradiance'),
+        visible=False,
+        reference=True,
+    )
+
+    # Single spectrum keeps its unit
+    graph.update(c1.spectrum, [], current_item=c1)
+    assert canvas.axis.get_ylabel() == 'Counts'
+
+    # Multiple visible spectra with identical units keep the shared unit
+    graph.update(c1.spectrum, [c2], current_item=c1)
+    assert canvas.axis.get_ylabel() == 'Counts'
+
+    # Hidden spectrum with differing unit does NOT cause 'mixed' label
+    graph.update(c1.spectrum, [c2], current_item=c1, reference=hidden_diff)
+    assert canvas.axis.get_ylabel() == 'Counts'
+
+    # Visible spectra with differing units report 'mixed'
+    graph.update(c1.spectrum, [c2, c3], current_item=c1)
+    assert canvas.axis.get_ylabel() == GraphOverlay.MIXED_YLABEL
+
+    # Mixed units in ratio mode without reference report 'mixed (no reference)'
+    graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
+    assert canvas.axis.get_ylabel() == 'mixed (no reference)'
+
+    # Active ratio scaling replaces mixed label with relative intensity
+    graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=hidden_diff)
+    assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
+
+    # Active match scaling uses reference unit @ match wavelength
+    graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
+    assert canvas.axis.get_ylabel() == 'Irradiance (matched @ 550 nm)'
+
+
+def test_graph_overlay_auto_ylim_uses_ref_or_current_and_global_uses_all():
+    canvas = make_canvas()
+    graph = GraphOverlay(canvas)
+    c1 = CapturedSpectrum(
+        spectrum=make_spectrum({400: 10.0, 550: 100.0, 700: 20.0}, name='c1'),
+        visible=True,
+    )
+    c2 = CapturedSpectrum(
+        spectrum=make_spectrum({380: 20.0, 550: 400.0, 720: 40.0}, name='c2'),
+        visible=True,
+    )
+    c3 = CapturedSpectrum(
+        spectrum=make_spectrum({420: 30.0, 550: 800.0, 760: 60.0}, name='c3'),
+        visible=True,
+    )
+    hidden_ref = CapturedSpectrum(
+        spectrum=make_spectrum({400: 15.0, 550: 120.0, 700: 30.0}, name='href'),
+        visible=False,
+        reference=True,
+    )
+
+    # No ref: auto Y follows current (c1=100 -> c2=400), global follows tallest (c3=800)
+    graph.update(c1.spectrum, [c2, c3], current_item=c1)
+    assert graph.xlim == (380, 760)
+    assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+
+    graph.update(c2.spectrum, [c1, c3], current_item=c2)
+    assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
+
+    assert graph.apply_options('y_axis', {'mode': 'global'}) == OptionApplyResult(redraw=True)
+    assert graph.ylim == pytest.approx((0.0, 800.0 * XYGraph.Y_MARGIN))
+    assert graph.apply_options('y_axis', {'mode': 'auto'}) == OptionApplyResult(redraw=True)
+    assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
+
+    # Visible reference (c1=100) governs auto Y even when switching current between c2 and c3
+    c1.reference = True
+    graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=c1)
+    assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+    graph.update(c3.spectrum, [c1, c2], current_item=c3, reference=c1)
+    assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+    c1.reference = False
+
+    # Hidden reference governs auto Y in none, match, and ratio modes; global spans plotted curves
+    graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=hidden_ref)
+    assert graph.ylim == pytest.approx((0.0, 120.0 * XYGraph.Y_MARGIN))
+
+    graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
+    assert graph.ylim == pytest.approx((0.0, 120.0 * XYGraph.Y_MARGIN))
+
+    graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
+    assert graph.ylim == pytest.approx((0.0, 1.0 * XYGraph.Y_MARGIN))
+    graph.apply_options('y_axis', {'mode': 'global'})
+    assert graph.ylim == pytest.approx((0.0, (800.0 / 120.0) * XYGraph.Y_MARGIN))
+    graph.apply_options('y_axis', {'mode': 'auto'})
+    graph.apply_options('reference_scale', {'mode': 'none', 'wavelength': 550})
+
+    # Clearing reference or having an empty live reference falls back to current (c2=400)
+    graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=None)
+    assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
+
+    empty_live = LiveCapturedSpectrum(visible=False, reference=True, spectrum_callable=lambda: None)
+    graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=empty_live)
+    assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))

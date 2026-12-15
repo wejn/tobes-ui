@@ -20,9 +20,14 @@ import numpy as np
 
 from .artist_pool import ArtistPool
 from .common import ColourBug1426Workaround
-from .controls.display import DisplayControl
-from .graph_base import Graph, OptionApplyResult, XYGraph, extract_spectrum, item_key
-from .graph_options import OptionSpec
+from .graph_base import (
+    Graph,
+    OptionApplyResult,
+    XYGraph,
+    build_display_option_spec,
+    extract_spectrum,
+    item_key,
+)
 from .graph_overlay import GraphOverlay
 from .rainbow import get_rainbow_for_range
 from .types import GraphType
@@ -46,17 +51,102 @@ __all__ = [
 class GraphLine(XYGraph):
     """Line graph, the most basic of them all."""
 
+    SHADOW_COLOR = '#808080'
+    SHADOW_ALPHA = 0.4
+    SHADOW_REF_COLOR = '#444444'
+    SHADOW_REF_ALPHA = 0.55
+    SHADOW_LINESTYLE = '--'
+    SHADOW_LINEWIDTH = 1.0
+
+    OPTION_PANELS = XYGraph.make_option_panels(show_shadows_toggle=True)
+
     def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
         super().__init__(canvas, spectrum, additional_items, options=options)
 
-        self._line, = self._axis.plot([], [], 'b-', linewidth=1)
+        self._line, = self._axis.plot([], [], 'b-', linewidth=1, zorder=5)
+        self._shadow_pool = ArtistPool()
 
         self.update(spectrum, additional_items)
 
+    @property
+    def _show_shadows(self) -> bool:
+        return bool(self._options.get('display', {}).get('show_shadows', False))
+
+    def _create_shadow(self, _key, payload):
+        spec, _use_raw, _is_ref = payload
+        line, = self._axis.plot(
+            [],
+            [],
+            color=self.SHADOW_COLOR,
+            linestyle=self.SHADOW_LINESTYLE,
+            linewidth=self.SHADOW_LINEWIDTH,
+            alpha=self.SHADOW_ALPHA,
+            zorder=2,
+        )
+        return line, {'spec': spec}
+
+    @staticmethod
+    def _update_shadow_data(entry, payload):
+        spec, use_raw, _is_ref = payload
+        series = spec.series(raw=use_raw)
+        if series.empty:
+            entry.artist.set_data([], [])
+        else:
+            entry.artist.set_data(series.wavelengths, series.values)
+        entry.meta['spec'] = spec
+
+    @classmethod
+    def _update_shadow_style(cls, entry, payload):
+        _spec, _use_raw, is_ref = payload
+        if is_ref:
+            entry.artist.set_color(cls.SHADOW_REF_COLOR)
+            entry.artist.set_alpha(cls.SHADOW_REF_ALPHA)
+            entry.artist.set_zorder(3)
+        else:
+            entry.artist.set_color(cls.SHADOW_COLOR)
+            entry.artist.set_alpha(cls.SHADOW_ALPHA)
+            entry.artist.set_zorder(2)
+
+    def _sync_shadows(self, spectrum, additional_items):
+        """Synchronize optional dashed shadow lines for additional_items."""
+        use_raw = self._use_raw
+        if not self._show_shadows or spectrum is None or spectrum.series(raw=use_raw).empty:
+            self._shadow_pool.clear()
+            return
+
+        primary_key = self._primary_key(spectrum)
+        ref_key = item_key(self._reference) if self._reference is not None else None
+
+        shadow_entries = []
+        for item in additional_items:
+            spec = extract_spectrum(item)
+            if spec is None or spec.series(raw=use_raw).empty:
+                continue
+            key = item_key(item)
+            if key == primary_key:
+                continue
+            is_ref = ref_key is not None and key == ref_key
+            shadow_entries.append(
+                (key, (id(spec), use_raw), (is_ref,), (spec, use_raw, is_ref))
+            )
+
+        self._shadow_pool.sync(
+            shadow_entries,
+            create_fn=self._create_shadow,
+            update_data_fn=self._update_shadow_data,
+            update_style_fn=self._update_shadow_style,
+        )
+
     def _clear(self):
-        """Clear plotted line and restore default labels/limits."""
+        """Clear plotted line, shadow lines, and restore default labels/limits."""
         self._line.set_data([], [])
+        self._shadow_pool.clear()
         self._reset_xy_state()
+
+    def destroy(self):
+        """Clear shadow lines and destroy line graph."""
+        self._shadow_pool.clear()
+        super().destroy()
 
     def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
@@ -66,11 +156,26 @@ class GraphLine(XYGraph):
             return
 
         self._line.set_data(series.wavelengths, series.values)
+        self._sync_shadows(spectrum, additional_items)
         self._axis.set_ylabel(spectrum.y_axis)
         self._axis.set_title(spectrum.graph_title())
 
         self._compute_axis_limits()
         self._apply_limits()
+
+    def apply_options(self, key: str, options: dict) -> OptionApplyResult:
+        """Apply axis or display (raw data / shadows) options."""
+        if key == 'display':
+            prev_shadows = self._show_shadows
+            result = super().apply_options(key, options)
+            if result.redraw:
+                return result
+            if self._show_shadows != prev_shadows:
+                spectrum, additional_items = self._last_data
+                self._sync_shadows(spectrum, additional_items)
+                return OptionApplyResult(redraw=True)
+            return result
+        return super().apply_options(key, options)
 
 
 class GraphSpectrum(XYGraph):
@@ -163,17 +268,9 @@ class LocusGraph(Graph):
     """Generic locus graph, needs subclassing with a few constants to be useful."""
 
     OPTION_PANELS = (
-        OptionSpec(
-            key='display',
-            control_cls=DisplayControl,
-            title='Display',
-            kwargs={
-                'show_raw_data_toggle': False,
-                'show_shadows_toggle': True,
-            },
-            shared=True,
-            managed_keys=frozenset({'show_shadows'}),
-            default={'show_shadows': False},
+        build_display_option_spec(
+            show_raw_data_toggle=False,
+            show_shadows_toggle=True,
         ),
     )
 

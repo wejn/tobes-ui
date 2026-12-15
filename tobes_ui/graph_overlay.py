@@ -3,7 +3,6 @@
 from matplotlib.lines import Line2D
 
 from .artist_pool import ArtistPool, ColorAllocator
-from .controls.display import DisplayControl
 from .controls.reference_scale import ReferenceScaleControl
 from .graph_base import Graph, OptionApplyResult, XYGraph, extract_spectrum, item_key
 from .graph_options import OptionSpec
@@ -15,23 +14,13 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     """Overlay graph plotting multiple visible spectra with optional reference scaling."""
 
     DEFAULT_TITLE = 'Overlay'
+    MIXED_YLABEL = 'mixed'
     MAX_LEGEND_ITEMS = 10
     MAX_LABEL_LEN = 32
     LINE_WIDTH = 1.0
     DIMMED_ALPHA = 0.5
     REFERENCE_COLOR = '#111111'
-    OPTION_PANELS = (
-        XYGraph.OPTION_PANELS[0],
-        XYGraph.OPTION_PANELS[1],
-        OptionSpec(
-            key='display',
-            control_cls=DisplayControl,
-            title='Display',
-            kwargs={'show_legend_toggle': True},
-            shared=True,
-            managed_keys=frozenset({'raw_data', 'show_legend'}),
-            default={'raw_data': False, 'show_legend': True},
-        ),
+    OPTION_PANELS = XYGraph.make_option_panels(
         OptionSpec(
             key='reference_scale',
             control_cls=ReferenceScaleControl,
@@ -40,6 +29,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             managed_keys=frozenset({'mode', 'wavelength'}),
             default={'mode': 'none', 'wavelength': 550},
         ),
+        show_legend_toggle=True,
     )
 
     def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
@@ -47,6 +37,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._line_pool = ArtistPool()
         self._color_allocator = ColorAllocator()
         self._plotted_series: dict[object, SpectrumSeries] = {}
+        self._ref_bounds = None
         self._legend = None
         self._legend_signature = None
         self._ratio_guide = self._axis.axhline(
@@ -78,6 +69,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     def _reset_overlay_artists(self):
         self._line_pool.clear(remove_fn=self._remove_line)
         self._plotted_series.clear()
+        self._ref_bounds = None
         if self._legend is not None:
             self._legend.remove()
             self._legend = None
@@ -167,6 +159,41 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 visible.append((key, item, spec, is_current))
         return visible
 
+    @classmethod
+    def _resolve_base_ylabel(cls, visible_items) -> str:
+        units = {
+            spec.y_axis or cls.DEFAULT_YLABEL
+            for _key, _item, spec, _is_current in visible_items
+        }
+        if len(units) == 1:
+            return next(iter(units))
+        return cls.MIXED_YLABEL
+
+    def _resolve_ylabel(self, visible_items, ref_spec, scaling_active) -> str:
+        base_ylabel = self._resolve_base_ylabel(visible_items)
+        ref_mode = self._ref_mode
+        if ref_mode == 'ratio' and scaling_active:
+            return 'Relative intensity (ref = 1.0)'
+        if ref_mode == 'match' and scaling_active and ref_spec is not None:
+            ref_unit = ref_spec.y_axis or self.DEFAULT_YLABEL
+            return f'{ref_unit} (matched @ {self._match_wavelength:g} nm)'
+        if ref_mode != 'none' and not scaling_active:
+            return f'{base_ylabel} (no reference)'
+        return base_ylabel
+
+    def _compute_ref_bounds(self, ref_key, ref_base_series, ref_series):
+        if ref_key is not None and ref_key in self._plotted_series:
+            return self._plotted_series[ref_key].bounds
+        if ref_base_series is not None and not ref_base_series.empty:
+            ref_scaled, _ = scale_series_against_reference(
+                ref_base_series,
+                ref_series,
+                mode=self._ref_mode,
+                match_wavelength=self._match_wavelength,
+            )
+            return ref_scaled.bounds
+        return None
+
     def _update(self, spectrum, additional_items, *, update_x_limit: bool = True):  # pylint: disable=arguments-differ,too-many-locals
         """Update visible overlay lines, scaling guides, limits, and legend."""
         use_raw = self._use_raw
@@ -180,11 +207,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         ref_spec = extract_spectrum(ref_item) if ref_item is not None else None
         ref_mode = self._ref_mode
         match_wl = self._match_wavelength
-        ref_series = (
-            ref_spec.series(raw=use_raw)
-            if (ref_mode != 'none' and ref_spec is not None)
-            else None
-        )
+        ref_base_series = ref_spec.series(raw=use_raw) if ref_spec is not None else None
+        ref_series = ref_base_series if ref_mode != 'none' else None
         ref_id = id(ref_spec) if ref_series is not None else None
 
         entries = []
@@ -218,6 +242,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             remove_fn=self._remove_line,
         )
 
+        self._ref_bounds = self._compute_ref_bounds(ref_key, ref_base_series, ref_series)
         scaling_active = any(e.meta.get('scaling_applied') for e in self._line_pool.values())
         self._ratio_guide.set_visible(ref_mode == 'ratio' and scaling_active)
         if ref_mode == 'match' and scaling_active:
@@ -226,15 +251,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         else:
             self._match_guide.set_visible(False)
 
-        if ref_mode == 'ratio' and scaling_active:
-            ylabel = 'Relative intensity (ref = 1.0)'
-        elif ref_mode == 'match' and scaling_active and ref_spec is not None:
-            ylabel = f'{ref_spec.y_axis} (matched @ {match_wl:g} nm)'
-        elif ref_mode != 'none' and not scaling_active:
-            ylabel = f'{spectrum.y_axis} (no reference)'
-        else:
-            ylabel = spectrum.y_axis
-        self._axis.set_ylabel(ylabel)
+        self._axis.set_ylabel(self._resolve_ylabel(visible_items, ref_spec, scaling_active))
 
         n_curves = len(self._line_pool)
         title = (
@@ -251,8 +268,16 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             self._apply_y_limit()
         self._sync_legend()
 
-    def _limit_bounds(self, mode, spectrum, additional_items):
-        """Resolve automatic/global limits over post-scaled plotted curves."""
+    def _limit_bounds(self, axis, mode, spectrum, additional_items):
+        """Resolve axis limits over post-scaled curves (auto Y uses ref or current)."""
+        del additional_items
+        if axis == 'y' and mode != 'global':
+            if self._ref_bounds is not None:
+                return [self._ref_bounds]
+            if spectrum is not None:
+                cur = self._plotted_series.get(self._primary_key(spectrum))
+                if cur is not None and cur.bounds is not None:
+                    return [cur.bounds]
         return [s.bounds for s in self._plotted_series.values() if s.bounds is not None]
 
     @classmethod

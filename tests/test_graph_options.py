@@ -605,6 +605,20 @@ def test_locus_graph_class_attributes():
     assert GraphCIE1931.default_options() == {'display': {'show_shadows': False}}
 
 
+def test_graph_line_class_attributes():
+    assert GraphLine.ZOOMABLE is True
+    assert len(GraphLine.OPTION_PANELS) == 3
+    disp = next(s for s in GraphLine.OPTION_PANELS if s.key == 'display')
+    assert disp.control_cls is DisplayControl
+    assert disp.kwargs == {'show_shadows_toggle': True}
+    assert disp.shared is True
+    assert disp.managed_keys == frozenset({'raw_data', 'show_shadows'})
+    assert GraphLine.default_options()['display'] == {
+        'raw_data': False,
+        'show_shadows': False,
+    }
+
+
 # ---- Empty-state (_clear) regression tests ----------------------------------
 
 

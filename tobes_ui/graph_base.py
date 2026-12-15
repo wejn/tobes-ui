@@ -139,6 +139,40 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         return self._ylim
 
 
+def build_display_option_spec(
+    *,
+    show_raw_data_toggle: bool = True,
+    show_legend_toggle: bool = False,
+    show_shadows_toggle: bool = False,
+) -> OptionSpec:
+    """Build a shared DisplayControl OptionSpec with scoped managed_keys."""
+    kwargs: dict[str, bool] = {}
+    managed: set[str] = set()
+    default: dict[str, bool] = {}
+    if show_raw_data_toggle:
+        managed.add('raw_data')
+        default['raw_data'] = DisplayControl.INITIAL_RAW_DATA
+    else:
+        kwargs['show_raw_data_toggle'] = False
+    if show_legend_toggle:
+        kwargs['show_legend_toggle'] = True
+        managed.add('show_legend')
+        default['show_legend'] = DisplayControl.INITIAL_SHOW_LEGEND
+    if show_shadows_toggle:
+        kwargs['show_shadows_toggle'] = True
+        managed.add('show_shadows')
+        default['show_shadows'] = DisplayControl.INITIAL_SHOW_SHADOWS
+    return OptionSpec(
+        key='display',
+        control_cls=DisplayControl,
+        title='Display',
+        kwargs=kwargs,
+        shared=True,
+        managed_keys=frozenset(managed),
+        default=default,
+    )
+
+
 class XYGraph(Graph, ABC):
     """Base class for wavelength vs. intensity X/Y spectral graphs."""
 
@@ -177,15 +211,26 @@ class XYGraph(Graph, ABC):
             managed_keys=frozenset({'mode', 'min', 'max'}),
             default={'mode': AxisControl.DEFAULT_MODE, 'min': 0.0, 'max': 65535.0},
         ),
-        OptionSpec(
-            key='display',
-            control_cls=DisplayControl,
-            title='Display',
-            shared=True,
-            managed_keys=frozenset({'raw_data'}),
-            default={'raw_data': False},
-        ),
+        build_display_option_spec(),
     )
+
+    @classmethod
+    def make_option_panels(
+        cls,
+        *extra_specs: OptionSpec,
+        show_legend_toggle: bool = False,
+        show_shadows_toggle: bool = False,
+    ) -> tuple[OptionSpec, ...]:
+        """Return (x_axis, y_axis, display, *extra_specs) OptionSpecs."""
+        return (
+            cls.OPTION_PANELS[0],
+            cls.OPTION_PANELS[1],
+            build_display_option_spec(
+                show_legend_toggle=show_legend_toggle,
+                show_shadows_toggle=show_shadows_toggle,
+            ),
+            *extra_specs,
+        )
 
     def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
         super().__init__(canvas, spectrum, additional_items, options=options)
@@ -227,8 +272,9 @@ class XYGraph(Graph, ABC):
             self._options.get('y_axis', {}), 'y', spectrum, additional_items
         )
 
-    def _limit_bounds(self, mode, spectrum, additional_items):
+    def _limit_bounds(self, axis, mode, spectrum, additional_items):
         """Return SpectrumBounds list used for automatic/global limit calculation."""
+        del axis
         if mode == 'global':
             spectra = [spectrum, *(extract_spectrum(item) for item in additional_items)]
         else:
@@ -250,7 +296,7 @@ class XYGraph(Graph, ABC):
         if mode == 'vis' and axis == 'x':
             return AxisControl.VISIBLE_SPECTRUM
 
-        bounds = self._limit_bounds(mode, spectrum, additional_items)
+        bounds = self._limit_bounds(axis, mode, spectrum, additional_items)
         if not bounds:
             return default_lim
 
