@@ -12,6 +12,7 @@ import numpy as np
 from .controls.axis_control import AxisControl
 from .controls.display import DisplayControl
 from .controls.overlays import OverlaysControl
+from .cursor_layout import place_annotation_in_axes
 from .graph_options import OptionSpec
 from .reference_overlays import ReferenceOverlayLayer
 from .spectrometer import SpectrumSeries
@@ -101,6 +102,9 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
         self._vline = None
         self._hline = None
         self._annot = None
+        self._last_readout: CursorReadout | None = None
+        self._last_log_y: bool = False
+        self._preferred_side: tuple[int, int] | None = None
         self.visible = False
         self.hover_x: float | None = None
         self.state_token = None
@@ -143,6 +147,19 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
         self._bg = self._canvas.copy_from_bbox(self._axis.figure.bbox)
         self._bg_size = size
         if self.visible:
+            if self._last_readout is not None and self._annot is not None:
+                y0, y1 = self._axis.get_ylim()
+                anchor_y = (
+                    self._last_readout.y
+                    if self._last_readout.y is not None
+                    else min(y0, y1)
+                )
+                self._position_annotation(
+                    self._last_readout,
+                    anchor_y,
+                    log_y=self._last_log_y,
+                    renderer=renderer,
+                )
             self._draw_artists()
 
     def blit(self) -> bool:
@@ -191,11 +208,16 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
                 xy=(0, 0),
                 xytext=(12, 12),
                 textcoords='offset points',
+                ha='left',
+                va='bottom',
+                multialignment='left',
                 zorder=20,
-                bbox={'boxstyle': 'round', 'fc': 'white', 'alpha': 0.85},
+                clip_on=True,
+                bbox={'boxstyle': 'round', 'fc': 'white', 'alpha': 0.92},
                 visible=False,
                 animated=animated,
             )
+            self._annot.set_clip_box(self._axis.bbox)
         if need_vline and self._vline is None:
             self._vline = self._axis.axvline(
                 0.0,
@@ -232,12 +254,41 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
         va, dy = ('top', -12) if y > y_mid else ('bottom', 12)
         return dx, dy, ha, va
 
+    def _position_annotation(
+        self,
+        readout: CursorReadout,
+        anchor_y: float,
+        *,
+        log_y: bool,
+        renderer=None,
+    ) -> None:
+        side = place_annotation_in_axes(
+            self._axis,
+            self._annot,
+            (readout.x, anchor_y),
+            canvas=self._canvas,
+            renderer=renderer,
+            avoid_vline=readout.show_vline,
+            avoid_hline=readout.show_hline,
+            preferred_side=self._preferred_side,
+        )
+        if side is not None:
+            self._preferred_side = side
+            return
+
+        dx, dy, ha, va = self._quadrant(readout.x, anchor_y, log_y=log_y)
+        self._annot.xy = (readout.x, anchor_y)
+        self._annot.set_position((dx, dy))
+        self._annot.set_ha(ha)
+        self._annot.set_va(va)
+        self._annot.set_multialignment('left')
+
     def show(self, readout: CursorReadout, *, log_y: bool = False) -> bool:
         """Show/update cursor artists for readout; return True if anything changed."""
         y0, y1 = self._axis.get_ylim()
         anchor_y = readout.y if readout.y is not None else min(y0, y1)
-        dx, dy, ha, va = self._quadrant(readout.x, anchor_y, log_y=log_y)
-        state = (readout, anchor_y, dx, dy, ha, va)
+        ax_bounds = tuple(round(v, 1) for v in self._axis.bbox.bounds)
+        state = (readout, anchor_y, self._axis.get_xlim(), (y0, y1), ax_bounds)
         if self.visible and state == self.state_token:
             return False
 
@@ -268,14 +319,13 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
             else:
                 self._hline.set_visible(False)
 
-        self._annot.xy = (readout.x, anchor_y)
         self._annot.set_text(readout.text)
-        self._annot.set_position((dx, dy))
-        self._annot.set_ha(ha)
-        self._annot.set_va(va)
         self._annot.set_fontfamily('monospace' if readout.monospace else 'sans-serif')
+        self._position_annotation(readout, anchor_y, log_y=log_y)
         self._annot.set_visible(True)
 
+        self._last_readout = readout
+        self._last_log_y = log_y
         self.visible = True
         self.state_token = state
         return True
@@ -285,6 +335,8 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
         if clear_hover:
             self.hover_x = None
         self.state_token = None
+        self._last_readout = None
+        self._preferred_side = None
         if not self.visible:
             return False
         for artist in (self._dot, self._vline, self._hline, self._annot):
@@ -319,6 +371,9 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
         self.visible = False
         self.hover_x = None
         self.state_token = None
+        self._last_readout = None
+        self._last_log_y = False
+        self._preferred_side = None
 
 
 def extract_spectrum(item):

@@ -30,6 +30,7 @@ from tobes_ui.controls.reference_match import ReferenceMatchControl
 from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
 from tobes_ui.common import AttrDict, SlidingMax
 from tobes_ui.common_gui import CommonGUI
+from tobes_ui.cursor_layout import place_annotation_in_axes
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import Spectrometer
 from tobes_ui.strong_lines_container import StrongLinesContainer
@@ -61,6 +62,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         self._ref_match_delta = [3, 3]  # reference match delta (minus_nm, plus_nm)
 
         self._annot_lims = None  # (xlim, ylim) for which annot was set up
+        self._annot_side: tuple[int, int] | None = None
 
         spectrometer.property_set('max_fps', 0)
 
@@ -750,11 +752,16 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
 
         self._ui_elements.pixel_annotation = axis.annotate(
                 "",
-                xy=(0,0),
-                xytext=(15,15),
+                xy=(0, 0),
+                xytext=(15, 15),
                 textcoords='offset points',
+                ha='left',
+                va='bottom',
+                multialignment='left',
+                clip_on=True,
                 bbox={'boxstyle': 'round,pad=0.5', 'fc': '#cafffb', 'alpha': 0.9},
                 arrowprops={'arrowstyle': '->', 'connectionstyle': 'arc3,rad=0'})
+        self._ui_elements.pixel_annotation.set_clip_box(axis.bbox)
         self._ui_elements.pixel_annotation.set_visible(False)
 
 
@@ -836,6 +843,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         if nearest_idx is None:
             if annot.get_visible():
                 annot.set_visible(False)
+                self._annot_side = None
                 canvas.draw_idle()
             return
 
@@ -874,29 +882,21 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
             annot.set_visible(True)
 
         if redraw or annot.xy[0] != nearest_x:
-            annot.set(position=(0, 0))
-
             nearest_y = self._spectrum.spd_raw[nearest_idx]
-            annot.xy = (nearest_x, nearest_y)
-
-            xlim = axis.get_xlim()
-            ylim = axis.get_ylim()
-            xrange = xlim[1] - xlim[0]
-            yrange = ylim[1] - ylim[0]
-            xnorm = (nearest_x - xlim[0]) / xrange if xrange != 0 else 0.5
-            ynorm = (nearest_y - ylim[0]) / yrange if yrange != 0 else 0.5
-
-            if hasattr(annot, '_arrow_relpos'):
-                # XXX: I wish there were public api for this; there ain't
-                annot._arrow_relpos = (xnorm, ynorm) # pylint: disable=protected-access
-
-            offset_scale = 15
-            bb = annot.get_window_extent()
-            xx = - 2*offset_scale*xnorm + offset_scale - (bb.width / fig.dpi * 72)*xnorm
-            yy = -offset_scale - bb.height / fig.dpi * 72 if ynorm > 0.67 else offset_scale
-
-            annot.set(position=(xx, yy))
-            self._annot_lims = (xlim, ylim)
+            side = place_annotation_in_axes(
+                axis,
+                annot,
+                (nearest_x, nearest_y),
+                canvas=canvas,
+                gap_pt=15.0,
+                preferred_side=self._annot_side,
+                update_arrow_relpos=True,
+            )
+            if side is not None:
+                self._annot_side = side
+            else:
+                annot.xy = (nearest_x, nearest_y)
+            self._annot_lims = (axis.get_xlim(), axis.get_ylim())
             redraw = True
 
         if redraw:

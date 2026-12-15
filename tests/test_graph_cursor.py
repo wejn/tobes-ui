@@ -142,11 +142,15 @@ def test_xy_graph_live_update_refreshes_hover_and_log_y_masks_nonpositive_dot():
     assert graph._cursor._annot.get_text() == 'λ: 500.0 nm\nValue: 0.0000'
     agg.draw()
 
-    # Hover positive point in log-Y: test geometric midpoint quadrant flip
-    # ylim = (10.0, 420.0) -> geometric mid = sqrt(4200) ~= 64.8 < 100.0 (arithmetic mid = 215)
+    # Hover positive point near right edge in log-Y: placed strictly left & inside axes
     assert graph.on_motion(_motion(ax, 700.0)) is True
     assert graph._cursor._dot.get_visible() is True
-    assert graph._cursor._annot.get_va() == 'top'
+    renderer = agg.get_renderer()
+    ax_bb = ax.get_window_extent(renderer)
+    patch_bb = graph._cursor._annot.get_bbox_patch().get_window_extent(renderer)
+    assert patch_bb.x1 < ax.transData.transform((700.0, 100.0))[0]
+    assert patch_bb.x0 >= ax_bb.x0 and patch_bb.x1 <= ax_bb.x1
+    assert patch_bb.y0 >= ax_bb.y0 and patch_bb.y1 <= ax_bb.y1
 
     # Live capture updates refresh the hovered point value automatically
     spec2 = make_spectrum({400: 10.0, 500: 5e-5, 550: 400.0, 700: 250.0})
@@ -456,17 +460,27 @@ def test_locus_graph_crosshair_cursor_no_dot_and_quadrant_flip(locus_cls, x_name
         assert list(cur._vline.get_xdata()) == pytest.approx([pt[0], pt[0]])
         assert list(cur._hline.get_ydata()) == pytest.approx([pt[1], pt[1]])
         assert cur._annot.get_text() == f'{x_name}: {pt[0]:.4f}\n{y_name}: {pt[1]:.4f}'
-        assert (cur._annot.get_ha(), cur._annot.get_va()) == ('left', 'bottom')
+        renderer = agg.get_renderer()
+        ax_bb = ax.get_window_extent(renderer)
+        patch_bb = cur._annot.get_bbox_patch().get_window_extent(renderer)
+        px, py = ax.transData.transform(pt)
+        assert patch_bb.x0 > px and patch_bb.y0 > py
+        assert patch_bb.x0 >= ax_bb.x0 and patch_bb.x1 <= ax_bb.x1
+        assert patch_bb.y0 >= ax_bb.y0 and patch_bb.y1 <= ax_bb.y1
         assert ax.get_xlim() == pytest.approx(graph.xlim)
         assert ax.get_ylim() == pytest.approx(graph.ylim)
         assert graph.on_motion(_motion(ax, *pt)) is False
         agg.draw()
 
         graph.update(make_spectrum({wl: 100.0 for wl in range(380, 781, 10)}, name='flat'))
-        pt = (x_mid + 0.1, y_mid + 0.1)
+        pt = (graph.xlim[1] - 0.1, graph.ylim[1] - 0.1)
         assert graph.on_motion(_motion(ax, *pt)) is True
         assert cur._annot.get_text() == f'{x_name}: {pt[0]:.4f}\n{y_name}: {pt[1]:.4f}'
-        assert (cur._annot.get_ha(), cur._annot.get_va()) == ('right', 'top')
+        patch_bb = cur._annot.get_bbox_patch().get_window_extent(renderer)
+        px, py = ax.transData.transform(pt)
+        assert patch_bb.x1 < px and patch_bb.y1 < py
+        assert patch_bb.x0 >= ax_bb.x0 and patch_bb.x1 <= ax_bb.x1
+        assert patch_bb.y0 >= ax_bb.y0 and patch_bb.y1 <= ax_bb.y1
         agg.draw()
 
 
