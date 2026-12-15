@@ -1,6 +1,8 @@
 """Tests for ControlPanel subclasses' initialization and change-callback semantics."""
 
+import abc
 import tkinter as tk
+from tkinter import ttk
 
 import pytest
 
@@ -8,6 +10,7 @@ from tobes_ui.calibration.x_axis_control import XAxisControl
 from tobes_ui.common import AttrDict
 from tobes_ui.controls.axis_control import AxisControl
 from tobes_ui.controls.capture import CaptureControl
+from tobes_ui.controls.common import ControlPanel
 from tobes_ui.controls.display import DisplayControl
 from tobes_ui.controls.integration import IntegrationControl
 from tobes_ui.controls.peak_detection import PeakDetectionControl
@@ -294,3 +297,50 @@ def test_setup_capture_options_frame_does_not_overwrite_spectrometer_properties(
     assert gui._spectrometer.property_get('auto_min_exposure_time') is None
     assert gui._spectrometer.property_get('auto_max_exposure_time') is None
     frame.destroy()
+
+
+def test_control_panel_requires_default_data_on_concrete_subclasses():
+    with pytest.raises(TypeError, match="_MissingDefaultPanel must define DEFAULT_DATA"):
+        class _MissingDefaultPanel(ControlPanel):  # pylint: disable=too-many-ancestors
+            def _setup_gui(self):
+                pass
+
+    # Abstract intermediate subclasses may omit DEFAULT_DATA
+    class _AbstractMidPanel(ControlPanel):  # pylint: disable=too-many-ancestors
+        @abc.abstractmethod
+        def _extra(self):
+            pass
+
+        def _setup_gui(self):
+            pass
+
+    assert _AbstractMidPanel.DEFAULT_DATA is None
+
+    # Concrete descendant of abstract intermediate still must define DEFAULT_DATA
+    with pytest.raises(TypeError, match="_ConcreteLeafMissing must define DEFAULT_DATA"):
+        class _ConcreteLeafMissing(_AbstractMidPanel):  # pylint: disable=too-many-ancestors
+            def _extra(self):
+                pass
+
+
+def test_control_panel_deep_copies_default_and_passed_data(monkeypatch):
+    monkeypatch.setattr(ttk.LabelFrame, '__init__', lambda self, *_a, **_kw: None)
+
+    class _NestedDefaultPanel(ControlPanel):  # pylint: disable=too-many-ancestors
+        DEFAULT_DATA = {'mode': 'auto', 'nested': {'items': [1, 2]}}
+
+        def _setup_gui(self):
+            pass
+
+    p1 = _NestedDefaultPanel(parent=None)
+    p2 = _NestedDefaultPanel(parent=None)
+    p1.controls_state['mode'] = 'fixed'
+    p1.controls_state['nested']['items'].append(3)
+
+    assert p2.controls_state == {'mode': 'auto', 'nested': {'items': [1, 2]}}
+    assert _NestedDefaultPanel.DEFAULT_DATA == {'mode': 'auto', 'nested': {'items': [1, 2]}}
+
+    passed = {'mode': 'manual', 'nested': {'items': [9]}}
+    p3 = _NestedDefaultPanel(parent=None, data=passed)
+    p3.controls_state['nested']['items'].append(10)
+    assert passed == {'mode': 'manual', 'nested': {'items': [9]}}

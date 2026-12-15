@@ -1,6 +1,6 @@
 """Panel with peak detection controls."""
 
-from tobes_ui.controls.common import ControlPanel, ClampedSpinbox, classproperty
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
 from tobes_ui.tooltip import ToolTip
 
 
@@ -10,15 +10,11 @@ class PeakDetectionControl(ControlPanel):  # pylint: disable=too-many-ancestors
     INIT_PROMINENCE = 50
     INIT_DISTANCE = 15
     INIT_WINDOW = 20
-
-    @classproperty
-    def default_data(cls):  # pylint: disable=no-self-argument
-        """Default data, if none passed in."""
-        return {
-                'prominence': cls.INIT_PROMINENCE,
-                'distance': cls.INIT_DISTANCE,
-                'window_length': cls.INIT_WINDOW,
-        }
+    DEFAULT_DATA = {
+        'prominence': INIT_PROMINENCE,
+        'distance': INIT_DISTANCE,
+        'window_length': INIT_WINDOW,
+    }
 
     def __init__(self, parent, **kwargs):
         self._suppress_on_change = True

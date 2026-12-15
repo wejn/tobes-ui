@@ -4,7 +4,6 @@ import math
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.common import classproperty
 from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
 from tobes_ui.tooltip import ToolTip
 
@@ -29,11 +28,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
 
     VISIBLE_SPECTRUM = (380, 750)
     DEFAULT_MODE = 'auto'
-
-    @classproperty
-    def default_data(cls):  # pylint: disable=no-self-argument
-        """Default data, if none passed in."""
-        return {'mode': cls.DEFAULT_MODE}
+    DEFAULT_DATA = {'mode': DEFAULT_MODE}
 
     def __init__(self, parent, **kwargs):
         self._suppress_on_change = True

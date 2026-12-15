@@ -322,7 +322,7 @@ def test_graph_options_panel_wraps_controls_via_wrap_frame(monkeypatch):
     )
 
     class _SizedControl(_StubWidget):
-        default_data = {'v': 1}
+        DEFAULT_DATA = {'v': 1}
 
         def __init__(self, parent, **kwargs):
             super().__init__(kwargs.pop('req_w', 120), kwargs.pop('req_h', 40))

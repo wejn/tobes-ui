@@ -2,7 +2,6 @@
 
 from collections import deque
 from dataclasses import replace
-import sys
 import time
 from typing import Literal
 
@@ -12,28 +11,6 @@ from scipy.ndimage import convolve1d
 
 from tobes_ui.logger import LOGGER
 from tobes_ui.spectrometer import ExposureStatus, Spectrum
-
-
-class classproperty(property):  # pylint: disable=invalid-name
-    """classmethod meets property, py 3.11+"""
-
-    def __get__(self, instance, owner=None):
-        if owner is None:
-            if instance is None:
-                return self
-            owner = type(instance)
-        if self.__isabstractmethod__:  # pylint: disable=using-constant-test
-            frame = sys._getframe(1)
-            if (
-                frame.f_globals.get("__name__") in ("abc", "_py_abc")
-                and frame.f_code.co_name in ("__new__", "update_abstractmethods")
-            ):
-                return self
-            raise AttributeError(
-                f"abstract classproperty {self.fget.__name__!r} "
-                f"is not implemented on {owner.__name__!r}"
-            )
-        return super().__get__(owner, owner)
 
 
 class AttrDict(dict):  # pylint: disable=too-many-instance-attributes

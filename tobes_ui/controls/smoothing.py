@@ -3,7 +3,7 @@
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.controls.common import ControlPanel, ClampedSpinbox, classproperty
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
 from tobes_ui.tooltip import ToolTip
 
 
@@ -12,14 +12,10 @@ class SmoothingControl(ControlPanel):  # pylint: disable=too-many-ancestors
 
     DEFAULT_MODE = 'boxcar'
     INIT_WIDTH = 0
-
-    @classproperty
-    def default_data(cls):  # pylint: disable=no-self-argument
-        """Default data, if none passed in."""
-        return {
-                'mode': cls.DEFAULT_MODE,
-                'width': cls.INIT_WIDTH,
-        }
+    DEFAULT_DATA = {
+        'mode': DEFAULT_MODE,
+        'width': INIT_WIDTH,
+    }
 
     def __init__(self, parent, **kwargs):
         self._suppress_on_change = True

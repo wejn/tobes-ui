@@ -1,6 +1,6 @@
 """Panel with reference match controls."""
 
-from tobes_ui.controls.common import ControlPanel, ClampedSpinbox, classproperty
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
 from tobes_ui.tooltip import ToolTip
 
 
@@ -9,14 +9,10 @@ class ReferenceMatchControl(ControlPanel):  # pylint: disable=too-many-ancestors
 
     INIT_MINUS = 3
     INIT_PLUS = 3
-
-    @classproperty
-    def default_data(cls):  # pylint: disable=no-self-argument
-        """Default data, if none passed in."""
-        return {
-                'delta_plus': cls.INIT_PLUS,
-                'delta_minus': cls.INIT_MINUS,
-        }
+    DEFAULT_DATA = {
+        'delta_plus': INIT_PLUS,
+        'delta_minus': INIT_MINUS,
+    }
 
     def __init__(self, parent, **kwargs):
         self._suppress_on_change = True

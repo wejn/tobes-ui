@@ -27,7 +27,7 @@ class OptionSpec:  # pylint: disable=too-many-instance-attributes
     @property
     def default_data(self) -> dict[str, Any]:
         """Return a deep-copied default option dictionary for this spec."""
-        base = self.default if self.default is not None else self.control_cls.default_data
+        base = self.default if self.default is not None else self.control_cls.DEFAULT_DATA
         return copy.deepcopy(dict(base))
 
 

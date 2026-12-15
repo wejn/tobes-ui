@@ -44,7 +44,7 @@ class _DummyCanvas:
 class _StubControl:
     """Fake control class for testing OptionSpec and GraphOptionsPanel without Tk."""
 
-    default_data = {'mode': 'auto', 'nested': {'a': 1}}
+    DEFAULT_DATA = {'mode': 'auto', 'nested': {'a': 1}}
 
     def __init__(self, parent, text=None, data=None, on_change=None, **kwargs):
         self.parent = parent
@@ -97,7 +97,7 @@ def test_option_spec_default_data_from_control_cls_is_deep_copied():
     d1['mode'] = 'fixed'
     d1['nested']['a'] = 999
     assert d2 == {'mode': 'auto', 'nested': {'a': 1}}
-    assert _StubControl.default_data == {'mode': 'auto', 'nested': {'a': 1}}
+    assert _StubControl.DEFAULT_DATA == {'mode': 'auto', 'nested': {'a': 1}}
 
 
 def test_option_spec_explicit_default_overrides_control_cls_and_is_deep_copied():
@@ -954,7 +954,7 @@ def test_display_control_option_spec_and_shared_store():
     assert display_spec.control_cls is DisplayControl
     assert display_spec.shared is True
     assert display_spec.default_data == {'raw_data': False}
-    assert dict(DisplayControl.default_data) == {'raw_data': False}
+    assert dict(DisplayControl.DEFAULT_DATA) == {'raw_data': False}
 
     # Y-axis spec keeps spinbox width <= 7 and supports negative/large float bounds
     y_spec = next(s for s in XYGraph.OPTION_PANELS if s.key == 'y_axis')

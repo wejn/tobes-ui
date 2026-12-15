@@ -3,7 +3,7 @@
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.controls.common import ControlPanel, ClampedSpinbox, classproperty
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
 from tobes_ui.tooltip import ToolTip
 
 
@@ -13,15 +13,11 @@ class CaptureControl(ControlPanel):  # pylint: disable=too-many-ancestors
     INITIAL_CDC = False  # Correct dark counts
     INITIAL_CNL = False  # Correct non-linearity
     INITIAL_MAX_FPS = 0.8
-
-    @classproperty
-    def default_data(cls):  # pylint: disable=no-self-argument
-        """Default data, if none passed in."""
-        return {
-                'correct_dark_counts': cls.INITIAL_CDC,
-                'correct_nonlinearity': cls.INITIAL_CNL,
-                'max_fps': cls.INITIAL_MAX_FPS,
-        }
+    DEFAULT_DATA = {
+        'correct_dark_counts': INITIAL_CDC,
+        'correct_nonlinearity': INITIAL_CNL,
+        'max_fps': INITIAL_MAX_FPS,
+    }
 
     def __init__(self, parent, **kwargs):
         self._suppress_on_change = True

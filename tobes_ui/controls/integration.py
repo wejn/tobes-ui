@@ -3,7 +3,7 @@
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.controls.common import ControlPanel, ClampedSpinbox, classproperty
+from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
 from tobes_ui.tooltip import ToolTip
 
 # pylint: disable=too-many-instance-attributes
@@ -15,15 +15,11 @@ class IntegrationControl(ControlPanel):  # pylint: disable=too-many-ancestors
     DEFAULT_MODE = 'auto'
     INITIAL_AUTO = (1, 1000)
     INITIAL_MANUAL = 100
-
-    @classproperty
-    def default_data(cls):  # pylint: disable=no-self-argument
-        """Default data, if none passed in."""
-        return {
-                'mode': cls.DEFAULT_MODE,
-                'min': cls.INITIAL_AUTO[0],
-                'max': cls.INITIAL_AUTO[1],
-        }
+    DEFAULT_DATA = {
+        'mode': DEFAULT_MODE,
+        'min': INITIAL_AUTO[0],
+        'max': INITIAL_AUTO[1],
+    }
 
     def __init__(self, parent, disabled_minmax=False, **kwargs):
         self._disabled_minmax = disabled_minmax

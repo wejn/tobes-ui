@@ -3,7 +3,6 @@
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.common import classproperty
 from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
 from tobes_ui.tooltip import ToolTip
 
@@ -13,11 +12,7 @@ class XAxisControl(ControlPanel):  # pylint: disable=too-many-ancestors
 
     DEFAULT_MODE = 'init'
     ABSOLUTE_LIMITS = (1.0, 2500.0)
-
-    @classproperty
-    def default_data(cls):  # pylint: disable=no-self-argument
-        """Default data, if none passed in."""
-        return {'mode': cls.DEFAULT_MODE}
+    DEFAULT_DATA = {'mode': DEFAULT_MODE}
 
     def __init__(self, parent, **kwargs):
         self._suppress_on_change = True

@@ -1,12 +1,12 @@
 """Common UI elements for the controls."""
 
 import abc
+import copy
+import inspect
 import re
 
 import tkinter as tk
 from tkinter import ttk
-
-from tobes_ui.common import classproperty
 
 _FLOAT_PARTIAL_RE = re.compile(r'^[+-]?((\d+\.?\d*|\.\d+)([eE][+-]?\d*)?|\.?)$')
 
@@ -194,14 +194,20 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
 class ControlPanel(ttk.LabelFrame, abc.ABC):  # pylint: disable=too-many-ancestors
     """Control panel template."""
 
-    @classproperty
-    @abc.abstractmethod
-    def default_data(cls):  # pylint: disable=no-self-argument
-        """Default data, if none passed in."""
+    DEFAULT_DATA: dict | None = None
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if not inspect.isabstract(cls) and cls.DEFAULT_DATA is None:
+            raise TypeError(f"{cls.__name__} must define DEFAULT_DATA")
 
     def __init__(self, parent, text=None, on_change=None, **kwargs):
         data = kwargs.pop('data', None)
-        self._data = dict(self.__class__.default_data) if data is None else dict(data)
+        self._data = (
+            copy.deepcopy(dict(self.__class__.DEFAULT_DATA))
+            if data is None
+            else copy.deepcopy(dict(data))
+        )
         self._suppress_on_change = True
         super().__init__(parent, text=text or f'{self.__class__.__name__}', pad=5, **kwargs)
 
