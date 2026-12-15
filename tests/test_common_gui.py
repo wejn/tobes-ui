@@ -883,3 +883,112 @@ def test_fake_spectrometer_stop_stream_interrupts_slow_sleep_on_close(tmp_path):
     assert elapsed < 0.5
     assert not worker.is_alive()
     assert root.destroy_calls == 1
+
+
+def test_push_spectrum_unusable_never_overwrites_pending_usable_and_stays_bounded():
+    root = _FakeRoot()
+    gui = _TestGUI(root, spectrometer=None, auto_start=False)
+
+    u1 = make_spectrum({500: 100.0}, name='u1')
+    b1 = make_spectrum({500: 1.0}, name='b1')
+    b2 = make_spectrum({500: 2.0}, name='b2')
+    b3 = make_spectrum({500: 3.0}, name='b3')
+
+    gui._push_spectrum(u1, True)
+    gui._push_spectrum(b1, False)
+    gui._push_spectrum(b2, False)
+    gui._push_spectrum(b3, False)
+
+    # Queue must stay bounded at 2: pending usable frame + latest coalesced unusable frame
+    assert len(gui._events) == 2
+    assert gui._events[0] == ('spectrum', u1, True)
+    assert gui._events[1] == ('spectrum', b3, False)
+
+    # Tick 1 delivers u1 (usable), reschedules fast for remaining b3
+    gui._process_event_queue()
+    assert gui.processed_spectra == [(u1, True)]
+    assert gui._spectrum is u1
+    assert root.after_calls[-1][1] == 20
+
+    # Tick 2 delivers latest unusable b3 without overwriting gui._spectrum
+    gui._process_event_queue()
+    assert gui.processed_spectra == [(u1, True), (b3, False)]
+    assert gui._spectrum is u1
+
+
+def test_push_spectrum_usable_collapses_trailing_frames_and_respects_control_barriers():
+    root = _FakeRoot()
+    gui = _TestGUI(root, spectrometer=None, auto_start=False)
+
+    u1 = make_spectrum({500: 10.0}, name='u1')
+    u2 = make_spectrum({500: 20.0}, name='u2')
+    u3 = make_spectrum({500: 30.0}, name='u3')
+    b1 = make_spectrum({500: 1.0}, name='b1')
+    b2 = make_spectrum({500: 2.0}, name='b2')
+
+    # Leading unusable frames collapsed by incoming usable frame
+    gui._push_spectrum(b1, False)
+    gui._push_spectrum(b2, False)
+    gui._push_spectrum(u1, True)
+    assert list(gui._events) == [('spectrum', u1, True)]
+
+    # Pending usable + trailing unusable frames collapsed by newer usable frame
+    gui._push_spectrum(b1, False)
+    gui._push_spectrum(b2, False)
+    gui._push_spectrum(u2, True)
+    assert list(gui._events) == [('spectrum', u2, True)]
+
+    # Control event acts as a barrier that later usable frames must not cross
+    marker = lambda: None  # noqa: E731  # pylint: disable=unnecessary-lambda-assignment
+    gui._push_spectrum(b1, False)
+    gui._push_event(marker)
+    gui._push_spectrum(b2, False)
+    gui._push_spectrum(u3, True)
+    assert list(gui._events) == [
+        ('spectrum', u2, True),
+        ('spectrum', b1, False),
+        ('control', marker),
+        ('spectrum', u3, True),
+    ]
+
+
+def test_on_close_unregisters_atexit_cleanup_on_normal_and_wedged_shutdown(monkeypatch):
+    # Track simulated atexit callbacks and verify bound-method unregistration
+    atexit_cbs = []
+    monkeypatch.setattr(
+        'tobes_ui.common_gui.atexit.unregister',
+        lambda fn: [atexit_cbs.remove(x) for x in list(atexit_cbs) if x == fn],
+    )
+
+    # 1. Normal shutdown: unregisters atexit so process exit won't double-call cleanup()
+    root_ok = _FakeRoot()
+    sm_ok = _FakeSpectrometer()
+    atexit_cbs.append(sm_ok.cleanup)
+    gui_ok = _TestGUI(root_ok, sm_ok, auto_start=True)
+    gui_ok.close()
+    assert not atexit_cbs
+    assert sm_ok.cleanup_calls == 1
+    for cb in list(atexit_cbs):
+        cb()
+    assert sm_ok.cleanup_calls == 1
+
+    # 2. Wedged worker shutdown: unregisters atexit so process exit won't bypass worker_stopped
+    root_wedged = _FakeRoot()
+    unwedge = threading.Event()
+    sm_wedged = _FakeSpectrometer(stream_fn=lambda _cb: unwedge.wait(timeout=5.0))
+    atexit_cbs.append(sm_wedged.cleanup)
+    gui_wedged = _TestGUI(root_wedged, sm_wedged, shutdown_timeout=0.05, auto_start=True)
+    worker = gui_wedged._worker_thread
+    try:
+        gui_wedged._set_refresh_type(RefreshType.CONTINUOUS)
+        assert sm_wedged.stream_entered.wait(timeout=1.0)
+        gui_wedged.close()
+        assert worker.is_alive()
+        assert sm_wedged.cleanup_calls == 0
+        assert not atexit_cbs
+        for cb in list(atexit_cbs):
+            cb()
+        assert sm_wedged.cleanup_calls == 0
+    finally:
+        unwedge.set()
+        worker.join(timeout=1.0)

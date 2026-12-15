@@ -1,6 +1,7 @@
 """Common GUI class, taking away commonalities."""
 
 from abc import ABC, abstractmethod
+import atexit
 from collections import deque
 import pprint # pylint: disable=unused-import
 import threading
@@ -231,12 +232,18 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
             self._events.append(('control', event))
 
     def _push_spectrum(self, value, usable):
-        """Enqueue a spectrum frame, coalescing consecutive pending frames."""
+        """Enqueue a spectrum frame without letting unusable frames overwrite usable ones."""
         with self._event_lock:
-            if self._events and self._events[-1][0] == 'spectrum':
-                self._events[-1] = ('spectrum', value, usable)
+            if usable:
+                while self._events and self._events[-1][0] == 'spectrum':
+                    self._events.pop()
+                self._events.append(('spectrum', value, True))
                 return
-            self._events.append(('spectrum', value, usable))
+
+            if self._events and self._events[-1][0] == 'spectrum' and not self._events[-1][2]:
+                self._events[-1] = ('spectrum', value, False)
+                return
+            self._events.append(('spectrum', value, False))
 
     def _set_refresh_type(self, rt):
         with self._refresh_cond:
@@ -395,11 +402,15 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
 
         self._update_status('Terminating spectrometer...')
         self._spectrometer = None
-        if spectrometer is not None and worker_stopped:
-            try:
-                spectrometer.cleanup()
-            except Exception:  # pylint: disable=broad-exception-caught
-                LOGGER.debug("Spectrometer cleanup failed", exc_info=True)
+        if spectrometer is not None:
+            cleanup = getattr(spectrometer, 'cleanup', None)
+            if cleanup is not None:
+                atexit.unregister(cleanup)
+            if worker_stopped and cleanup is not None:
+                try:
+                    cleanup()
+                except Exception:  # pylint: disable=broad-exception-caught
+                    LOGGER.debug("Spectrometer cleanup failed", exc_info=True)
 
         self._update_status('Bye!')
 

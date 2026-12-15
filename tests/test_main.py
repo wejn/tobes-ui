@@ -88,3 +88,171 @@ def test_run_tk_gui_closes_gui_on_normal_exit():
 
     _run_tk_gui(_FakeRoot(), _FakeGUI())
     assert closed == [True]
+
+
+def test_run_tk_gui_unregisters_meter_cleanup_from_atexit(monkeypatch):
+    """Once _run_tk_gui takes ownership, atexit must no longer hold meter.cleanup."""
+    registered = []
+    closed = []
+
+    class _FakeMeter:
+        def __init__(self):
+            self.cleanup_calls = 0
+
+        def cleanup(self):
+            self.cleanup_calls += 1
+
+    class _FakeRoot:
+        def mainloop(self):
+            # Must already be unregistered before mainloop runs
+            assert not registered
+
+    class _FakeGUI:
+        def close(self):
+            closed.append(True)
+
+    meter = _FakeMeter()
+    registered.append(meter.cleanup)
+    monkeypatch.setattr(
+        'tobes_ui.main.atexit.unregister',
+        lambda fn: registered[:] and [registered.remove(x) for x in list(registered) if x == fn],
+    )
+
+    _run_tk_gui(_FakeRoot(), _FakeGUI(), meter=meter)
+    assert not registered
+    assert closed == [True]
+    assert meter.cleanup_calls == 0
+
+
+def _setup_main_atexit_case(monkeypatch, argv, *, plot_gui_exc=None):
+    """Stub main() dependencies to observe atexit register/unregister handoff."""
+    import tobes_ui.main as main_mod  # pylint: disable=import-outside-toplevel
+
+    class _FakeMeter:
+        def __init__(self):
+            self.cleanup_calls = 0
+
+        def properties_list(self):
+            return []
+
+        def stream_data(self, _cb):
+            return None
+
+        def supports_wavelength_calibration(self):
+            return True
+
+        def cleanup(self):
+            self.cleanup_calls += 1
+
+    class _DummyRoot:
+        def mainloop(self):
+            return None
+
+    class _DummyGui:
+        def __init__(self, *_a, **_kw):
+            if plot_gui_exc is not None:
+                raise plot_gui_exc
+
+        def close(self):
+            gui_closed.append(True)
+
+    class _DummyLegacyPlot:
+        def __init__(self, *_a, **_kw):
+            pass
+
+        def start_plot(self):
+            return None
+
+    meter = _FakeMeter()
+    atexit_cbs = []
+    gui_closed = []
+
+    monkeypatch.setattr(main_mod, 'configure_logging', lambda *_a: None)
+    monkeypatch.setattr(main_mod, '_install_signal_handlers', lambda: None)
+    monkeypatch.setattr(main_mod, '_init_meter', lambda *_a: None)
+    monkeypatch.setattr(main_mod.matplotlib, 'use', lambda *_a: None)
+    monkeypatch.setattr(main_mod, 'parse_args', lambda: argv)
+    monkeypatch.setattr(main_mod.Spectrometer, 'create', lambda _dev: meter)
+    monkeypatch.setattr(main_mod.atexit, 'register', atexit_cbs.append)
+    monkeypatch.setattr(
+        main_mod.atexit,
+        'unregister',
+        lambda fn: [atexit_cbs.remove(x) for x in list(atexit_cbs) if x == fn],
+    )
+    monkeypatch.setattr(main_mod.tk, 'Tk', _DummyRoot)
+    monkeypatch.setattr(main_mod, 'PlotGUI', _DummyGui)
+    monkeypatch.setattr(main_mod, 'WavelengthCalibrationGUI', _DummyGui)
+    monkeypatch.setattr(main_mod, 'RefreshableSpectralPlot', _DummyLegacyPlot)
+    return main_mod, meter, atexit_cbs, gui_closed
+
+
+def test_main_atexit_preserved_on_early_exit_and_handed_off_to_tk_gui(monkeypatch):
+    """Early exits keep atexit meter.cleanup; Tk GUI modes hand ownership off."""
+    from types import SimpleNamespace  # pylint: disable=import-outside-toplevel
+    import tobes_ui.main as main_mod  # pylint: disable=import-outside-toplevel
+    from tobes_ui.logger import LogLevel  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import GraphType  # pylint: disable=import-outside-toplevel
+
+    def _base_args(**overrides):
+        defaults = {
+            'log_level': LogLevel.WARN,
+            'log_file': None,
+            'backends': False,
+            'loaders': False,
+            'input_device': 'fake:x',
+            'exposure': 'auto',
+            'set_property': [],
+            'properties': False,
+            'data': None,
+            'no_refresh': False,
+            'oneshot': False,
+            'quick_graph': False,
+            'graph_type': GraphType.LINE,
+            'file_template': None,
+            'history_size': 10,
+            'mode': main_mod.ToolMode.PLOT_NEW,
+        }
+        defaults.update(overrides)
+        return SimpleNamespace(**defaults)
+
+    # 1. CLI --properties exits early: atexit retains meter.cleanup
+    mod, meter, atexit_cbs, _closed = _setup_main_atexit_case(
+        monkeypatch, _base_args(properties=True)
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        mod.main()
+    assert exc_info.value.code == 0
+    assert atexit_cbs == [meter.cleanup]
+
+    # 2. Legacy ToolMode.PLOT: atexit retains meter.cleanup
+    mod, meter, atexit_cbs, _closed = _setup_main_atexit_case(
+        monkeypatch, _base_args(mode=main_mod.ToolMode.PLOT)
+    )
+    mod.main()
+    assert atexit_cbs == [meter.cleanup]
+
+    # 3. Error constructing PlotGUI before _run_tk_gui: atexit retains meter.cleanup
+    mod, meter, atexit_cbs, _closed = _setup_main_atexit_case(
+        monkeypatch,
+        _base_args(mode=main_mod.ToolMode.PLOT_NEW),
+        plot_gui_exc=RuntimeError('tk init failed'),
+    )
+    with pytest.raises(RuntimeError, match='tk init failed'):
+        mod.main()
+    assert atexit_cbs == [meter.cleanup]
+
+    # 4. Normal ToolMode.PLOT_NEW: _run_tk_gui unregisters atexit and closes GUI
+    mod, meter, atexit_cbs, gui_closed = _setup_main_atexit_case(
+        monkeypatch, _base_args(mode=main_mod.ToolMode.PLOT_NEW)
+    )
+    mod.main()
+    assert not atexit_cbs
+    assert gui_closed == [True]
+
+    # 5. Normal ToolMode.WLC: _run_tk_gui unregisters atexit and closes GUI
+    mod, meter, atexit_cbs, gui_closed = _setup_main_atexit_case(
+        monkeypatch, _base_args(mode=main_mod.ToolMode.WLC)
+    )
+    mod.main()
+    assert not atexit_cbs
+    assert gui_closed == [True]

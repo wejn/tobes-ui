@@ -259,8 +259,10 @@ def _shutdown_signal_handler(_signum, _frame):
     raise SystemExit(0)
 
 
-def _run_tk_gui(root, gui):
+def _run_tk_gui(root, gui, meter=None):
     """Run the Tk event loop and ensure the GUI is closed cleanly on exit."""
+    if meter is not None:
+        atexit.unregister(meter.cleanup)
     try:
         root.mainloop()
     finally:
@@ -406,7 +408,7 @@ def main():  # pylint: disable=too-many-locals
                 sys.exit(2)
             root = tk.Tk()
             gui = WavelengthCalibrationGUI(root, meter)
-            _run_tk_gui(root, gui)
+            _run_tk_gui(root, gui, meter=meter)
         case ToolMode.PLOT_NEW:
             root = tk.Tk()
             gui = PlotGUI(root,
@@ -416,7 +418,7 @@ def main():  # pylint: disable=too-many-locals
                           refresh_type=refresh,
                           file_template=argv.file_template,
                           history_size=argv.history_size)
-            _run_tk_gui(root, gui)
+            _run_tk_gui(root, gui, meter=meter)
         case _:
             print(f"Unsupported mode: {argv.mode}")
             sys.exit(2)
