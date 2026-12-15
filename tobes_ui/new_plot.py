@@ -651,11 +651,11 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         spectrum = self._state.current_spectrum
         if 'acquisition_label' in self._ui_elements:
             self._ui_elements.acquisition_label.config(
-                text=spectrum.status if spectrum else 'n/a'
+                text=spectrum.status if spectrum and spectrum.status is not None else 'n/a'
             )
         if 'integration_label' in self._ui_elements:
             self._ui_elements.integration_label.config(
-                text=f'{spectrum.time} ms' if spectrum else 'n/a'
+                text=f'{spectrum.time} ms' if spectrum and spectrum.time is not None else 'n/a'
             )
 
     def _apply_capture_ctrl(self, data):

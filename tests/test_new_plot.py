@@ -1,5 +1,6 @@
 """Headless unit tests for PlotGUI and HistoryTreeview behavior."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -796,3 +797,43 @@ def test_history_treeview_dirty_heading_click_and_save_abort_on_cancel(tmp_path)
     assert entries[1].dirty is True
     assert entries[2].dirty is True
     assert status_label.text == 'Multi-save 1/3 (aborted): ok=1, no filename=1, skipped=1'
+
+
+def test_update_bottom_labels_handles_none_and_zero_spectrum_time():
+    history_label = _LabelStub()
+    acquisition_label = _LabelStub()
+    integration_label = _LabelStub()
+    gui = make_headless_plot_gui(
+        graph=None,
+        graph_type=GraphType.LINE,
+        history_size=5,
+        ui_elements={
+            'history_label': history_label,
+            'acquisition_label': acquisition_label,
+            'integration_label': integration_label,
+        },
+    )
+
+    gui._update_bottom_labels()
+    assert acquisition_label.text == 'n/a'
+    assert integration_label.text == 'n/a'
+
+    base = make_spectrum({450: 100.0, 550: 200.0}, name='s1')
+
+    gui._state.add_loaded(None, replace(base, time=None), dirty=True)
+    gui._update_bottom_labels()
+    assert acquisition_label.text == base.status
+    assert integration_label.text == 'n/a'
+
+    gui._state.add_loaded(None, replace(base, time=0.0), dirty=True)
+    gui._update_bottom_labels()
+    assert integration_label.text == '0.0 ms'
+
+    gui._state.add_loaded(None, replace(base, time=12.5), dirty=True)
+    gui._update_bottom_labels()
+    assert integration_label.text == '12.5 ms'
+
+    gui._state.add_loaded(None, replace(base, status=None, time=None), dirty=True)
+    gui._update_bottom_labels()
+    assert acquisition_label.text == 'n/a'
+    assert integration_label.text == 'n/a'
