@@ -7,7 +7,6 @@ from tkinter import ttk
 import pytest
 
 from tobes_ui.calibration.x_axis_control import XAxisControl
-from tobes_ui.common import AttrDict
 from tobes_ui.controls.axis_control import AxisControl
 from tobes_ui.controls.capture import CaptureControl
 from tobes_ui.controls.common import ControlPanel
@@ -20,9 +19,10 @@ from tobes_ui.controls.smoothing import SmoothingControl
 from tobes_ui.controls.strong_lines import StrongLinesControl
 from tobes_ui.graph_options import GraphOptionsPanel
 from tobes_ui.graphs import XYGraph
-from tobes_ui.new_plot import PlotGUI
 from tobes_ui.spectrometer import ExposureMode
 from tobes_ui.types import RefreshType
+
+from tests.gui_helpers import make_headless_plot_gui
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access
 
@@ -224,35 +224,39 @@ def test_initial_integration_config_reads_spectrometer_auto_bounds():
         def property_get(self, name):
             return self._props[name]
 
-    gui = PlotGUI.__new__(PlotGUI)
-
     # 1. Auto mode with unset auto min/max -> preserves None on spectrometer, no min/max injected
-    gui._spectrometer = _FakeSM({
-        'exposure_mode': ExposureMode.AUTOMATIC,
-        'exposure_time': 100000,
-        'auto_min_exposure_time': None,
-        'auto_max_exposure_time': None,
-    })
+    gui = make_headless_plot_gui(
+        spectrometer=_FakeSM({
+            'exposure_mode': ExposureMode.AUTOMATIC,
+            'exposure_time': 100000,
+            'auto_min_exposure_time': None,
+            'auto_max_exposure_time': None,
+        })
+    )
     cfg, disabled = gui._initial_integration_config()
     assert cfg == {'mode': 'auto'}
     assert disabled is False
 
     # 2. Auto mode with configured auto min/max -> converted from us to ms
-    gui._spectrometer = _FakeSM({
-        'exposure_mode': ExposureMode.AUTOMATIC,
-        'exposure_time': 100000,
-        'auto_min_exposure_time': 5000,
-        'auto_max_exposure_time': 250000,
-    })
+    gui = make_headless_plot_gui(
+        spectrometer=_FakeSM({
+            'exposure_mode': ExposureMode.AUTOMATIC,
+            'exposure_time': 100000,
+            'auto_min_exposure_time': 5000,
+            'auto_max_exposure_time': 250000,
+        })
+    )
     cfg, disabled = gui._initial_integration_config()
     assert cfg == {'mode': 'auto', 'min': 5, 'max': 250}
     assert disabled is False
 
     # 3. Manual mode without auto min/max support -> disabled_minmax=True
-    gui._spectrometer = _FakeSM({
-        'exposure_mode': ExposureMode.MANUAL,
-        'exposure_time': 75000,
-    })
+    gui = make_headless_plot_gui(
+        spectrometer=_FakeSM({
+            'exposure_mode': ExposureMode.MANUAL,
+            'exposure_time': 75000,
+        })
+    )
     cfg, disabled = gui._initial_integration_config()
     assert cfg == {'mode': 'manual', 'value': 75.0}
     assert disabled is True
@@ -285,12 +289,10 @@ def test_setup_capture_options_frame_does_not_overwrite_spectrometer_properties(
             self.set_many_calls.append(dict(updates))
             self._props.update(updates)
 
-    import threading  # pylint: disable=import-outside-toplevel
-    gui = PlotGUI.__new__(PlotGUI)
-    gui._spectrometer = _SpySM()
-    gui._refresh_type = RefreshType.NONE
-    gui._refresh_cond = threading.Condition()
-    gui._ui_elements = AttrDict()
+    gui = make_headless_plot_gui(
+        spectrometer=_SpySM(),
+        refresh_type=RefreshType.NONE,
+    )
 
     frame = gui._setup_capture_options_frame(tk_root)
     assert not gui._spectrometer.set_many_calls

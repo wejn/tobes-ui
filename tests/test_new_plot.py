@@ -4,19 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from tobes_ui.common import (
-    AttrDict,
-    SpectrumAggregator,
-    SpectrumAggregatorSmoother,
-    SpectrumSmoother,
-)
-from tobes_ui.graph_options import GraphOptionsStore, OptionSpec
+from tobes_ui.graph_options import OptionSpec
 from tobes_ui.graphs import Graph, GraphLine, OptionApplyResult, XYGraph
 from tobes_ui.history_treeview import HistoryTreeview
-from tobes_ui.new_plot import PlotGUI
-from tobes_ui.plot_state import PlotState
 from tobes_ui.types import GraphType
 
+from tests.gui_helpers import make_headless_plot_gui
 from tests.test_graph_options import make_canvas, make_spectrum
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,too-few-public-methods,protected-access
@@ -32,12 +25,12 @@ class _ZoomRecorder:
 
 
 def _make_option_gui(graph, *, graph_type=GraphType.LINE, showing_all=False):
-    gui = PlotGUI.__new__(PlotGUI)
-    gui._graph = graph
-    gui._graph_type = graph_type
-    gui._graph_options_store = GraphOptionsStore()
     xaz = _ZoomRecorder(showing_all=showing_all)
-    gui._ui_elements = AttrDict(xaxis_zoom=xaz)
+    gui = make_headless_plot_gui(
+        graph=graph,
+        graph_type=graph_type,
+        ui_elements={'xaxis_zoom': xaz},
+    )
     return gui, xaz
 
 
@@ -104,11 +97,11 @@ def test_redraw_graph_includes_visible_live_spectrum_when_viewing_history():
         canvas,
         options={'x_axis': {'mode': 'global'}, 'y_axis': {'mode': 'global'}},
     )
-    gui = PlotGUI.__new__(PlotGUI)
-    gui._graph = graph
-    gui._graph_type = GraphType.LINE
-    gui._ui_elements = AttrDict()
-    gui._state = PlotState(history_size=10)
+    gui = make_headless_plot_gui(
+        graph=graph,
+        graph_type=GraphType.LINE,
+        history_size=10,
+    )
     gui._state.add_loaded_many([('json:h1.json', hist_spec_1), ('json:h2.json', hist_spec_2)])
     h1, h2 = gui._state.history[0], gui._state.history[1]
     gui._state.select_uid(h1.uid)
@@ -193,28 +186,22 @@ class _HistoryTableStub:
 def _make_history_gui(*, graph_options=None, showing_all=True, history_size=10):
     canvas = make_canvas()
     graph = GraphLine(canvas, options=graph_options)
-    gui = PlotGUI.__new__(PlotGUI)
-    gui._root = None
-    gui._graph = graph
-    gui._graph_type = GraphType.LINE
-    gui._spectrum = None
-    gui._spectrum_agg_sm = SpectrumAggregatorSmoother(
-        SpectrumAggregator(1), SpectrumSmoother(0, 'boxcar')
-    )
-    from tobes_ui.spectrum_io import SpectrumIO  # pylint: disable=import-outside-toplevel
-    gui._state = PlotState(history_size=history_size)
-    gui._io = SpectrumIO()
     ht = _HistoryTableStub()
     xaz = _ZoomRecorder(showing_all=showing_all)
-    gui._ui_elements = AttrDict(
-        history_table=ht,
-        xaxis_zoom=xaz,
-        status_label=_LabelStub(),
-        history_label=_LabelStub(),
-        acquisition_label=_LabelStub(),
-        integration_label=_LabelStub(),
-        last_spectrum_button=_ButtonStub(disabled=True),
-        snap_button=_ButtonStub(disabled=True),
+    gui = make_headless_plot_gui(
+        graph=graph,
+        graph_type=GraphType.LINE,
+        history_size=history_size,
+        ui_elements={
+            'history_table': ht,
+            'xaxis_zoom': xaz,
+            'status_label': _LabelStub(),
+            'history_label': _LabelStub(),
+            'acquisition_label': _LabelStub(),
+            'integration_label': _LabelStub(),
+            'last_spectrum_button': _ButtonStub(disabled=True),
+            'snap_button': _ButtonStub(disabled=True),
+        },
     )
     return gui, canvas, graph, ht, xaz
 

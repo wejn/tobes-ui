@@ -1,0 +1,133 @@
+"""Shared headless test helpers for PlotGUI and CommonGUI unit tests."""
+
+import threading
+
+from tobes_ui.common_gui import CommonGUI
+from tobes_ui.graph_options import GraphOptionsStore
+from tobes_ui.new_plot import PlotGUI
+from tobes_ui.plot_state import PlotState
+from tobes_ui.spectrum_io import SpectrumIO
+from tobes_ui.types import GraphType, RefreshType
+
+
+class HeadlessRoot:  # pylint: disable=too-many-instance-attributes
+    """Minimal headless Tk root stub for GUI unit tests."""
+
+    def __init__(self):
+        self.title_value = None
+        self.protocols: dict[str, object] = {}
+        self.geometry_value = None
+        self.minsize_value = None
+        self.bindings: dict[str, list[tuple[str, object]]] = {}
+        self.after_calls: list[tuple[str, int, object]] = []
+        self.cancelled_after_ids: list[str] = []
+        self.destroy_calls = 0
+        self._next_bind_id = 0
+        self._next_after_id = 0
+        self._lock = threading.Lock()
+
+    def title(self, value):
+        """Record window title."""
+        self.title_value = value
+
+    def protocol(self, name, func):
+        """Record WM protocol callback."""
+        self.protocols[name] = func
+
+    def geometry(self, value):
+        """Record window geometry."""
+        self.geometry_value = value
+
+    def minsize(self, width, height):
+        """Record minimum window size."""
+        self.minsize_value = (width, height)
+
+    def bind(self, sequence, func, add=None):
+        """Record an event binding, honoring Tk's ``add='+'`` semantics."""
+        self._next_bind_id += 1
+        funcid = f'cb#{self._next_bind_id}'
+        if add == '+':
+            self.bindings.setdefault(sequence, []).append((funcid, func))
+        else:
+            self.bindings[sequence] = [(funcid, func)]
+        return funcid
+
+    def fire(self, sequence, event=None):
+        """Simulate Tk dispatching ``sequence`` through registered handlers."""
+        result = None
+        for _fid, fn in list(self.bindings.get(sequence, ())):
+            result = fn(event)
+            if result == 'break':
+                return 'break'
+        return result
+
+    def winfo_toplevel(self):
+        """Return self as the toplevel window."""
+        return self
+
+    def after(self, delay_ms, callback):
+        """Record a scheduled Tk ``after`` callback and return its synthetic ID."""
+        with self._lock:
+            self._next_after_id += 1
+            after_id = f'after#{self._next_after_id}'
+            self.after_calls.append((after_id, delay_ms, callback))
+            return after_id
+
+    def after_cancel(self, after_id):
+        """Record cancellation of a scheduled ``after`` callback."""
+        with self._lock:
+            self.cancelled_after_ids.append(after_id)
+
+    def destroy(self):
+        """Record window destruction."""
+        self.destroy_calls += 1
+
+
+def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-access
+    *,
+    root=None,
+    spectrometer=None,
+    refresh_type: RefreshType = RefreshType.DISABLED,
+    graph=None,
+    graph_type: GraphType | None = GraphType.LINE,
+    history_size: int = 50,
+    auto_capture: bool = True,
+    file_template: str | None = None,
+    io: SpectrumIO | None = None,  # pylint: disable=invalid-name
+    ui_elements: dict | None = None,
+) -> PlotGUI:
+    """Create a headless ``PlotGUI`` without Tk widgets or background threads.
+
+    Runs ``CommonGUI.__init__`` directly so locks, queues, spectrum processing
+    helpers, and lifecycle flags are genuinely initialized, then populates the
+    standard ``PlotGUI`` attributes.
+    """
+    headless_root = HeadlessRoot() if root is None else root
+    gui = object.__new__(PlotGUI)
+    CommonGUI.__init__(
+        gui,
+        headless_root,
+        spectrometer,
+        "Plot window",
+        refresh_type=refresh_type,
+    )
+    if refresh_type is not None:
+        gui._refresh_type = refresh_type
+
+    gui._state = PlotState(history_size=history_size, auto_capture=auto_capture)
+    gui._graph_type = graph_type
+    gui._graph = graph
+    gui._graph_options = None
+    gui._graph_options_store = GraphOptionsStore()
+    gui._graph_lim_fetchers = {
+        'xlim': gui._xlim,
+        'ylim': gui._ylim,
+    }
+    gui._file_template = file_template
+    gui._io = SpectrumIO(file_template=file_template) if io is None else io
+    gui._capture_flags = {}
+
+    if ui_elements:
+        gui._ui_elements.update(ui_elements)
+
+    return gui

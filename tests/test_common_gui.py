@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from tobes_ui.common import AttrDict
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.logger import LOGGER
 from tobes_ui.new_plot import PlotGUI
@@ -15,54 +14,11 @@ from tobes_ui.spectrometer import CaptureError, ExposureMode
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.wavelength_calibration import WavelengthCalibrationGUI
 
+from tests.gui_helpers import HeadlessRoot as _FakeRoot, make_headless_plot_gui
 from tests.test_graph_options import make_spectrum
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access
 # pylint: disable=too-few-public-methods,too-many-instance-attributes,too-many-arguments
-
-
-class _FakeRoot:
-    """Minimal headless Tk root stub recording window config, after, and destroy."""
-
-    def __init__(self):
-        self.title_value = None
-        self.protocols = {}
-        self.geometry_value = None
-        self.minsize_value = None
-        self.after_calls = []
-        self.cancelled_after_ids = []
-        self.destroy_calls = 0
-        self._next_after_id = 0
-        self._lock = threading.Lock()
-
-    def title(self, value):
-        self.title_value = value
-
-    def protocol(self, name, func):
-        self.protocols[name] = func
-
-    def geometry(self, value):
-        self.geometry_value = value
-
-    def minsize(self, width, height):
-        self.minsize_value = (width, height)
-
-    def bind(self, *_args, **_kwargs):
-        pass
-
-    def after(self, delay_ms, callback):
-        with self._lock:
-            self._next_after_id += 1
-            after_id = f'after#{self._next_after_id}'
-            self.after_calls.append((after_id, delay_ms, callback))
-            return after_id
-
-    def after_cancel(self, after_id):
-        with self._lock:
-            self.cancelled_after_ids.append(after_id)
-
-    def destroy(self):
-        self.destroy_calls += 1
 
 
 class _FakeSpectrometer:
@@ -306,12 +262,10 @@ def test_plot_gui_disabled_with_spectrometer_creates_no_capture_ui(monkeypatch):
     monkeypatch.setattr('tobes_ui.new_plot.ttk.Label', _WidgetStub)
     monkeypatch.setattr('tobes_ui.new_plot.Separator', _WidgetStub)
 
-    gui = PlotGUI.__new__(PlotGUI)
-    gui._root = _FakeRoot()
-    gui._spectrometer = _FakeSpectrometer()
-    gui._refresh_type = RefreshType.DISABLED
-    gui._refresh_cond = threading.Condition()
-    gui._ui_elements = AttrDict()
+    gui = make_headless_plot_gui(
+        spectrometer=_FakeSpectrometer(),
+        refresh_type=RefreshType.DISABLED,
+    )
 
     # _setup_capture_options_frame must not create capture/integration controls
     gui._setup_capture_options_frame(parent=None)
@@ -371,8 +325,7 @@ def test_plot_gui_pre_setup_ui_configures_flat_ttk_styles(monkeypatch):
     monkeypatch.setattr('tobes_ui.common_gui.ttk.Style', _StyleStub)
     monkeypatch.setattr('tobes_ui.new_plot.ttk.Style', _StyleStub)
 
-    gui = PlotGUI.__new__(PlotGUI)
-    gui._root = _FakeRoot()
+    gui = make_headless_plot_gui()
     gui._pre_setup_ui()
 
     style_names = [name for name, _kw in configured]
@@ -876,7 +829,7 @@ def test_on_close_calls_stop_stream_before_join_so_cleanup_runs_promptly():
         stopped.wait(timeout=5.0)
 
     sm = _FakeSpectrometer(stream_fn=blocking_stream)
-    sm.stop_stream = lambda: (stop_calls.append(1), stopped.set())
+    setattr(sm, 'stop_stream', lambda: (stop_calls.append(1), stopped.set()))
 
     gui = _TestGUI(root, sm, shutdown_timeout=2.0, auto_start=True)
     worker = gui._worker_thread

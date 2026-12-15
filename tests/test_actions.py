@@ -2,14 +2,11 @@
 
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-import threading
 from tkinter import ttk
 
 import pytest
 
-from tobes_ui.common import AttrDict
 from tobes_ui.icon_dropdown import IconDropdown
-from tobes_ui.new_plot import PlotGUI
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
     ActionSpec,
@@ -20,41 +17,14 @@ from tobes_ui.ui_elements import (
     format_shortcut_tooltip,
 )
 
+from tests.gui_helpers import HeadlessRoot as _FakeRoot, make_headless_plot_gui
+
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access
 # pylint: disable=too-few-public-methods,too-many-public-methods
 
 
-class _FakeRoot:
-    """Headless Tk root stub supporting bind and simulated event firing."""
-
-    def __init__(self):
-        self._next_id = 0
-        self.bindings: dict[str, list[tuple[str, object]]] = {}
-
-    def bind(self, sequence, func, add=None):
-        self._next_id += 1
-        funcid = f'cb#{self._next_id}'
-        if add == '+':
-            self.bindings.setdefault(sequence, []).append((funcid, func))
-        else:
-            self.bindings[sequence] = [(funcid, func)]
-        return funcid
-
-    def fire(self, sequence, event=None):
-        """Simulate Tk dispatching ``sequence`` through registered handlers."""
-        result = None
-        for _fid, fn in list(self.bindings.get(sequence, ())):
-            result = fn(event)
-            if result == 'break':
-                return 'break'
-        return result
-
-    def winfo_toplevel(self):
-        return self
-
-
 class _FakeChildFrame:
-    """Minimal parent frame stub pointing to a _FakeRoot via winfo_toplevel()."""
+    """Minimal parent frame stub pointing to a headless root via winfo_toplevel()."""
 
     def __init__(self, root):
         self._root = root
@@ -440,12 +410,7 @@ def test_icon_dropdown_bind_shortcuts_disabled_guard_and_false(monkeypatch):
 
 
 def _make_action_probe_gui(refresh_type=RefreshType.NONE):
-    gui = PlotGUI.__new__(PlotGUI)
-    gui._root = _FakeRoot()
-    gui._refresh_type = refresh_type
-    gui._refresh_cond = threading.Condition()
-    gui._ui_elements = AttrDict()
-    return gui
+    return make_headless_plot_gui(refresh_type=refresh_type)
 
 
 def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():

@@ -8,7 +8,6 @@ from matplotlib.figure import Figure
 import pytest
 
 from tobes_ui.captured_spectrum import CapturedSpectrum, LiveCapturedSpectrum
-from tobes_ui.common import AttrDict
 from tobes_ui.controls.axis_control import AxisControl
 from tobes_ui.controls.display import DisplayControl
 from tobes_ui.graph_options import GraphOptionsPanel, GraphOptionsStore, OptionSpec
@@ -20,9 +19,10 @@ from tobes_ui.graphs import (
     OptionApplyResult,
     XYGraph,
 )
-from tobes_ui.new_plot import PlotGUI
 from tobes_ui.spectrometer import ExposureMode, ExposureStatus, Spectrum
 from tobes_ui.types import GraphType
+
+from tests.gui_helpers import make_headless_plot_gui
 
 matplotlib.use('Agg')
 
@@ -907,12 +907,12 @@ def test_plot_gui_option_change_zoom_sync():
     graph = GraphLine(canvas, spectrum=spec)
     canvas.axis.set_xlim(500.0, 600.0)
 
-    gui = PlotGUI.__new__(PlotGUI)
-    gui._graph = graph  # pylint: disable=protected-access
-    gui._graph_type = GraphType.LINE  # pylint: disable=protected-access
-    gui._graph_options_store = GraphOptionsStore()  # pylint: disable=protected-access
     xaz = _StubZoom(showing_all=False)
-    gui._ui_elements = AttrDict(xaxis_zoom=xaz)  # pylint: disable=protected-access
+    gui = make_headless_plot_gui(
+        graph=graph,
+        graph_type=GraphType.LINE,
+        ui_elements={'xaxis_zoom': xaz},
+    )
 
     # 1. Y-axis change: does NOT touch xaxis_zoom and keeps zoomed X on axis
     gui._on_graph_option_change(  # pylint: disable=protected-access

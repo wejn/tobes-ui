@@ -6,12 +6,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tobes_ui.captured_spectrum import CapturedSpectrum, LiveCapturedSpectrum
-from tobes_ui.common import AttrDict
-from tobes_ui.new_plot import PlotGUI
-from tobes_ui.plot_state import PlotState
 from tobes_ui.spectrometer import ExposureMode, ExposureStatus, Spectrum
 from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.types import GraphType
+
+from tests.gui_helpers import make_headless_plot_gui
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,too-few-public-methods,protected-access
 
@@ -113,7 +112,10 @@ def test_load_files_valid_invalid_and_mixed():
     assert not empty_loaded
     assert empty_status == 'File load: success=0, invalid=0'
 
-    assert SpectrumIO(ask_open_paths=lambda **_kw: (), loader=_loader).prompt_and_load_files() is None
+    assert (
+        SpectrumIO(ask_open_paths=lambda **_kw: (), loader=_loader).prompt_and_load_files()
+        is None
+    )
 
 
 def test_save_items_single_and_batch_outcomes(tmp_path: Path):
@@ -255,10 +257,6 @@ def test_save_plot_outcomes_and_oserror(tmp_path: Path):
 
 def test_spectrum_io_coordinator_and_plot_gui_delegation(tmp_path: Path):
     spec = _make_spectrum('gui-spec')
-    gui = PlotGUI.__new__(PlotGUI)
-    gui._state = PlotState(history_size=5)
-    gui._graph = None
-    gui._graph_type = GraphType.LINE
     statuses: list[str] = []
     fig_calls: list[tuple[str, str, int]] = []
 
@@ -277,16 +275,22 @@ def test_spectrum_io_coordinator_and_plot_gui_delegation(tmp_path: Path):
             fig_calls.append((filename, kwargs.get('format', 'png'), kwargs.get('dpi', 300)))
 
     fig = _FakeFig()
-    gui._ui_elements = AttrDict(
-        status_label=_StatusLabel(),
-        plot_canvas=SimpleNamespace(figure=fig),
-    )
-
     out_json = tmp_path / 'saved.json'
     out_png = tmp_path / 'plot.png'
-    gui._io = SpectrumIO(
-        file_template=str(tmp_path / '{name}'),
-        ask_save_path=lambda **kw: str(out_png if kw['defaultextension'] == '.png' else out_json),
+    gui = make_headless_plot_gui(
+        graph=None,
+        graph_type=GraphType.LINE,
+        history_size=5,
+        io=SpectrumIO(
+            file_template=str(tmp_path / '{name}'),
+            ask_save_path=lambda **kw: str(
+                out_png if kw['defaultextension'] == '.png' else out_json
+            ),
+        ),
+        ui_elements={
+            'status_label': _StatusLabel(),
+            'plot_canvas': SimpleNamespace(figure=fig),
+        },
     )
 
     gui.action_save('current')
