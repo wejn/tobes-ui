@@ -4,7 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 
 
-class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
+class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-instance-attributes
     """Zoom control for X axis of a matplotlib's plot."""
 
     def __init__(self, parent, canvas, ax, zoom_factor=1.5, **kwargs):
@@ -14,6 +14,7 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
         self._ax = ax
         self._zoom_factor = zoom_factor
         self._disabled = False
+        self._suppress_scroll = False
 
         self._full_xlim = self._ax.get_xlim()
         self._current_xlim = list(self._full_xlim)
@@ -87,10 +88,9 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
         self._zoom_out_btn = ttk.Button(button_frame, text="-", width=3, command=self.zoom_out)
         self._zoom_out_btn.pack(side=tk.LEFT, padx=2)
 
-        self._scrollbar = ttk.Scale(self, from_=0, to=0, orient=tk.HORIZONTAL,
+        self._scrollbar = ttk.Scale(self, from_=0, to=0, value=0, orient=tk.HORIZONTAL,
                                     command=self._on_scroll)
         self._scrollbar.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self._scrollbar.set(0)
 
     def _apply_zoom(self, width_multiplier, center=None):
         """Apply zoom with given width multiplier, maintaining center point."""
@@ -133,7 +133,7 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
         self._scrollbar.set(self._scrollbar.get() + delta)
 
     def _on_scroll(self, value):
-        if self._disabled:
+        if self._disabled or self._suppress_scroll:
             return
 
         value = float(value)
@@ -176,24 +176,29 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors
         full_width = self._full_width
         current_width = self._current_width
 
-        if self._disabled or self.showing_all:
-            self._zoom_out_btn.state(['disabled'])
+        prev_suppress = self._suppress_scroll
+        self._suppress_scroll = True
+        try:
+            if self._disabled or self.showing_all:
+                self._zoom_out_btn.state(['disabled'])
 
-            self._scrollbar.configure(from_=0, to=0)
-            self._scrollbar.set(0)
-        else:
-            self._zoom_out_btn.state(['!disabled'])
+                self._scrollbar.configure(from_=0, to=0)
+                self._scrollbar.set(0)
+            else:
+                self._zoom_out_btn.state(['!disabled'])
 
-            self._scrollbar.configure(from_=0, to=100)
-            offset = self._current_xlim[0] - self._full_xlim[0]
-            scroll_range = full_width - current_width
-            value = (offset / scroll_range) * 100 if scroll_range > 0 else 0
-            self._scrollbar.set(value)
+                self._scrollbar.configure(from_=0, to=100)
+                offset = self._current_xlim[0] - self._full_xlim[0]
+                scroll_range = full_width - current_width
+                value = (offset / scroll_range) * 100 if scroll_range > 0 else 0
+                self._scrollbar.set(value)
 
-        if self._disabled:
-            self._zoom_in_btn.state(['disabled'])
-        else:
-            self._zoom_in_btn.state(['!disabled'])
+            if self._disabled:
+                self._zoom_in_btn.state(['disabled'])
+            else:
+                self._zoom_in_btn.state(['!disabled'])
+        finally:
+            self._suppress_scroll = prev_suppress
 
     def scroll_handler(self, event):
         """Scroll handler to use with mpl_connect"""
