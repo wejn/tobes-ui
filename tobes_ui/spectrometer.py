@@ -283,6 +283,7 @@ class Spectrometer(ABC):
     """Abstract base class for spectrometers."""
     _registry = []
     _spectrometer_types = {}
+    _props: SpectrometerProperties
 
     @property
     @abstractmethod
@@ -359,37 +360,26 @@ class Spectrometer(ABC):
         """Optional hook method for writing WL calibration (if supported)."""
         raise NotImplementedError("This is by default not supported; override if needed")
 
-    @abstractmethod
     def properties_list(self):
         """Return list of configurable properties.
 
-        You MUST use subclass of SpectrometerProperties for your properties,
-        and this method should call properties() on its instance.
+        Subclasses using the default implementation must populate ``self._props``
+        with a ``SpectrometerProperties`` instance.
         """
+        return self._props.properties()
 
-    @abstractmethod
     def property_has(self, name):
-        """Inspect if it has property with given name.
+        """Inspect if it has property with given name."""
+        return self._props.has(name)
 
-        You MUST use subclass of SpectrometerProperties for your properties,
-        and this method should call has() on its instance.
-        """
-
-    @abstractmethod
     def property_get(self, name):
-        """Get value of property with given name.
+        """Get value of property with given name."""
+        return self._props.get(name)
 
-        You MUST use subclass of SpectrometerProperties for your properties,
-        and this method should call get() on its instance.
-        """
-
-    @abstractmethod
     def property_set(self, name, value):
-        """Set property of given name to value.
-
-        You MUST use subclass of SpectrometerProperties for your properties,
-        and this method should call set() on its instance.
-        """
+        """Set property of given name to value."""
+        LOGGER.debug("%s -> %s", name, value)
+        self._props.set(name, value)
 
     def properties(self):
         """Return list of properties with their values"""

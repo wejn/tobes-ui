@@ -173,23 +173,6 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
         """Return list of spectrometer-related constants with their values"""
         return copy.deepcopy(self._consts)
 
-    def properties_list(self):
-        """Return list of configurable properties"""
-        return self._props.properties()
-
-    def property_has(self, name):
-        """Inspect if it has property with given name."""
-        return self._props.has(name)
-
-    def property_get(self, name):
-        """Get value of property with given name"""
-        return self._props.get(name)
-
-    def property_set(self, name, value):
-        """Set property of given name to value"""
-        LOGGER.debug("%s -> %s", name, value)
-        self._props.set(name, value)
-
     def stop_stream(self):
         """Interrupt an in-flight stream_data() sleep promptly."""
         self._stop_event.set()
