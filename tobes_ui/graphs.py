@@ -20,7 +20,9 @@ import numpy as np
 
 from .artist_pool import ArtistPool
 from .common import ColourBug1426Workaround
+from .controls.display import DisplayControl
 from .graph_base import Graph, OptionApplyResult, XYGraph, extract_spectrum, item_key
+from .graph_options import OptionSpec
 from .graph_overlay import GraphOverlay
 from .rainbow import get_rainbow_for_range
 from .types import GraphType
@@ -160,6 +162,21 @@ class GraphSpectrum(XYGraph):
 class LocusGraph(Graph):
     """Generic locus graph, needs subclassing with a few constants to be useful."""
 
+    OPTION_PANELS = (
+        OptionSpec(
+            key='display',
+            control_cls=DisplayControl,
+            title='Display',
+            kwargs={
+                'show_raw_data_toggle': False,
+                'show_shadows_toggle': True,
+            },
+            shared=True,
+            managed_keys=frozenset({'show_shadows'}),
+            default={'show_shadows': False},
+        ),
+    )
+
     REQUIRED_CONSTANTS = ('PLOT_CALLABLE', # ~plot_planckian_locus_in_chromaticity_diagram_CIE1931
                           'XY_TO_TGT', # some xy -> target coords callable
                           'DEFAULT_TITLE', # str
@@ -199,6 +216,10 @@ class LocusGraph(Graph):
 
         self.update(spectrum, additional_items)
 
+    @property
+    def _show_shadows(self) -> bool:
+        return bool(self._options.get('display', {}).get('show_shadows', False))
+
     def _compute_locus_point(self, spectrum):
         """Compute target chromaticity coordinates for spectrum, or None if empty."""
         if spectrum is None or spectrum.series().empty:
@@ -214,11 +235,11 @@ class LocusGraph(Graph):
         coll = self._axis.scatter(
             [], [],
             s=42,
-            facecolors='#C8C8C8',
+            facecolors='none',
             edgecolors='#555555',
-            linestyles='--',
+            linestyles=':',
             linewidths=1.0,
-            alpha=0.8,
+            alpha=0.85,
             zorder=8,
         )
         return coll, {'spec': spec}
@@ -236,13 +257,40 @@ class LocusGraph(Graph):
     def _update_shadow_style(entry, payload):
         _spec, is_ref = payload
         if is_ref:
-            entry.artist.set_edgecolors('#222222')
+            entry.artist.set_edgecolors('#111111')
             entry.artist.set_linewidths(1.2)
             entry.artist.set_zorder(9)
         else:
             entry.artist.set_edgecolors('#555555')
             entry.artist.set_linewidths(1.0)
             entry.artist.set_zorder(8)
+
+    def _sync_shadows(self, spectrum, additional_items):
+        """Synchronize optional dotted shadow outlines for additional_items."""
+        if not self._show_shadows or spectrum is None or spectrum.series().empty:
+            self._shadow_pool.clear()
+            return
+
+        primary_key = self._primary_key(spectrum)
+        ref_key = item_key(self._reference) if self._reference is not None else None
+
+        shadow_entries = []
+        for item in additional_items:
+            spec = extract_spectrum(item)
+            if spec is None or spec.series().empty:
+                continue
+            key = item_key(item)
+            if key == primary_key:
+                continue
+            is_ref = ref_key is not None and key == ref_key
+            shadow_entries.append((key, (id(spec),), (is_ref,), (spec, is_ref)))
+
+        self._shadow_pool.sync(
+            shadow_entries,
+            create_fn=self._create_shadow,
+            update_data_fn=self._update_shadow_data,
+            update_style_fn=self._update_shadow_style,
+        )
 
     def _clear(self):
         """Hide plotted chromaticity point, clear shadow dots, and restore title."""
@@ -277,31 +325,22 @@ class LocusGraph(Graph):
                     markersize=6.75,
                     zorder=10)
 
-        primary_key = self._primary_key(spectrum)
-        ref_key = item_key(self._reference) if self._reference is not None else None
-
-        shadow_entries = []
-        for item in additional_items:
-            spec = extract_spectrum(item)
-            if spec is None or spec.series().empty:
-                continue
-            key = item_key(item)
-            if key == primary_key:
-                continue
-            is_ref = ref_key is not None and key == ref_key
-            shadow_entries.append((key, (id(spec),), (is_ref,), (spec, is_ref)))
-
-        self._shadow_pool.sync(
-            shadow_entries,
-            create_fn=self._create_shadow,
-            update_data_fn=self._update_shadow_data,
-            update_style_fn=self._update_shadow_style,
-        )
+        self._sync_shadows(spectrum, additional_items)
 
         self._axis.set_title(spectrum.graph_title())
 
         self._xlim = self._axis.get_xlim()
         self._ylim = self._axis.get_ylim()
+
+    def apply_options(self, key: str, options: dict) -> OptionApplyResult:
+        """Toggle locus shadows on display option changes."""
+        prev_shadows = self._show_shadows
+        super().apply_options(key, options)
+        if key == 'display' and self._show_shadows != prev_shadows:
+            spectrum, additional_items = self._last_data
+            self._sync_shadows(spectrum, additional_items)
+            return OptionApplyResult(redraw=True)
+        return OptionApplyResult()
 
 
 def _xy_to_xy(xy):

@@ -44,6 +44,7 @@ ALL_CONTROL_PANELS = [
     (CaptureControl, {}),
     (DisplayControl, {}),
     (DisplayControl, {'show_legend_toggle': True}),
+    (DisplayControl, {'show_raw_data_toggle': False, 'show_shadows_toggle': True}),
     (IntegrationControl, {}),
     (PeakDetectionControl, {}),
     (ReferenceMatchControl, {}),
@@ -175,6 +176,25 @@ def test_reference_scale_and_legend_display_controls_sync(tk_root):
     disp_leg._show_legend.set(True)
     disp_leg._change_cb()
     assert events == [{'raw_data': False, 'show_legend': True}]
+    assert dict(DisplayControl.DEFAULT_DATA) == {'raw_data': False}
+
+    # DisplayControl with show_raw_data_toggle=False and show_shadows_toggle=True
+    events.clear()
+    disp_shad = DisplayControl(
+        tk_root,
+        data={'show_shadows': False},
+        show_raw_data_toggle=False,
+        show_shadows_toggle=True,
+        on_change=events.append,
+    )
+    assert not events
+    assert disp_shad.controls_state == {'show_shadows': False}
+    assert disp_shad._raw_data is None
+    assert len(disp_shad.winfo_children()) == 1
+    disp_shad._show_shadows.set(True)
+    disp_shad._change_cb()
+    assert events == [{'show_shadows': True}]
+    assert disp_shad.controls_state == {'show_shadows': True}
     assert dict(DisplayControl.DEFAULT_DATA) == {'raw_data': False}
 
     # ReferenceScaleControl

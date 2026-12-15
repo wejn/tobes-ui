@@ -724,6 +724,9 @@ def test_plot_gui_redraw_passes_live_and_history_reference_to_locus():
     gui.action_reference_change('current', mode='set')
     assert locus._current_item is gui._state.live_item
     assert locus._reference is gui._state.live_item
+    assert len(locus._shadow_pool) == 0  # shadows are off by default
+
+    gui._on_graph_option_change('display', {'show_shadows': True})
     assert len(locus._shadow_pool) == 1  # only visible h2 (h1 is hidden)
 
     gui.action_reference_change([h2.uid], mode='set')

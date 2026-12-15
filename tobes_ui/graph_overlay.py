@@ -17,6 +17,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     DEFAULT_TITLE = 'Overlay'
     MAX_LEGEND_ITEMS = 10
     MAX_LABEL_LEN = 32
+    LINE_WIDTH = 1.0
+    DIMMED_ALPHA = 0.5
+    REFERENCE_COLOR = '#111111'
     OPTION_PANELS = (
         XYGraph.OPTION_PANELS[0],
         XYGraph.OPTION_PANELS[1],
@@ -94,7 +97,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
 
     def _create_line(self, _key, payload):
         slot, color = self._color_allocator.acquire()
-        line, = self._axis.plot([], [], color=color, linewidth=1.2)
+        line, = self._axis.plot(
+            [], [], color=color, linewidth=self.LINE_WIDTH, linestyle='-'
+        )
         return line, {
             'color_slot': slot,
             'color': color,
@@ -129,21 +134,17 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         entry.meta['ref_spec'] = payload['ref_spec']
         entry.meta['scaling_applied'] = applied
 
-    @staticmethod
-    def _update_line_style(entry, payload):
+    @classmethod
+    def _update_line_style(cls, entry, payload):
         is_current = payload['is_current']
         is_ref = payload['is_ref']
-        if is_current and is_ref:
-            lw, alpha, ls, zorder = 2.4, 1.0, '--', 5
-        elif is_current:
-            lw, alpha, ls, zorder = 2.2, 1.0, '-', 5
-        elif is_ref:
-            lw, alpha, ls, zorder = 1.8, 0.95, '--', 4
-        else:
-            lw, alpha, ls, zorder = 1.2, 0.8, '-', 3
-        entry.artist.set_linewidth(lw)
+        color = cls.REFERENCE_COLOR if is_ref else entry.meta['color']
+        alpha = 1.0 if (is_current or is_ref) else cls.DIMMED_ALPHA
+        zorder = 5 if is_current else (4 if is_ref else 3)
+        entry.artist.set_color(color)
+        entry.artist.set_linewidth(cls.LINE_WIDTH)
+        entry.artist.set_linestyle('-')
         entry.artist.set_alpha(alpha)
-        entry.artist.set_linestyle(ls)
         entry.artist.set_zorder(zorder)
         entry.meta['item'] = payload['item']
         entry.meta['is_current'] = is_current
@@ -291,8 +292,10 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                     (
                         e.key,
                         id(e.artist),
+                        e.artist.get_color(),
                         self._format_legend_label(e),
                         bool(e.meta.get('is_current', False)),
+                        bool(e.meta.get('is_ref', False)),
                     )
                     for e in shown
                 ),

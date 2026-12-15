@@ -144,8 +144,13 @@ def test_graph_overlay_multi_curve_reuse_and_style_only_switch():
     lines = {uid: graph._line_pool.get(uid).artist for uid in (c1.uid, c2.uid, c3.uid)}
     colors = {uid: line.get_color() for uid, line in lines.items()}
     assert len(set(colors.values())) == 3
-    assert lines[c1.uid].get_linewidth() == pytest.approx(2.2)
-    assert lines[c2.uid].get_linewidth() == pytest.approx(1.2)
+    for line in lines.values():
+        assert line.get_linewidth() == pytest.approx(GraphOverlay.LINE_WIDTH)
+        assert line.get_linestyle() == '-'
+    assert lines[c1.uid].get_alpha() == pytest.approx(1.0)
+    assert lines[c1.uid].get_zorder() == 5
+    assert lines[c2.uid].get_alpha() == pytest.approx(GraphOverlay.DIMMED_ALPHA)
+    assert lines[c2.uid].get_zorder() == 3
 
     # Spy on set_data to verify switching current between c1 and c2 does NOT call set_data
     set_data_calls = []
@@ -164,8 +169,13 @@ def test_graph_overlay_multi_curve_reuse_and_style_only_switch():
     assert graph._line_pool.get(c2.uid).artist is lines[c2.uid]
     assert lines[c1.uid].get_color() == colors[c1.uid]
     assert lines[c2.uid].get_color() == colors[c2.uid]
-    assert lines[c2.uid].get_linewidth() == pytest.approx(2.2)
-    assert lines[c1.uid].get_linewidth() == pytest.approx(1.2)
+    for line in lines.values():
+        assert line.get_linewidth() == pytest.approx(GraphOverlay.LINE_WIDTH)
+        assert line.get_linestyle() == '-'
+    assert lines[c2.uid].get_alpha() == pytest.approx(1.0)
+    assert lines[c2.uid].get_zorder() == 5
+    assert lines[c1.uid].get_alpha() == pytest.approx(GraphOverlay.DIMMED_ALPHA)
+    assert lines[c1.uid].get_zorder() == 3
 
 
 def test_graph_overlay_live_frame_slot_reuse_and_clear():
@@ -345,13 +355,23 @@ def test_graph_overlay_reference_scaling_hidden_ref_guides_and_zoom_preservation
     assert list(graph._match_guide.get_xdata()) == pytest.approx([550.0, 550.0])
     assert canvas.axis.get_ylabel() == 'Counts (matched @ 550 nm)'
 
-    # 3. Visible reference gets dashed style; missing reference shows '(no reference)'
+    # 3. Visible reference is thin solid black; clearing reference restores palette color & dims
     hidden_ref.visible = True
     graph.update(cur.spectrum, [hidden_ref], current_item=cur, reference=hidden_ref)
-    assert graph._line_pool.get(hidden_ref.uid).artist.get_linestyle() == '--'
-    assert graph._line_pool.get(hidden_ref.uid).artist.get_linewidth() == pytest.approx(1.8)
+    ref_entry = graph._line_pool.get(hidden_ref.uid)
+    ref_line = ref_entry.artist
+    orig_ref_color = ref_entry.meta['color']
+    assert ref_line.get_color() == GraphOverlay.REFERENCE_COLOR
+    assert ref_line.get_linestyle() == '-'
+    assert ref_line.get_linewidth() == pytest.approx(GraphOverlay.LINE_WIDTH)
+    assert ref_line.get_alpha() == pytest.approx(1.0)
+    assert ref_line.get_zorder() == 4
 
-    graph.update(cur.spectrum, [], current_item=cur, reference=None)
+    hidden_ref.reference = False
+    graph.update(cur.spectrum, [hidden_ref], current_item=cur, reference=None)
+    assert ref_line.get_color() == orig_ref_color
+    assert ref_line.get_alpha() == pytest.approx(GraphOverlay.DIMMED_ALPHA)
+    assert ref_line.get_zorder() == 3
     assert canvas.axis.get_ylabel() == 'Counts (no reference)'
     assert graph._ratio_guide.get_visible() is False
     assert graph._match_guide.get_visible() is False
@@ -372,6 +392,7 @@ def test_graph_overlay_and_graph_line_options_store_coexistence():
     store = GraphOptionsStore()
     overlay_disp = next(s for s in GraphOverlay.OPTION_PANELS if s.key == 'display')
     line_disp = next(s for s in GraphLine.OPTION_PANELS if s.key == 'display')
+    locus_disp = next(s for s in GraphCIE1931.OPTION_PANELS if s.key == 'display')
 
     changed, eff = store.set(
         GraphType.OVERLAY, overlay_disp, {'raw_data': True, 'show_legend': False}
@@ -384,6 +405,17 @@ def test_graph_overlay_and_graph_line_options_store_coexistence():
 
     # Toggling raw_data on GraphLine preserves GraphOverlay's show_legend=False
     store.set(GraphType.LINE, line_disp, {'raw_data': False})
+    assert store.get(GraphType.OVERLAY, overlay_disp) == {
+        'raw_data': False,
+        'show_legend': False,
+    }
+
+    # Locus show_shadows shares across Locus types without clobbering raw_data or show_legend
+    assert store.get(GraphType.CIE1931, locus_disp) == {'show_shadows': False}
+    changed, eff = store.set(GraphType.CIE1931, locus_disp, {'show_shadows': True})
+    assert changed is True
+    assert eff == {'show_shadows': True}
+    assert store.get(GraphType.CIE1976UCS, locus_disp) == {'show_shadows': True}
     assert store.get(GraphType.OVERLAY, overlay_disp) == {
         'raw_data': False,
         'show_legend': False,
@@ -416,18 +448,35 @@ def test_locus_graph_shadows_incremental_reuse_ref_styling_and_clear(monkeypatch
         reference=True,
     )
 
+    # Shadows are OFF by default even when additional_items are passed
     graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=c3)
+    assert len(graph._shadow_pool) == 0
+    assert len(canvas.axis.lines) == bg_lines + 1
+    assert canvas.axis.get_legend() is None
+
+    # Redundant off emit is a no-op
+    assert graph.apply_options('display', {'show_shadows': False}) == OptionApplyResult()
+
+    # Enabling shadows renders unfilled dotted gray outlines (dark outline for ref)
+    assert graph.apply_options('display', {'show_shadows': True}) == OptionApplyResult(
+        redraw=True
+    )
     assert len(graph._shadow_pool) == 2
     assert len(canvas.axis.lines) == bg_lines + 1
     assert canvas.axis.get_legend() is None
 
     coll2 = graph._shadow_pool.get(c2.uid).artist
     coll3 = graph._shadow_pool.get(c3.uid).artist
+    assert len(coll2.get_facecolors()) == 0
+    assert len(coll3.get_facecolors()) == 0
     assert coll2.get_zorder() == 8
     assert coll2.get_linewidths()[0] == pytest.approx(1.0)
     assert coll3.get_zorder() == 9
     assert coll3.get_linewidths()[0] == pytest.approx(1.2)
-    assert len(coll2.get_linestyles()) == 1
+    # Dotted linestyles have short dash length == linewidth (unlike dashed ~3.7 * lw)
+    ls2 = coll2.get_linestyles()
+    assert len(ls2) == 1
+    assert ls2[0][1][0] == pytest.approx(1.0)
 
     # Spy on _compute_locus_point: unchanged shadows must NOT recompute colorimetry
     computed = []
@@ -445,13 +494,24 @@ def test_locus_graph_shadows_incremental_reuse_ref_styling_and_clear(monkeypatch
     assert computed == ['flat']  # only primary computed; shadows skipped!
     assert coll2.get_zorder() == 9
     assert coll3.get_zorder() == 8
+    assert len(coll2.get_facecolors()) == 0
 
     # Evict hidden shadow
     graph.update(c1.spectrum, [c2], current_item=c1, reference=c2)
     assert len(graph._shadow_pool) == 1
     assert c3.uid not in graph._shadow_pool
 
-    # _clear clears shadows while keeping background intact
+    # Disabling shadows via option clears _shadow_pool
+    assert graph.apply_options('display', {'show_shadows': False}) == OptionApplyResult(
+        redraw=True
+    )
+    assert len(graph._shadow_pool) == 0
+
+    # Re-enabling then _clear clears shadows while keeping background intact
+    assert graph.apply_options('display', {'show_shadows': True}) == OptionApplyResult(
+        redraw=True
+    )
+    assert len(graph._shadow_pool) == 1
     graph.update(None, [])
     assert len(graph._shadow_pool) == 0
     assert len(canvas.axis.lines) == bg_lines + 1
