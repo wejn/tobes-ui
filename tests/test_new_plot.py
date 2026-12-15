@@ -736,3 +736,63 @@ def test_plot_gui_redraw_passes_live_and_history_reference_to_locus():
     ref_reader = HistoryTreeview.HISTORY_COLUMNS['reference'].reader
     assert ref_reader(h2) == 'R'
     assert ref_reader(h1) == '·'
+
+
+def test_history_treeview_dirty_heading_click_and_save_abort_on_cancel(tmp_path):
+    from tobes_ui.spectrum_io import SpectrumIO  # pylint: disable=import-outside-toplevel
+
+    dialog_calls = []
+    responses = iter([])
+
+    def _ask_save(**kwargs):
+        dialog_calls.append(kwargs)
+        return next(responses)
+
+    canvas = make_canvas()
+    graph = GraphLine(canvas)
+    ht_stub = _HistoryTableStub()
+    status_label = _LabelStub()
+    gui = make_headless_plot_gui(
+        graph=graph,
+        graph_type=GraphType.LINE,
+        history_size=5,
+        auto_capture=False,
+        io=SpectrumIO(file_template=str(tmp_path / '{name}'), ask_save_path=_ask_save),
+        ui_elements={'history_table': ht_stub, 'status_label': status_label},
+    )
+    for idx in range(1, 4):
+        spec = make_spectrum({450: 100.0 * idx, 550: 200.0 * idx}, name=f's{idx}')
+        gui._apply_state_change(gui._state.add_loaded(None, spec, dirty=True), f'seed-{idx}')
+
+    entries = gui._state.history.entries()
+    assert len(entries) == 3
+    assert all(item.dirty for item in entries)
+
+    tv = HistoryTreeview.__new__(HistoryTreeview)
+    tv._plot_window = gui
+    tv._uid_to_iid = {item.uid: f'I{i:03d}' for i, item in enumerate(entries, start=1)}
+    tv._iid_to_uid = {iid: uid for uid, iid in tv._uid_to_iid.items()}
+    tv.identify_region = lambda _x, _y: 'heading'
+    tv.identify_column = lambda _x: '#3'  # 'dirty'
+
+    # Case 1: clicking 'D' column heading and cancelling first modal dialog aborts immediately
+    responses = iter([''])
+    tv._on_click(SimpleNamespace(x=10, y=5, num=1))
+    assert len(dialog_calls) == 1
+    assert all(item.dirty for item in entries)
+    assert status_label.text == 'Multi-save 0/3 (aborted): no filename=1, skipped=2'
+
+    # Case 2: <d> multi-save saves 1st item, cancels 2nd, never prompts for 3rd
+    dialog_calls.clear()
+    first_path = tmp_path / 'first.json'
+    responses = iter([str(first_path), ''])
+    tv.selection = lambda: tuple(tv._iid_to_uid.keys())
+    tv._on_save(SimpleNamespace())
+
+    assert len(dialog_calls) == 2
+    assert entries[0].dirty is False
+    assert entries[0].file_name == f'json:{first_path}'
+    assert first_path.exists()
+    assert entries[1].dirty is True
+    assert entries[2].dirty is True
+    assert status_label.text == 'Multi-save 1/3 (aborted): ok=1, no filename=1, skipped=1'

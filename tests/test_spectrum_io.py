@@ -191,21 +191,81 @@ def test_save_items_single_and_batch_outcomes(tmp_path: Path):
     )
     assert err_status.startswith('Save failed: ')
 
-    # Multi-item batch summary
+    # Multi-item batch summary (without dialog cancellation)
     ok_path = tmp_path / 'ok.json'
     batch_saved: list[tuple[int, str]] = []
     batch_status = io_cancel.save_items(
         [
             (1, CapturedSpectrum(spectrum=spec, file_name=f'json:{ok_path}', dirty=True)),
             (2, CapturedSpectrum(spectrum=spec, dirty=False)),
-            (3, CapturedSpectrum(spectrum=spec, file_name=None, dirty=True)),
-            (4, None),
-            (5, CapturedSpectrum(spectrum=spec, file_name=f'json:{unwritable}', dirty=True)),
+            (3, None),
+            (4, CapturedSpectrum(spectrum=spec, file_name=f'json:{unwritable}', dirty=True)),
         ],
         on_saved=lambda uid, fn: batch_saved.append((uid, fn)),
     )
     assert batch_saved == [(1, f'json:{ok_path}')]
-    assert batch_status == 'Multi-save 1/5: ok=1, not dirty=1, no filename=1, invalid=1, error=1'
+    assert batch_status == 'Multi-save 1/4: ok=1, not dirty=1, invalid=1, error=1'
+
+
+def test_save_items_aborts_sequential_dialogs_on_cancel(tmp_path: Path):
+    spec = _make_spectrum('batch-lamp')
+    dialog_prompts: list[str] = []
+    responses = iter([])
+
+    def _ask_save(**kwargs):
+        dialog_prompts.append(kwargs['title'])
+        return next(responses)
+
+    io = SpectrumIO(file_template=str(tmp_path / '{name}'), ask_save_path=_ask_save)
+
+    # 1. Cancel on first dialog out of 5 unsaved dirty items: prompts once, skips 4
+    responses = iter([''])
+    saved_cb: list[tuple[int, str]] = []
+    items_all_unsaved = [
+        (uid, CapturedSpectrum(spectrum=spec, file_name=None, dirty=True))
+        for uid in range(1, 6)
+    ]
+    status = io.save_items(items_all_unsaved, on_saved=lambda uid, fn: saved_cb.append((uid, fn)))
+    assert len(dialog_prompts) == 1
+    assert not saved_cb
+    assert status == 'Multi-save 0/5 (aborted): no filename=1, skipped=4'
+
+    # 2. Cancel mid-batch: saves #1, skips #2 (not dirty), cancels #3, skips #4 and named #5
+    dialog_prompts.clear()
+    saved_cb.clear()
+    first_path = tmp_path / 'first.json'
+    fifth_path = tmp_path / 'fifth.json'
+    responses = iter([str(first_path), ''])
+    mixed_entries = [
+        (10, CapturedSpectrum(spectrum=spec, file_name=None, dirty=True)),
+        (11, CapturedSpectrum(spectrum=spec, file_name=None, dirty=False)),
+        (12, CapturedSpectrum(spectrum=spec, file_name=None, dirty=True)),
+        (13, CapturedSpectrum(spectrum=spec, file_name=None, dirty=True)),
+        (14, CapturedSpectrum(spectrum=spec, file_name=f'json:{fifth_path}', dirty=True)),
+    ]
+    status = io.save_items(mixed_entries, on_saved=lambda uid, fn: saved_cb.append((uid, fn)))
+    assert len(dialog_prompts) == 2
+    assert saved_cb == [(10, f'json:{first_path}')]
+    assert first_path.read_text(encoding='utf-8') == spec.to_json()
+    assert not fifth_path.exists()
+    assert status == 'Multi-save 1/5 (aborted): ok=1, not dirty=1, no filename=1, skipped=2'
+
+    # 3. Cancel on last item of a 2-item batch: no skipped=0 in summary
+    dialog_prompts.clear()
+    saved_cb.clear()
+    named_first = tmp_path / 'named_first.json'
+    responses = iter([''])
+    status = io.save_items(
+        [
+            (20, CapturedSpectrum(spectrum=spec, file_name=f'json:{named_first}', dirty=True)),
+            (21, CapturedSpectrum(spectrum=spec, file_name=None, dirty=True)),
+        ],
+        on_saved=lambda uid, fn: saved_cb.append((uid, fn)),
+    )
+    assert len(dialog_prompts) == 1
+    assert saved_cb == [(20, f'json:{named_first}')]
+    assert named_first.exists()
+    assert status == 'Multi-save 1/2 (aborted): ok=1, no filename=1'
 
 
 def test_save_plot_outcomes_and_oserror(tmp_path: Path):

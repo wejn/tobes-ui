@@ -167,11 +167,18 @@ class SpectrumIO:
         on_saved: Callable[[int, str], None] | None = None,
         now: datetime | None = None,
     ) -> str:
-        """Save ``(uid, item)`` entries to JSON and return a user-facing status string."""
+        """Save ``(uid, item)`` entries to JSON, aborting immediately if a dialog is cancelled."""
         if not entries:
             return 'Nothing to save.'
 
-        counts = {'saved': 0, 'not_dirty': 0, 'no_filename': 0, 'invalid': 0, 'error': 0}
+        counts = {
+            'saved': 0,
+            'not_dirty': 0,
+            'no_filename': 0,
+            'invalid': 0,
+            'error': 0,
+            'skipped': 0,
+        }
         last_saved_name: str | None = None
         last_error: str | None = None
 
@@ -184,6 +191,9 @@ class SpectrumIO:
                     on_saved(uid, file_name)
             elif outcome == 'error' and error is not None:
                 last_error = error
+            elif outcome == 'no_filename':
+                counts['skipped'] = len(entries) - sum(counts.values())
+                break
 
         if len(entries) == 1:
             single_messages = (
@@ -204,9 +214,13 @@ class SpectrumIO:
             ('no_filename', 'no filename'),
             ('invalid', 'invalid'),
             ('error', 'error'),
+            ('skipped', 'skipped'),
         )
         reasons = [f'{label}={counts[key]}' for key, label in labels if counts[key] > 0]
-        return f'Multi-save {counts["saved"]}/{len(entries)}: {", ".join(reasons)}'
+        return (
+            f'Multi-save {counts["saved"]}/{len(entries)}'
+            f'{" (aborted)" if counts["no_filename"] else ""}: {", ".join(reasons)}'
+        )
 
     def save_plot(
         self,
