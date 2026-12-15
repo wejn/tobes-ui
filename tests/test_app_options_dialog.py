@@ -1,0 +1,265 @@
+"""Tests for AppOptionsDialog and PlotGUI application-settings persistence."""
+
+import tkinter as tk
+from types import SimpleNamespace
+
+import pytest
+
+from tobes_ui.app_options_dialog import AppOptionsDialog
+from tobes_ui.app_settings import (
+    AppSettings,
+    AppSettingsStore,
+    MAX_HISTORY_SIZE,
+    MIN_EXPORT_DPI,
+)
+from tobes_ui.new_plot import PlotGUI
+from tobes_ui.types import GraphType, RefreshType
+
+from tests.gui_helpers import HeadlessRoot, make_headless_plot_gui
+from tests.test_graph_options import make_canvas, make_spectrum
+
+# pylint: disable=missing-function-docstring,missing-class-docstring,protected-access
+# pylint: disable=too-few-public-methods,too-many-locals
+
+
+@pytest.fixture(name='tk_root')
+def _tk_root_fixture():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tk display unavailable: {exc}")
+    root.withdraw()
+    yield root
+    root.destroy()
+
+
+def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
+    initial = AppSettings(
+        history_size=75,
+        file_template='{name}-{graph_type}',
+        export_dpi=150,
+        auto_capture=False,
+    )
+    dlg = AppOptionsDialog(tk_root, initial, settings_path=tmp_path / 'settings.json')
+    try:
+        assert dlg.title() == 'Application Options'
+        assert dlg._history_size_var.get() == '75'
+        assert dlg._file_template_var.get() == '{name}-{graph_type}'
+        assert dlg._export_dpi_var.get() == '150'
+        assert dlg._auto_capture_var.get() is False
+
+        # Invalid inputs populate inline error and block OK without destroying dialog
+        for attr, bad_val in (
+            ('_history_size_var', '0'),
+            ('_history_size_var', 'abc'),
+            ('_history_size_var', str(MAX_HISTORY_SIZE + 1)),
+            ('_export_dpi_var', str(MIN_EXPORT_DPI - 1)),
+            ('_export_dpi_var', 'xyz'),
+            ('_file_template_var', ''),
+            ('_file_template_var', '{missing}'),
+        ):
+            dlg._on_reset_defaults()
+            getattr(dlg, attr).set(bad_val)
+            assert dlg.validate() is False
+            assert dlg._error_var.get() != ''
+            dlg._on_ok()
+            assert dlg.result is None
+
+        # Reset defaults clears errors and restores default values
+        dlg._on_reset_defaults()
+        assert dlg._error_var.get() == ''
+        assert dlg.build_settings() == AppSettings()
+
+        # Modify all fields and confirm OK
+        dlg._history_size_var.set('30')
+        dlg._file_template_var.set('{name}-{timestamp}')
+        dlg._export_dpi_var.set('600')
+        dlg._auto_capture_var.set(False)
+        dlg._on_ok()
+        assert dlg.result == AppSettings(
+            history_size=30,
+            file_template='{name}-{timestamp}',
+            export_dpi=600,
+            auto_capture=False,
+        )
+    finally:
+        if dlg.winfo_exists():
+            dlg.destroy()
+
+    # Cancel returns None cleanly
+    cancel_dlg = AppOptionsDialog(tk_root, initial)
+    try:
+        cancel_dlg._history_size_var.set('12')
+        cancel_dlg._on_cancel()
+        assert cancel_dlg.result is None
+    finally:
+        if cancel_dlg.winfo_exists():
+            cancel_dlg.destroy()
+
+
+def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, tmp_path):
+    store = AppSettingsStore(tmp_path / 'settings.json')
+    canvas = make_canvas()
+
+    class _TreeStub:
+        def __init__(self):
+            self.deleted = []
+            self.selected = []
+
+        def add_item(self, *_a, **_kw):
+            pass
+
+        def delete_item(self, item):
+            self.deleted.append(item.uid)
+
+        def update_item(self, *_a, **_kw):
+            pass
+
+        def select_item(self, item):
+            self.selected.append(None if item is None else item.uid)
+
+    class _BtnStub:
+        def __init__(self):
+            self.states = []
+            self.disabled = False
+
+        def set_state(self, state):
+            self.states.append(state)
+
+    ht = _TreeStub()
+    auto_btn = _BtnStub()
+    snap_btn = _BtnStub()
+    gui = make_headless_plot_gui(
+        graph_type=None,
+        history_size=5,
+        file_template='{name}',
+        settings_store=store,
+        ui_elements={
+            'plot_canvas': canvas,
+            'history_table': ht,
+            'auto_capture_button': auto_btn,
+            'snap_button': snap_btn,
+        },
+    )
+    gui.action_set_graph_type(GraphType.LINE)
+    for idx in range(4):
+        d = gui._state.add_loaded(f's{idx}.json', make_spectrum({500: 10.0 + idx}, name=f's{idx}'))
+        gui._apply_state_change(d, 'load')
+    oldest_uid = gui._state.history[0].uid
+    second_uid = gui._state.history[1].uid
+    gui._state.set_locked([oldest_uid, second_uid], mode='unset')
+
+    # 1. Cancel dialog does not mutate state or touch disk
+    seen_calls = []
+
+    def _cancel_dialog(parent, current, *, settings_path=None):
+        seen_calls.append((parent, current, settings_path))
+
+    monkeypatch.setattr('tobes_ui.new_plot.show_app_options_dialog', _cancel_dialog)
+    gui._action_app_options()
+    assert seen_calls[0] == (
+        gui._root,
+        AppSettings(history_size=5, file_template='{name}', export_dpi=300, auto_capture=True),
+        store.path,
+    )
+    assert gui._state.history_size == 5
+    assert not store.path.exists()
+
+    # 2. Confirm smaller history_size + new template/DPI/auto_capture via dialog
+    updated = AppSettings(
+        history_size=2,
+        file_template='{name}-{graph_type}',
+        export_dpi=450,
+        auto_capture=False,
+    )
+    monkeypatch.setattr('tobes_ui.new_plot.show_app_options_dialog', lambda *_a, **_kw: updated)
+    gui._action_app_options()
+
+    assert gui._state.history_size == 2
+    assert len(gui._state.history) == 2
+    assert ht.deleted == [oldest_uid, second_uid]
+    assert gui._file_template == '{name}-{graph_type}'
+    assert gui._io.file_template == '{name}-{graph_type}'
+    assert gui._io.dpi == 450
+    assert gui._state.auto_capture is False
+    assert auto_btn.states[-1] is False and snap_btn.disabled is False
+    assert store.load() == updated
+
+
+def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, tmp_path):
+    store = AppSettingsStore(tmp_path / 'settings.json')
+    persisted = AppSettings(
+        history_size=12,
+        file_template='{name}-{timestamp}',
+        export_dpi=150,
+        auto_capture=False,
+    )
+    store.save(persisted)
+
+    class _DummyGraph:
+        OPTION_PANELS = ()
+        ZOOMABLE = False
+
+        def __init__(self, **_kw):
+            pass
+
+        def update(self, **_kw):
+            pass
+
+        def redraw(self):
+            pass
+
+        def destroy(self):
+            pass
+
+    def _fake_setup_ui(self):
+        self._ui_elements.plot_canvas = SimpleNamespace()
+
+    monkeypatch.setattr(PlotGUI, '_pre_setup_ui', lambda _self: None)
+    monkeypatch.setattr(PlotGUI, '_setup_ui', _fake_setup_ui)
+    monkeypatch.setattr('tobes_ui.new_plot.graph_class_for_type', lambda _t: _DummyGraph)
+
+    # Without explicit CLI overrides, PlotGUI uses persisted AppSettings
+    gui = PlotGUI(
+        HeadlessRoot(),
+        spectrometer=None,
+        refresh_type=RefreshType.DISABLED,
+        graph_type=GraphType.LINE,
+        settings_store=store,
+    )
+    try:
+        assert gui._state.history_size == 12
+        assert gui._state.auto_capture is False
+        assert gui._file_template == '{name}-{timestamp}'
+        assert gui._io.file_template == '{name}-{timestamp}'
+        assert gui._io.dpi == 150
+    finally:
+        gui._on_close()
+
+    # Explicit CLI arguments override persisted history_size and file_template
+    gui_override = PlotGUI(
+        HeadlessRoot(),
+        spectrometer=None,
+        refresh_type=RefreshType.DISABLED,
+        graph_type=GraphType.LINE,
+        file_template='cli-{name}',
+        history_size=33,
+        settings_store=store,
+    )
+    try:
+        assert gui_override._state.history_size == 33
+        assert gui_override._file_template == 'cli-{name}'
+        assert gui_override._io.dpi == 150
+
+        # Failing store.save() still applies in-memory settings cleanly
+        statuses = []
+        monkeypatch.setattr(gui_override, '_update_status', statuses.append)
+        monkeypatch.setattr(
+            store, 'save', lambda _s: (_ for _ in ()).throw(OSError('disk full'))
+        )
+        gui_override.apply_app_settings(AppSettings(history_size=20, export_dpi=200))
+        assert gui_override._state.history_size == 20
+        assert gui_override._io.dpi == 200
+        assert any('Failed to save application options' in msg for msg in statuses)
+    finally:
+        gui_override._on_close()

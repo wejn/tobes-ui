@@ -606,6 +606,7 @@ def test_plot_gui_action_specs_dispatch_to_expected_handlers(monkeypatch):
         lambda relative=None, absolute=None: calls.append(('move', relative, absolute)),
     )
     monkeypatch.setattr(gui, 'action_delete', lambda uids: calls.append(('delete', uids)))
+    monkeypatch.setattr(gui, '_action_app_options', lambda: calls.append(('app_options',)))
     monkeypatch.setattr(gui, '_update_status', lambda msg: calls.append(('status', msg)))
 
     specs = {
@@ -648,7 +649,7 @@ def test_plot_gui_action_specs_dispatch_to_expected_handlers(monkeypatch):
         ('refresh', RefreshType.NONE),
         ('refresh', RefreshType.ONESHOT),
         ('graph_panel', True),
-        ('status', 'Application options not implemented yet.'),
+        ('app_options',),
         ('quit',),
         ('live',),
         ('move', None, 0),

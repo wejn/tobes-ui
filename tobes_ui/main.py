@@ -17,6 +17,7 @@ import tkinter as tk
 import matplotlib
 from matplotlib.backend_tools import default_toolbar_tools
 
+from tobes_ui.app_settings import DEFAULT_FILE_TEMPLATE, DEFAULT_HISTORY_SIZE
 from tobes_ui.loader import Loader
 import tobes_ui.loaders
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER
@@ -137,11 +138,11 @@ def parse_args():
         help="Start without refresh"
     )
 
-    default_template = 'spectrum-{timestamp_full}{graph_type}'
+    default_template = DEFAULT_FILE_TEMPLATE
     template_with_name = '{name}-{timestamp_full}{graph_type}'
     parser.add_argument(
         '-f', '--file_template',
-        default=default_template,
+        default=None,
         help=f"File template (without .ext) for data export (default: '{default_template}')," +
             f" '{template_with_name}' might be also useful"
     )
@@ -163,9 +164,9 @@ def parse_args():
     parser.add_argument(
         '-s', '--history-size',
         type=int,
-        default=50,
+        default=None,
         dest='history_size',
-        help='Size of the measurement history (default: 50)'
+        help=f'Size of the measurement history (default: {DEFAULT_HISTORY_SIZE})'
     )
 
     def log_level(value):
@@ -399,8 +400,16 @@ def main():  # pylint: disable=too-many-locals
                     refresh_func=meter.stream_data if meter else None,
                     graph_type=GraphType.LINE if argv.quick_graph else argv.graph_type,
                     refresh_type=refresh,
-                    file_template=argv.file_template,
-                    history_size=argv.history_size)
+                    file_template=(
+                        DEFAULT_FILE_TEMPLATE
+                        if argv.file_template is None
+                        else argv.file_template
+                    ),
+                    history_size=(
+                        DEFAULT_HISTORY_SIZE
+                        if argv.history_size is None
+                        else argv.history_size
+                    ))
             app.start_plot()
         case ToolMode.WLC:
             if meter is None:

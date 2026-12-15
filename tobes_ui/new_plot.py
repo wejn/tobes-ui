@@ -14,6 +14,12 @@ import matplotlib
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
+from tobes_ui.app_options_dialog import show_app_options_dialog
+from tobes_ui.app_settings import (
+    AppSettings,
+    AppSettingsStore,
+    DEFAULT_FILE_TEMPLATE,
+)
 from tobes_ui.controls.capture import CaptureControl
 from tobes_ui.controls.integration import IntegrationControl
 from tobes_ui.controls.sampling import SamplingControl
@@ -40,7 +46,7 @@ from tobes_ui.ui_elements import (
 from tobes_ui.wrap_frame import WrapFrame
 
 
-class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
+class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-many-public-methods
     """New plot GUI."""
 
     CURSOR_COALESCE_MS = 16
@@ -56,7 +62,9 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         graph_type=GraphType.SPECTRUM,
         refresh_type=RefreshType.DISABLED,
         file_template=None,
-        history_size=50,
+        history_size=None,
+        *,
+        settings_store: AppSettingsStore | None = None,
     ):
         if not initial_data:
             initial_data = {}
@@ -70,7 +78,22 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
 
         super().__init__(root, spectrometer, "Plot window", refresh_type=initial_refresh)
 
-        self._state = PlotState(history_size=history_size, auto_capture=True)
+        self._settings_store = (
+            AppSettingsStore() if settings_store is None else settings_store
+        )
+        loaded = self._settings_store.load()
+        self._settings = AppSettings(
+            history_size=loaded.history_size if history_size is None else history_size,
+            file_template=(
+                loaded.file_template if file_template is None else file_template
+            ),
+            export_dpi=loaded.export_dpi,
+            auto_capture=loaded.auto_capture,
+        )
+        self._state = PlotState(
+            history_size=self._settings.history_size,
+            auto_capture=self._settings.auto_capture,
+        )
         self._graph_type: GraphType | None = None  # current GraphType in use
         self._graph = None  # current tobes_ui.graphs.Graph in use
         self._graph_options = None  # current tobes_ui.graph_options.GraphOptionsPanel in use
@@ -79,8 +102,11 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
                 'xlim': self._xlim,
                 'ylim': self._ylim,
         }
-        self._file_template = file_template
-        self._io = SpectrumIO(file_template=file_template)
+        self._file_template = self._settings.file_template
+        self._io = SpectrumIO(
+            file_template=self._file_template,
+            dpi=self._settings.export_dpi,
+        )
         self._capture_flags: dict[str, bool] = {}
         self._pending_motion_event = None
         self._motion_after_id = None
@@ -112,10 +138,52 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
 
         self._start_loop()
 
+    def _current_app_settings(self) -> AppSettings:
+        return AppSettings(
+            history_size=self._state.history_size,
+            file_template=(
+                self._file_template
+                if self._file_template is not None
+                else DEFAULT_FILE_TEMPLATE
+            ),
+            export_dpi=self._io.dpi,
+            auto_capture=self._state.auto_capture,
+        )
+
+    def apply_app_settings(
+        self, settings: AppSettings, *, persist: bool = True
+    ) -> None:
+        """Apply updated AppSettings to live state/IO/toolbar and persist them."""
+        if settings.history_size != self._state.history_size:
+            delta = self._state.set_history_size(settings.history_size)
+            self._apply_state_change(delta, 'history size')
+
+        self._file_template = settings.file_template
+        self._io.file_template = settings.file_template
+        self._io.dpi = settings.export_dpi
+        self.action_auto_capture_into_history(settings.auto_capture)
+        if 'auto_capture_button' in self._ui_elements:
+            self._ui_elements.auto_capture_button.set_state(settings.auto_capture)
+        self._settings = settings
+
+        if persist:
+            try:
+                self._settings_store.save(settings)
+            except OSError as exc:
+                LOGGER.warning("Failed to save application options: %s", exc)
+                self._update_status(f'Failed to save application options: {exc}')
+            else:
+                self._update_status('Application options saved.')
+
     def _action_app_options(self):
-        """Placeholder handler for application options action."""
-        LOGGER.debug("Application options not implemented yet")
-        self._update_status('Application options not implemented yet.')
+        """Open the Application Options dialog and apply/persist confirmed changes."""
+        updated = show_app_options_dialog(
+            self._root,
+            self._current_app_settings(),
+            settings_path=self._settings_store.path,
+        )
+        if updated is not None:
+            self.apply_app_settings(updated)
 
     def _pre_setup_ui(self):
         super()._pre_setup_ui()

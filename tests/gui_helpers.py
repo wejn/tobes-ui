@@ -2,12 +2,31 @@
 
 import threading
 
+from tobes_ui.app_settings import AppSettings
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.new_plot import PlotGUI
 from tobes_ui.plot_state import PlotState
 from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.types import GraphType, RefreshType
+
+
+class _MemorySettingsStore:
+    """In-memory settings store preventing headless tests from touching user config files."""
+
+    def __init__(self, initial: AppSettings | None = None):
+        self.path = None
+        self.saved: list[AppSettings] = []
+        self._current = AppSettings() if initial is None else initial
+
+    def load(self) -> AppSettings:
+        """Return currently held in-memory settings."""
+        return self._current
+
+    def save(self, settings: AppSettings) -> None:
+        """Store updated settings in memory."""
+        self._current = settings
+        self.saved.append(settings)
 
 
 class HeadlessRoot:  # pylint: disable=too-many-instance-attributes
@@ -106,6 +125,7 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-acce
     auto_capture: bool = True,
     file_template: str | None = None,
     io: SpectrumIO | None = None,  # pylint: disable=invalid-name
+    settings_store=None,
     ui_elements: dict | None = None,
 ) -> PlotGUI:
     """Create a headless ``PlotGUI`` without Tk widgets or background threads.
@@ -126,6 +146,13 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-acce
     if refresh_type is not None:
         gui._refresh_type = refresh_type
 
+    gui._settings_store = (
+        _MemorySettingsStore() if settings_store is None else settings_store
+    )
+    gui._settings = AppSettings(
+        history_size=history_size,
+        auto_capture=auto_capture,
+    )
     gui._state = PlotState(history_size=history_size, auto_capture=auto_capture)
     gui._graph_type = graph_type
     gui._graph = graph
