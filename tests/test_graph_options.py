@@ -12,12 +12,7 @@ from tobes_ui.controls.axis_control import AxisControl
 from tobes_ui.controls.display import DisplayControl
 from tobes_ui.graph_options import GraphOptionsPanel, GraphOptionsStore, OptionSpec
 from tobes_ui.graphs import (
-    GraphCIE1931,
-    GraphLine,
-    GraphSpectrum,
-    GraphTM3018,
-    OptionApplyResult,
-    XYGraph,
+    GraphCIE1931, GraphLine, GraphSpectrum, GraphTM3018, OptionApplyResult, XYGraph,
 )
 from tobes_ui.spectrometer import ExposureMode, ExposureStatus, Spectrum
 from tobes_ui.types import GraphType
@@ -607,7 +602,10 @@ def test_locus_graph_class_attributes():
 
 def test_graph_line_class_attributes():
     assert GraphLine.ZOOMABLE is True
-    assert len(GraphLine.OPTION_PANELS) == 3
+    assert len(GraphLine.OPTION_PANELS) == 4
+    y_spec = next(s for s in GraphLine.OPTION_PANELS if s.key == 'y_axis')
+    assert y_spec.kwargs['show_log'] is True
+    assert 'scale' in y_spec.managed_keys
     disp = next(s for s in GraphLine.OPTION_PANELS if s.key == 'display')
     assert disp.control_cls is DisplayControl
     assert disp.kwargs == {'show_shadows_toggle': True}
@@ -616,6 +614,17 @@ def test_graph_line_class_attributes():
     assert GraphLine.default_options()['display'] == {
         'raw_data': False,
         'show_shadows': False,
+    }
+    ovl = next(s for s in GraphLine.OPTION_PANELS if s.key == 'overlays')
+    assert ovl.shared is True
+    assert ovl.managed_keys == frozenset(
+        {'spectrum_bands', 'photopic', 'scotopic', 'melanopic'}
+    )
+    assert GraphLine.default_options()['overlays'] == {
+        'spectrum_bands': False,
+        'photopic': False,
+        'scotopic': False,
+        'melanopic': False,
     }
 
 

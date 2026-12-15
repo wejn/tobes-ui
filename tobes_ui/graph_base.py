@@ -11,7 +11,9 @@ import numpy as np
 
 from .controls.axis_control import AxisControl
 from .controls.display import DisplayControl
+from .controls.overlays import OverlaysControl
 from .graph_options import OptionSpec
+from .reference_overlays import ReferenceOverlayLayer
 from .spectrometer import SpectrumSeries
 
 
@@ -383,11 +385,37 @@ def build_display_option_spec(
     )
 
 
+def build_overlays_option_spec(*, show_bands_toggle: bool = True) -> OptionSpec:
+    """Build a shared OverlaysControl OptionSpec with scoped managed_keys."""
+    kwargs: dict[str, bool] = {}
+    managed = {'photopic', 'scotopic', 'melanopic'}
+    default = {
+        'photopic': False,
+        'scotopic': False,
+        'melanopic': False,
+    }
+    if show_bands_toggle:
+        managed.add('spectrum_bands')
+        default['spectrum_bands'] = False
+    else:
+        kwargs['show_bands_toggle'] = False
+    return OptionSpec(
+        key='overlays',
+        control_cls=OverlaysControl,
+        title='Overlays',
+        kwargs=kwargs,
+        shared=True,
+        managed_keys=frozenset(managed),
+        default=default,
+    )
+
+
 class XYGraph(Graph, ABC):
     """Base class for wavelength vs. intensity X/Y spectral graphs."""
 
     ZOOMABLE = True
     SUPPORTS_LOG_Y: bool = False
+    SUPPORTS_SPECTRUM_BANDS: bool = True
     Y_MARGIN = 1.05  # 5% margin past Y extremes
     DEFAULT_XLIM = (380, 780)
     DEFAULT_YLIM = (0.0, 1020.0)
@@ -414,17 +442,19 @@ class XYGraph(Graph, ABC):
         ),
         build_y_axis_option_spec(show_log=False),
         build_display_option_spec(),
+        build_overlays_option_spec(),
     )
 
     @classmethod
-    def make_option_panels(
+    def make_option_panels(  # pylint: disable=too-many-arguments
         cls,
         *extra_specs: OptionSpec,
         show_log_y: bool = False,
         show_legend_toggle: bool = False,
         show_shadows_toggle: bool = False,
+        show_bands_toggle: bool = True,
     ) -> tuple[OptionSpec, ...]:
-        """Return (x_axis, y_axis, display, *extra_specs) OptionSpecs."""
+        """Return (x_axis, y_axis, display, overlays, *extra_specs) OptionSpecs."""
         return (
             cls.OPTION_PANELS[0],
             build_y_axis_option_spec(show_log=show_log_y),
@@ -432,6 +462,7 @@ class XYGraph(Graph, ABC):
                 show_legend_toggle=show_legend_toggle,
                 show_shadows_toggle=show_shadows_toggle,
             ),
+            build_overlays_option_spec(show_bands_toggle=show_bands_toggle),
             *extra_specs,
         )
 
@@ -445,6 +476,8 @@ class XYGraph(Graph, ABC):
         self._axis.grid(True, alpha=0.3)
         self._axis.set_aspect('auto')
         self._cursor = _XYCursor(self._axis)
+        self._overlay_layer = ReferenceOverlayLayer(self._axis)
+        self._sync_reference_overlays()
 
     @property
     def _use_raw(self) -> bool:
@@ -621,6 +654,18 @@ class XYGraph(Graph, ABC):
         self._apply_x_limit()
         self._apply_y_limit()
 
+    def _sync_reference_overlays(self) -> bool:
+        """Synchronize artist-managed reference spectrum/photosensitivity overlays."""
+        opts = self._options.get('overlays', {})
+        return self._overlay_layer.sync(
+            spectrum_bands=(
+                self.SUPPORTS_SPECTRUM_BANDS and bool(opts.get('spectrum_bands'))
+            ),
+            photopic=bool(opts.get('photopic')),
+            scotopic=bool(opts.get('scotopic')),
+            melanopic=bool(opts.get('melanopic')),
+        )
+
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
         """Apply updated options; fast-path X/Y limits or re-render on display changes."""
         prev_raw = self._use_raw
@@ -636,9 +681,12 @@ class XYGraph(Graph, ABC):
         if key == 'display' and self._use_raw != prev_raw:
             self._reupdate_from_last_data()
             return OptionApplyResult(redraw=True, xlim_changed=True)
+        if key == 'overlays':
+            return OptionApplyResult(redraw=self._sync_reference_overlays())
         return OptionApplyResult()
 
     def destroy(self):
-        """Remove cursor artists and destroy XY graph."""
+        """Remove overlay/cursor artists and destroy XY graph."""
+        self._overlay_layer.clear()
         self._cursor.destroy()
         super().destroy()

@@ -186,6 +186,9 @@ class GraphLine(XYGraph):
 class GraphSpectrum(XYGraph):
     """Spectrum graph, the pretty rainbow."""
 
+    SUPPORTS_SPECTRUM_BANDS = False
+    OPTION_PANELS = XYGraph.make_option_panels(show_bands_toggle=False)
+
     def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
         super().__init__(canvas, spectrum, additional_items, options=options)
 

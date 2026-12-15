@@ -12,6 +12,7 @@ from tobes_ui.controls.capture import CaptureControl
 from tobes_ui.controls.common import ControlPanel
 from tobes_ui.controls.display import DisplayControl
 from tobes_ui.controls.integration import IntegrationControl
+from tobes_ui.controls.overlays import OverlaysControl
 from tobes_ui.controls.peak_detection import PeakDetectionControl
 from tobes_ui.controls.reference_match import ReferenceMatchControl
 from tobes_ui.controls.reference_scale import ReferenceScaleControl
@@ -50,6 +51,8 @@ ALL_CONTROL_PANELS = [
     (DisplayControl, {'show_raw_data_toggle': False, 'show_shadows_toggle': True}),
     (IntegrationControl, {}),
     (IntegrationControl, {'exposure_limits': (0.1, 5000.0)}),
+    (OverlaysControl, {}),
+    (OverlaysControl, {'show_bands_toggle': False}),
     (PeakDetectionControl, {}),
     (ReferenceMatchControl, {}),
     (ReferenceScaleControl, {}),
@@ -630,3 +633,56 @@ def test_axis_control_show_log_emits_scale_and_preserves_non_log_default(tk_root
     assert x_ctrl._log_scale is None
     assert 'scale' not in x_ctrl.controls_state
     x_ctrl.destroy()
+
+
+def test_overlays_control_toggles_and_show_bands_flag(tk_root):
+    events = []
+    ctrl = OverlaysControl(
+        tk_root,
+        data={
+            'spectrum_bands': True,
+            'photopic': False,
+            'scotopic': True,
+            'melanopic': False,
+        },
+        on_change=lambda data: events.append(dict(data)),
+    )
+    assert not events
+    assert ctrl.controls_state == {
+        'spectrum_bands': True,
+        'photopic': False,
+        'scotopic': True,
+        'melanopic': False,
+    }
+    ctrl._vars['photopic'].set(True)
+    ctrl._change_cb()
+    assert events == [{
+        'spectrum_bands': True,
+        'photopic': True,
+        'scotopic': True,
+        'melanopic': False,
+    }]
+    ctrl.destroy()
+
+    no_bands_events = []
+    ctrl_no_bands = OverlaysControl(
+        tk_root,
+        show_bands_toggle=False,
+        data={'spectrum_bands': True, 'photopic': True, 'scotopic': False, 'melanopic': False},
+        on_change=lambda data: no_bands_events.append(dict(data)),
+    )
+    assert not no_bands_events
+    assert 'spectrum_bands' not in ctrl_no_bands._vars
+    assert ctrl_no_bands.controls_state == {
+        'photopic': True,
+        'scotopic': False,
+        'melanopic': False,
+    }
+    ctrl_no_bands._vars['melanopic'].set(True)
+    ctrl_no_bands._change_cb()
+    assert no_bands_events == [{
+        'photopic': True,
+        'scotopic': False,
+        'melanopic': True,
+    }]
+    ctrl_no_bands.destroy()
