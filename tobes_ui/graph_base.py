@@ -1,0 +1,303 @@
+"""Base classes and shared utilities for spectral and colorimetry graphs."""
+
+from abc import ABC, abstractmethod
+from collections.abc import Mapping
+import copy
+from dataclasses import dataclass
+
+from .controls.axis_control import AxisControl
+from .controls.display import DisplayControl
+from .graph_options import OptionSpec
+
+
+@dataclass(frozen=True)
+class OptionApplyResult:
+    """Structured result returned by Graph.apply_options describing UI side effects."""
+
+    redraw: bool = False
+    xlim_changed: bool = False
+    reset_zoom: bool = False
+
+
+def extract_spectrum(item):
+    """Return the underlying Spectrum from a CapturedSpectrum or raw Spectrum."""
+    return getattr(item, 'spectrum', item)
+
+
+def item_key(item):
+    """Return a stable key for a CapturedSpectrum or raw Spectrum."""
+    return item.uid if hasattr(item, 'uid') else ('raw', id(item))
+
+
+def _spectrum_bounds(spectrum, *, raw: bool = False):
+    """Return cached SpectrumBounds for spectrum, or None if empty."""
+    if spectrum is None:
+        return None
+    return spectrum.bounds(raw=raw)
+
+
+class Graph(ABC):  # pylint: disable=too-many-instance-attributes
+    """Common ancestor for graphs."""
+
+    OPTION_PANELS: tuple[OptionSpec, ...] = ()
+    ZOOMABLE: bool = False
+
+    def __init__(  # pylint: disable=unused-argument
+        self, canvas, spectrum=None, additional_items=None, options=None
+    ):
+        self._canvas = canvas
+        self._fig = canvas.figure
+        self._axis = self._fig.axes[0]
+        self._xlim = None  # Default (boom)
+        self._ylim = None  # Default (boom)
+        self._last_data = (None, [])
+        self._current_item = None
+        self._reference = None
+        self._options = self._init_options(options)
+
+    @classmethod
+    def default_options(cls) -> dict[str, dict]:
+        """Return deep-copied default options for all declared OPTION_PANELS."""
+        return {spec.key: spec.default_data for spec in cls.OPTION_PANELS}
+
+    def _init_options(self, options: Mapping[str, dict] | None) -> dict[str, dict]:
+        resolved = self.default_options()
+        if options is not None:
+            for key, value in options.items():
+                resolved[key] = copy.deepcopy(dict(value))
+        return resolved
+
+    def _primary_key(self, spectrum):
+        """Return pool key for current item or raw primary spectrum."""
+        if self._current_item is not None:
+            return item_key(self._current_item)
+        return ('raw', id(spectrum))
+
+    def update(
+        self,
+        spectrum,
+        additional_items=None,
+        *,
+        current_item=None,
+        reference=None,
+    ):
+        """Cache latest data and update the graph without redrawing."""
+        if current_item is None and hasattr(spectrum, 'uid'):
+            current_item = spectrum
+            spectrum = spectrum.spectrum
+        items = list(additional_items) if additional_items else []
+        self._last_data = (spectrum, items)
+        self._current_item = current_item
+        self._reference = reference
+        if spectrum is None:
+            self._clear()
+        else:
+            self._update(spectrum, items)
+
+    @abstractmethod
+    def _clear(self):
+        """Reset data-dependent artists to the empty (no-spectrum) state."""
+
+    @abstractmethod
+    def _update(self, spectrum, additional_items):
+        """Update the graph artists for a non-None spectrum and additional items."""
+
+    def apply_options(self, key: str, options: dict) -> OptionApplyResult:
+        """Store updated option values for key and describe required UI updates."""
+        self._options[key] = copy.deepcopy(dict(options))
+        return OptionApplyResult()
+
+    def redraw(self):
+        """Redraw the graph."""
+        if self._canvas is not None:
+            self._canvas.draw_idle()
+
+    def destroy(self):
+        """Clean-up on the way out."""
+        for extra_ax in list(self._fig.axes[1:]):
+            extra_ax.remove()
+        self._axis.clear()
+        self._axis.set_aspect('auto')
+
+    @property
+    def zoomable(self):
+        """Is the graph zoomable?"""
+        return self.ZOOMABLE
+
+    @property
+    def xlim(self):
+        """Intended X axis limits (min, max)."""
+        if self._xlim is None:
+            raise RuntimeError("BUG: self._xlim not set")
+        return self._xlim
+
+    @property
+    def ylim(self):
+        """Intended Y axis limits (min, max)."""
+        if self._ylim is None:
+            raise RuntimeError("BUG: self._ylim not set")
+        return self._ylim
+
+
+class XYGraph(Graph, ABC):
+    """Base class for wavelength vs. intensity X/Y spectral graphs."""
+
+    ZOOMABLE = True
+    Y_MARGIN = 1.05  # 5% margin past Y extremes
+    DEFAULT_XLIM = (380, 780)
+    DEFAULT_YLIM = (0.0, 1020.0)
+    DEFAULT_YLABEL = 'Counts'
+    DEFAULT_TITLE = 'Spectral Data'
+
+    OPTION_PANELS = (
+        OptionSpec(
+            key='x_axis',
+            control_cls=AxisControl,
+            title='X-Axis',
+            kwargs={
+                'show_vis': True,
+                'allow_float': False,
+                'absolute_limits': (0, 10000),
+            },
+            lim_fetcher='xlim',
+            shared=True,
+            managed_keys=frozenset({'mode', 'min', 'max'}),
+            default={'mode': AxisControl.DEFAULT_MODE, 'min': 0, 'max': 10000},
+        ),
+        OptionSpec(
+            key='y_axis',
+            control_cls=AxisControl,
+            title='Y-Axis',
+            kwargs={
+                'absolute_limits': (-1e6, 1e9),
+                'spinbox_width': 7,
+            },
+            lim_fetcher='ylim',
+            shared=True,
+            managed_keys=frozenset({'mode', 'min', 'max'}),
+            default={'mode': AxisControl.DEFAULT_MODE, 'min': 0.0, 'max': 65535.0},
+        ),
+        OptionSpec(
+            key='display',
+            control_cls=DisplayControl,
+            title='Display',
+            shared=True,
+            managed_keys=frozenset({'raw_data'}),
+            default={'raw_data': False},
+        ),
+    )
+
+    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
+        super().__init__(canvas, spectrum, additional_items, options=options)
+        self._xlim = self.DEFAULT_XLIM
+        self._ylim = self.DEFAULT_YLIM
+        self._axis.set_xlabel('Wavelength $\\lambda$ (nm)')
+        self._axis.set_ylabel(self.DEFAULT_YLABEL)
+        self._axis.set_title(self.DEFAULT_TITLE)
+        self._axis.grid(True, alpha=0.3)
+        self._axis.set_aspect('auto')
+
+    @property
+    def _use_raw(self) -> bool:
+        """Whether this graph should render raw (uninterpolated) spectrum data."""
+        return bool(self._options.get('display', {}).get('raw_data', False))
+
+    def _reset_xy_state(self):
+        """Restore default labels and recompute/apply axis limits."""
+        self._axis.set_ylabel(self.DEFAULT_YLABEL)
+        self._axis.set_title(self.DEFAULT_TITLE)
+        self._compute_axis_limits()
+        self._apply_limits()
+
+    def _reupdate_from_last_data(self):
+        """Refresh artists from cached _last_data."""
+        spectrum, additional_items = self._last_data
+        if spectrum is None:
+            self._clear()
+        else:
+            self._update(spectrum, additional_items)
+
+    def _compute_axis_limits(self):
+        """Compute intended X and Y axis limits from options and cached data."""
+        spectrum, additional_items = self._last_data
+        self._xlim = self._resolve_limit(
+            self._options.get('x_axis', {}), 'x', spectrum, additional_items
+        )
+        self._ylim = self._resolve_limit(
+            self._options.get('y_axis', {}), 'y', spectrum, additional_items
+        )
+
+    def _limit_bounds(self, mode, spectrum, additional_items):
+        """Return SpectrumBounds list used for automatic/global limit calculation."""
+        if mode == 'global':
+            spectra = [spectrum, *(extract_spectrum(item) for item in additional_items)]
+        else:
+            spectra = [spectrum]
+        raw = self._use_raw
+        return [b for s in spectra if (b := _spectrum_bounds(s, raw=raw)) is not None]
+
+    def _resolve_limit(self, opt, axis, spectrum, additional_items):
+        """Resolve (min, max) for 'x' or 'y' from option dict and spectra."""
+        default_lim = self.DEFAULT_XLIM if axis == 'x' else self.DEFAULT_YLIM
+        mode = opt.get('mode', 'auto')
+
+        if mode == 'fixed':
+            lo, hi = opt.get('min'), opt.get('max')
+            if lo is not None and hi is not None and lo < hi:
+                return (lo, hi)
+            return default_lim
+
+        if mode == 'vis' and axis == 'x':
+            return AxisControl.VISIBLE_SPECTRUM
+
+        bounds = self._limit_bounds(mode, spectrum, additional_items)
+        if not bounds:
+            return default_lim
+
+        if axis == 'x':
+            lo = min(b.x_min for b in bounds)
+            hi = max(b.x_max for b in bounds)
+            return (lo, hi) if lo < hi else (lo - 1, hi + 1)
+
+        return self._y_limits_from_bounds(bounds)
+
+    @classmethod
+    def _y_limits_from_bounds(cls, bounds):
+        """Compute (min, max) Y limits from a non-empty list of SpectrumBounds."""
+        lo = min(b.y_min for b in bounds)
+        hi = max(b.y_max for b in bounds)
+        if lo >= 0:
+            return (0.0, hi * cls.Y_MARGIN) if hi > 0 else (0.0, 1.0)
+        if hi <= 0:
+            return (lo * cls.Y_MARGIN, 0.0)
+        return (lo * cls.Y_MARGIN, hi * cls.Y_MARGIN)
+
+    def _apply_x_limit(self):
+        """Apply current X limits to the matplotlib axis."""
+        self._axis.set_xlim(*self._xlim)
+
+    def _apply_y_limit(self):
+        """Apply current Y limits to the matplotlib axis."""
+        self._axis.set_ylim(*self._ylim)
+
+    def _apply_limits(self):
+        """Apply current X and Y limits to the matplotlib axis."""
+        self._apply_x_limit()
+        self._apply_y_limit()
+
+    def apply_options(self, key: str, options: dict) -> OptionApplyResult:
+        """Apply updated options; fast-path X/Y limits or re-render on display changes."""
+        prev_raw = self._use_raw
+        super().apply_options(key, options)
+        if key == 'x_axis':
+            self._compute_axis_limits()
+            self._apply_x_limit()
+            return OptionApplyResult(redraw=True, xlim_changed=True, reset_zoom=True)
+        if key == 'y_axis':
+            self._compute_axis_limits()
+            self._apply_y_limit()
+            return OptionApplyResult(redraw=True)
+        if key == 'display' and self._use_raw != prev_raw:
+            self._reupdate_from_last_data()
+            return OptionApplyResult(redraw=True, xlim_changed=True)
+        return OptionApplyResult()

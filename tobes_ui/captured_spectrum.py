@@ -21,6 +21,7 @@ class CapturedSpectrum:
     dirty: bool = False  # has unsaved changes to the spectrum (e.g. name change)
     visible: bool = False  # visible on a graph
     locked: bool = False  # locked in history (not auto-deleted)
+    reference: bool = False  # designated as reference spectrum
     uid: int = field(default_factory=_next_uid, init=False)
 
     @property

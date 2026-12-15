@@ -1,0 +1,159 @@
+"""Headless unit tests for pure-NumPy reference scaling helpers."""
+
+import numpy as np
+import pytest
+
+from tobes_ui.reference_scaling import (
+    build_scaled_series,
+    eval_at_wavelength,
+    scale_series_against_reference,
+)
+from tobes_ui.spectrometer import SpectrumSeries
+
+# pylint: disable=missing-function-docstring
+
+
+def _series(wls, vals) -> SpectrumSeries:
+    return build_scaled_series(np.asarray(wls, dtype=float), np.asarray(vals, dtype=float))
+
+
+def test_eval_at_wavelength_handles_bounds_interpolation_and_empty():
+    empty = _series([], [])
+    assert empty.empty
+    assert eval_at_wavelength(empty, 550.0) is None
+
+    s = _series([400.0, 500.0, 600.0], [10.0, 30.0, 50.0])
+    assert eval_at_wavelength(s, 399.9) is None
+    assert eval_at_wavelength(s, 600.1) is None
+    assert eval_at_wavelength(s, float('nan')) is None
+    assert eval_at_wavelength(s, 400.0) == pytest.approx(10.0)
+    assert eval_at_wavelength(s, 450.0) == pytest.approx(20.0)
+    assert eval_at_wavelength(s, 600.0) == pytest.approx(50.0)
+
+
+def test_build_scaled_series_readonly_and_finite_only_bounds():
+    s = build_scaled_series(
+        np.array([400.0, 450.0, 500.0, 550.0]),
+        np.array([np.nan, -5.0, np.nan, 25.0]),
+    )
+    assert s.wavelengths.flags.writeable is False
+    assert s.values.flags.writeable is False
+    assert np.isnan(s.values[0]) and np.isnan(s.values[2])
+    assert s.bounds is not None
+    assert s.bounds.x_min == 450.0
+    assert s.bounds.x_max == 550.0
+    assert s.bounds.y_min == -5.0
+    assert s.bounds.y_min_pos == 25.0
+    assert s.bounds.y_max == 25.0
+
+    all_nan = build_scaled_series(np.array([400.0, 500.0]), np.array([np.nan, np.inf]))
+    assert all_nan.empty
+    assert all_nan.bounds is None
+    assert all_nan.wavelengths.flags.writeable is False
+    assert all_nan.values.flags.writeable is False
+
+
+def test_scale_invalid_mode_and_inactive_cases():
+    s = _series([400.0, 500.0], [100.0, 200.0])
+    ref = _series([400.0, 500.0], [50.0, 100.0])
+    empty = _series([], [])
+
+    with pytest.raises(ValueError):
+        scale_series_against_reference(s, ref, mode='bogus')
+
+    assert scale_series_against_reference(s, ref, mode='none') == (s, False)
+    assert scale_series_against_reference(s, None, mode='ratio') == (s, False)
+    assert scale_series_against_reference(s, empty, mode='ratio') == (s, False)
+    assert scale_series_against_reference(empty, ref, mode='ratio') == (empty, False)
+
+
+def test_scale_ratio_same_grid_interpolated_masking_and_all_zero_ref():
+    # 1. Same grid + ref-vs-ref == 1.0 with zero masking
+    ref = _series([400.0, 500.0, 600.0, 700.0], [0.0, 1e-8, 100.0, 200.0])
+    target = _series([400.0, 500.0, 600.0, 700.0], [50.0, 50.0, 300.0, 100.0])
+
+    scaled, applied = scale_series_against_reference(target, ref, mode='ratio')
+    assert applied is True
+    # eps = max(1e-12, 1e-6 * 200) = 2e-4 -> 400 (0.0) and 500 (1e-8) are masked to NaN
+    assert np.isnan(scaled.values[0])
+    assert np.isnan(scaled.values[1])
+    assert scaled.values[2] == pytest.approx(3.0)
+    assert scaled.values[3] == pytest.approx(0.5)
+    assert scaled.bounds.x_min == 600.0
+    assert scaled.bounds.x_max == 700.0
+    assert scaled.bounds.y_min == pytest.approx(0.5)
+    assert scaled.bounds.y_max == pytest.approx(3.0)
+
+    ref_self, self_applied = scale_series_against_reference(ref, ref, mode='ratio')
+    assert self_applied is True
+    assert np.isnan(ref_self.values[0]) and np.isnan(ref_self.values[1])
+    assert ref_self.values[2] == pytest.approx(1.0)
+    assert ref_self.values[3] == pytest.approx(1.0)
+
+    # 2. Interpolated raw grid with out-of-ref edges masked
+    raw_ref = _series([450.0, 550.0, 650.0], [100.0, 200.0, 100.0])
+    raw_target = _series([400.0, 500.0, 600.0, 700.0], [80.0, 150.0, 300.0, 90.0])
+    raw_scaled, raw_applied = scale_series_against_reference(
+        raw_target, raw_ref, mode='ratio'
+    )
+    assert raw_applied is True
+    assert np.isnan(raw_scaled.values[0])
+    assert np.isnan(raw_scaled.values[3])
+    assert raw_scaled.values[1] == pytest.approx(1.0)  # 150 / interp(500)=150
+    assert raw_scaled.values[2] == pytest.approx(2.0)  # 300 / interp(600)=150
+
+    # 3. All-zero reference falls back cleanly with applied=False
+    zero_ref = _series([400.0, 500.0, 600.0], [0.0, 0.0, 0.0])
+    assert scale_series_against_reference(target, zero_ref, mode='ratio') == (target, False)
+
+
+def test_scale_match_exact_interpolated_out_of_range_and_unmatched():
+    ref = _series([450.0, 550.0, 650.0], [100.0, 200.0, 100.0])
+    target = _series([450.0, 550.0, 650.0], [50.0, 100.0, 80.0])
+
+    # None match_wavelength -> inactive
+    assert scale_series_against_reference(
+        target, ref, mode='match', match_wavelength=None
+    ) == (target, False)
+
+    # Out-of-range reference wavelength -> inactive fallback
+    assert scale_series_against_reference(
+        target, ref, mode='match', match_wavelength=700.0
+    ) == (target, False)
+
+    # Exact wavelength match (factor = 200 / 100 = 2.0)
+    matched, applied = scale_series_against_reference(
+        target, ref, mode='match', match_wavelength=550.0
+    )
+    assert applied is True
+    assert matched.values == pytest.approx([100.0, 200.0, 160.0])
+
+    # Interpolated wavelength match @ 500 nm: ref=150, target=75 -> factor=2.0
+    matched_interp, applied_interp = scale_series_against_reference(
+        target, ref, mode='match', match_wavelength=500.0
+    )
+    assert applied_interp is True
+    assert matched_interp.values == pytest.approx([100.0, 200.0, 160.0])
+
+    # Reference vs itself -> factor == 1.0
+    self_matched, self_applied = scale_series_against_reference(
+        ref, ref, mode='match', match_wavelength=550.0
+    )
+    assert self_applied is True
+    assert self_matched.values == pytest.approx(ref.values)
+
+    # Unmatched spectrum (out of range at lambda0) -> empty series with applied=True
+    narrow = _series([400.0, 500.0], [50.0, 100.0])
+    omitted, omitted_applied = scale_series_against_reference(
+        narrow, ref, mode='match', match_wavelength=550.0
+    )
+    assert omitted_applied is True
+    assert omitted.empty
+
+    # Zero-at-lambda0 spectrum -> empty series with applied=True
+    zero_at_550 = _series([450.0, 550.0, 650.0], [50.0, 0.0, 80.0])
+    omitted2, omitted2_applied = scale_series_against_reference(
+        zero_at_550, ref, mode='match', match_wavelength=550.0
+    )
+    assert omitted2_applied is True
+    assert omitted2.empty

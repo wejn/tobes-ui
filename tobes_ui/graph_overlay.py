@@ -1,0 +1,354 @@
+"""Overlay graph supporting multi-spectrum rendering and reference scaling."""
+
+from matplotlib.lines import Line2D
+
+from .artist_pool import ArtistPool, ColorAllocator
+from .controls.display import DisplayControl
+from .controls.reference_scale import ReferenceScaleControl
+from .graph_base import Graph, OptionApplyResult, XYGraph, extract_spectrum, item_key
+from .graph_options import OptionSpec
+from .reference_scaling import VALID_REFERENCE_MODES, scale_series_against_reference
+from .spectrometer import SpectrumSeries
+
+
+class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
+    """Overlay graph plotting multiple visible spectra with optional reference scaling."""
+
+    DEFAULT_TITLE = 'Overlay'
+    MAX_LEGEND_ITEMS = 10
+    MAX_LABEL_LEN = 32
+    OPTION_PANELS = (
+        XYGraph.OPTION_PANELS[0],
+        XYGraph.OPTION_PANELS[1],
+        OptionSpec(
+            key='display',
+            control_cls=DisplayControl,
+            title='Display',
+            kwargs={'show_legend_toggle': True},
+            shared=True,
+            managed_keys=frozenset({'raw_data', 'show_legend'}),
+            default={'raw_data': False, 'show_legend': True},
+        ),
+        OptionSpec(
+            key='reference_scale',
+            control_cls=ReferenceScaleControl,
+            title='Reference',
+            shared=True,
+            managed_keys=frozenset({'mode', 'wavelength'}),
+            default={'mode': 'none', 'wavelength': 550},
+        ),
+    )
+
+    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
+        super().__init__(canvas, spectrum, additional_items, options=options)
+        self._line_pool = ArtistPool()
+        self._color_allocator = ColorAllocator()
+        self._plotted_series: dict[object, SpectrumSeries] = {}
+        self._legend = None
+        self._legend_signature = None
+        self._ratio_guide = self._axis.axhline(
+            1.0, color='gray', linestyle=':', linewidth=1.0, alpha=0.6, zorder=1, visible=False
+        )
+        self._match_guide = self._axis.axvline(
+            550.0, color='gray', linestyle=':', linewidth=1.0, alpha=0.6, zorder=1, visible=False
+        )
+        self.update(spectrum, additional_items)
+
+    @property
+    def _show_legend(self) -> bool:
+        return bool(self._options.get('display', {}).get('show_legend', True))
+
+    @property
+    def _ref_mode(self) -> str:
+        mode = str(self._options.get('reference_scale', {}).get('mode', 'none'))
+        return mode if mode in VALID_REFERENCE_MODES else 'none'
+
+    @property
+    def _match_wavelength(self) -> float:
+        return float(self._options.get('reference_scale', {}).get('wavelength', 550))
+
+    @property
+    def _ref_option_sig(self) -> tuple[str, float | None]:
+        mode = self._ref_mode
+        return (mode, self._match_wavelength if mode == 'match' else None)
+
+    def _reset_overlay_artists(self):
+        self._line_pool.clear(remove_fn=self._remove_line)
+        self._plotted_series.clear()
+        if self._legend is not None:
+            self._legend.remove()
+            self._legend = None
+        self._legend_signature = None
+        self._ratio_guide.set_visible(False)
+        self._match_guide.set_visible(False)
+
+    def _clear(self):
+        """Clear overlay curves, legend, and reference guide lines."""
+        self._reset_overlay_artists()
+        self._reset_xy_state()
+
+    def destroy(self):
+        """Release pool resources and destroy the overlay graph."""
+        self._reset_overlay_artists()
+        super().destroy()
+
+    def _create_line(self, _key, payload):
+        slot, color = self._color_allocator.acquire()
+        line, = self._axis.plot([], [], color=color, linewidth=1.2)
+        return line, {
+            'color_slot': slot,
+            'color': color,
+            'item': payload['item'],
+            'spec': payload['spec'],
+            'ref_spec': payload['ref_spec'],
+            'scaling_applied': False,
+            'is_current': payload['is_current'],
+            'is_ref': payload['is_ref'],
+        }
+
+    def _remove_line(self, entry):
+        entry.artist.remove()
+        self._color_allocator.release(entry.meta['color_slot'])
+        self._plotted_series.pop(entry.key, None)
+
+    def _update_line_data(self, entry, payload):
+        spec = payload['spec']
+        scaled, applied = scale_series_against_reference(
+            spec.series(raw=payload['use_raw']),
+            payload['ref_series'],
+            mode=payload['ref_mode'],
+            match_wavelength=payload['match_wl'],
+        )
+        self._plotted_series[entry.key] = scaled
+        if scaled.empty:
+            entry.artist.set_data([], [])
+        else:
+            entry.artist.set_data(scaled.wavelengths, scaled.values)
+        entry.meta['item'] = payload['item']
+        entry.meta['spec'] = spec
+        entry.meta['ref_spec'] = payload['ref_spec']
+        entry.meta['scaling_applied'] = applied
+
+    @staticmethod
+    def _update_line_style(entry, payload):
+        is_current = payload['is_current']
+        is_ref = payload['is_ref']
+        if is_current and is_ref:
+            lw, alpha, ls, zorder = 2.4, 1.0, '--', 5
+        elif is_current:
+            lw, alpha, ls, zorder = 2.2, 1.0, '-', 5
+        elif is_ref:
+            lw, alpha, ls, zorder = 1.8, 0.95, '--', 4
+        else:
+            lw, alpha, ls, zorder = 1.2, 0.8, '-', 3
+        entry.artist.set_linewidth(lw)
+        entry.artist.set_alpha(alpha)
+        entry.artist.set_linestyle(ls)
+        entry.artist.set_zorder(zorder)
+        entry.meta['item'] = payload['item']
+        entry.meta['is_current'] = is_current
+        entry.meta['is_ref'] = is_ref
+
+    def _collect_visible_items(self, spectrum, additional_items, use_raw):
+        candidates = [(self._primary_key(spectrum), self._current_item, spectrum, True)]
+        for item in additional_items:
+            spec = extract_spectrum(item)
+            if spec is not None:
+                candidates.append((item_key(item), item, spec, False))
+
+        visible = []
+        seen = set()
+        for key, item, spec, is_current in candidates:
+            if key in seen:
+                continue
+            seen.add(key)
+            if not spec.series(raw=use_raw).empty:
+                visible.append((key, item, spec, is_current))
+        return visible
+
+    def _update(self, spectrum, additional_items, *, update_x_limit: bool = True):  # pylint: disable=arguments-differ,too-many-locals
+        """Update visible overlay lines, scaling guides, limits, and legend."""
+        use_raw = self._use_raw
+        visible_items = self._collect_visible_items(spectrum, additional_items, use_raw)
+        if not visible_items:
+            self._clear()
+            return
+
+        ref_item = self._reference
+        ref_key = item_key(ref_item) if ref_item is not None else None
+        ref_spec = extract_spectrum(ref_item) if ref_item is not None else None
+        ref_mode = self._ref_mode
+        match_wl = self._match_wavelength
+        ref_series = (
+            ref_spec.series(raw=use_raw)
+            if (ref_mode != 'none' and ref_spec is not None)
+            else None
+        )
+        ref_id = id(ref_spec) if ref_series is not None else None
+
+        entries = []
+        for key, item, spec, is_current in visible_items:
+            is_ref = ref_key is not None and key == ref_key
+            data_token = (
+                id(spec),
+                use_raw,
+                ref_mode,
+                ref_id,
+                match_wl if ref_mode == 'match' else None,
+            )
+            payload = {
+                'item': item,
+                'spec': spec,
+                'use_raw': use_raw,
+                'ref_spec': ref_spec,
+                'ref_series': ref_series,
+                'ref_mode': ref_mode,
+                'match_wl': match_wl,
+                'is_current': is_current,
+                'is_ref': is_ref,
+            }
+            entries.append((key, data_token, (is_current, is_ref), payload))
+
+        self._line_pool.sync(
+            entries,
+            create_fn=self._create_line,
+            update_data_fn=self._update_line_data,
+            update_style_fn=self._update_line_style,
+            remove_fn=self._remove_line,
+        )
+
+        scaling_active = any(e.meta.get('scaling_applied') for e in self._line_pool.values())
+        self._ratio_guide.set_visible(ref_mode == 'ratio' and scaling_active)
+        if ref_mode == 'match' and scaling_active:
+            self._match_guide.set_xdata([match_wl, match_wl])
+            self._match_guide.set_visible(True)
+        else:
+            self._match_guide.set_visible(False)
+
+        if ref_mode == 'ratio' and scaling_active:
+            ylabel = 'Relative intensity (ref = 1.0)'
+        elif ref_mode == 'match' and scaling_active and ref_spec is not None:
+            ylabel = f'{ref_spec.y_axis} (matched @ {match_wl:g} nm)'
+        elif ref_mode != 'none' and not scaling_active:
+            ylabel = f'{spectrum.y_axis} (no reference)'
+        else:
+            ylabel = spectrum.y_axis
+        self._axis.set_ylabel(ylabel)
+
+        n_curves = len(self._line_pool)
+        title = (
+            visible_items[0][2].graph_title()
+            if n_curves == 1
+            else f'{self.DEFAULT_TITLE} ({n_curves} spectra)'
+        )
+        self._axis.set_title(title)
+
+        self._compute_axis_limits()
+        if update_x_limit:
+            self._apply_limits()
+        else:
+            self._apply_y_limit()
+        self._sync_legend()
+
+    def _limit_bounds(self, mode, spectrum, additional_items):
+        """Resolve automatic/global limits over post-scaled plotted curves."""
+        return [s.bounds for s in self._plotted_series.values() if s.bounds is not None]
+
+    @classmethod
+    def _format_legend_label(cls, entry) -> str:
+        item = entry.meta.get('item')
+        spec = entry.meta['spec']
+        is_live = bool(getattr(item, 'live', False))
+        is_ref = bool(entry.meta.get('is_ref', False))
+        base = 'Live' if (is_live and not spec.name) else (spec.name or str(spec.ts))
+        label = f'{base} [ref]' if is_ref else base
+        if len(label) > cls.MAX_LABEL_LEN:
+            return label[: cls.MAX_LABEL_LEN - 1] + '…'
+        return label
+
+    def _sync_legend(self):
+        plotted = [
+            entry for entry in self._line_pool.values()
+            if (series := self._plotted_series.get(entry.key)) is not None and not series.empty
+        ]
+        current_entry = next((e for e in plotted if e.meta.get('is_current')), None)
+        ref_entry = next(
+            (e for e in plotted if e.meta.get('is_ref') and e is not current_entry),
+            None,
+        )
+        prioritized = [e for e in (current_entry, ref_entry) if e is not None]
+        prioritized.extend(e for e in plotted if e not in (current_entry, ref_entry))
+
+        shown = prioritized[: self.MAX_LEGEND_ITEMS]
+        hidden_count = max(0, len(prioritized) - self.MAX_LEGEND_ITEMS)
+
+        if not self._show_legend or not shown:
+            legend_sig = (False, (), 0)
+        else:
+            legend_sig = (
+                True,
+                tuple(
+                    (
+                        e.key,
+                        id(e.artist),
+                        self._format_legend_label(e),
+                        bool(e.meta.get('is_current', False)),
+                    )
+                    for e in shown
+                ),
+                hidden_count,
+            )
+
+        if legend_sig == self._legend_signature:
+            return
+
+        if self._legend is not None:
+            self._legend.remove()
+            self._legend = None
+        self._legend_signature = legend_sig
+        if not self._show_legend or not shown:
+            return
+
+        handles = [e.artist for e in shown]
+        labels = [self._format_legend_label(e) for e in shown]
+        if hidden_count > 0:
+            handles.append(Line2D([], [], linestyle='none'))
+            labels.append(f'+ {hidden_count} more')
+
+        self._legend = self._axis.legend(
+            handles, labels, loc='upper right', framealpha=0.8, fontsize='small'
+        )
+        texts = self._legend.get_texts()
+        for idx, entry in enumerate(shown):
+            if entry.meta.get('is_current'):
+                texts[idx].set_fontweight('bold')
+        if hidden_count > 0:
+            texts[-1].set_fontstyle('italic')
+
+    def apply_options(self, key: str, options: dict) -> OptionApplyResult:
+        """Apply display, reference scaling, or axis options."""
+        if key == 'display':
+            prev_raw = self._use_raw
+            prev_legend = self._show_legend
+            Graph.apply_options(self, key, options)
+            if self._use_raw != prev_raw:
+                self._reupdate_from_last_data()
+                return OptionApplyResult(redraw=True, xlim_changed=True)
+            if self._show_legend != prev_legend:
+                self._sync_legend()
+                return OptionApplyResult(redraw=True)
+            return OptionApplyResult()
+
+        if key == 'reference_scale':
+            prev_sig = self._ref_option_sig
+            Graph.apply_options(self, key, options)
+            if self._ref_option_sig == prev_sig:
+                return OptionApplyResult()
+            spectrum, additional_items = self._last_data
+            if spectrum is None:
+                self._clear()
+            else:
+                self._update(spectrum, additional_items, update_x_limit=False)
+            return OptionApplyResult(redraw=True)
+
+        return super().apply_options(key, options)

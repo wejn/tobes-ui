@@ -5,7 +5,14 @@ from types import SimpleNamespace
 import pytest
 
 from tobes_ui.graph_options import OptionSpec
-from tobes_ui.graphs import Graph, GraphLine, OptionApplyResult, XYGraph
+from tobes_ui.graphs import (
+    Graph,
+    GraphCIE1931,
+    GraphLine,
+    GraphOverlay,
+    OptionApplyResult,
+    XYGraph,
+)
 from tobes_ui.history_treeview import HistoryTreeview
 from tobes_ui.types import GraphType
 
@@ -494,23 +501,49 @@ def test_history_treeview_name_heading_click_does_not_call_action_select():
         def action_save(self, uids):
             calls.append(('save', uids))
 
+        def action_reference_change(self, uids, mode='toggle'):
+            calls.append(('ref', uids, mode))
+
         def action_select(self, uids):
             calls.append(('select', uids))
 
     tv = HistoryTreeview.__new__(HistoryTreeview)
     tv._plot_window = _PlotWindowStub()
     tv._uid_to_iid = {101: 'I001', 102: 'I002'}
+    tv._iid_to_uid = {'I001': 101, 'I002': 102}
     tv.identify_region = lambda _x, _y: 'heading'
 
-    # Column #4 is 'name': clicking header must NOT call action_select with all UIDs
-    tv.identify_column = lambda _x: '#4'
+    # Column #5 is 'name': clicking header must NOT call action_select with all UIDs
+    tv.identify_column = lambda _x: '#5'
     tv._on_click(SimpleNamespace(x=10, y=5, num=1))
     assert not calls
 
+    # Column #4 is 'reference': left-click is no-op, right-click unsets reference
+    tv.identify_column = lambda _x: '#4'
+    tv._on_click(SimpleNamespace(x=10, y=5, num=1))
+    assert not calls
+    tv._on_click(SimpleNamespace(x=10, y=5, num=3))
+    assert calls == [('ref', None, 'unset')]
+
     # Column #1 is 'visible': clicking header calls action_visibility_change with all UIDs
+    calls.clear()
     tv.identify_column = lambda _x: '#1'
     tv._on_click(SimpleNamespace(x=10, y=5, num=1))
     assert calls == [('vis', [101, 102], 'set')]
+
+    # Double-clicking a 'reference' cell toggles reference for that row's UID
+    calls.clear()
+    tv.identify_region = lambda _x, _y: 'cell'
+    tv.identify_row = lambda _y: 'I001'
+    tv.identify_column = lambda _x: '#4'
+    tv._on_double_click(SimpleNamespace(x=10, y=5, num=1))
+    assert calls == [('ref', [101], 'toggle')]
+
+    # <r>/<R> binding toggles reference for selected rows
+    calls.clear()
+    tv.selection = lambda: ('I002',)
+    tv._on_ref_toggle(SimpleNamespace())
+    assert calls == [('ref', [102], 'toggle')]
 
 
 def test_saving_subsequent_live_capture_prompts_instead_of_overwriting(tmp_path):
@@ -605,3 +638,98 @@ def test_live_rename_survives_sampling_and_smoothing_controls(monkeypatch):
     raw3 = make_spectrum({450: 10.0, 550: 20.0, 650: 30.0}, name=None)
     gui._process_spectrum(raw3, usable=True)
     assert gui._state.live_spectrum.name is None
+
+
+def test_plot_gui_action_reference_change_with_overlay():
+    canvas = make_canvas()
+    overlay = GraphOverlay(canvas)
+    ht = _HistoryTableStub()
+    gui = make_headless_plot_gui(
+        graph=overlay,
+        graph_type=GraphType.OVERLAY,
+        history_size=5,
+        ui_elements={
+            'history_table': ht,
+            'status_label': _LabelStub(),
+            'history_label': _LabelStub(),
+            'acquisition_label': _LabelStub(),
+            'integration_label': _LabelStub(),
+        },
+    )
+
+    s1 = make_spectrum({wl: 100.0 for wl in range(380, 781, 20)}, name='s1')
+    s2 = make_spectrum({wl: 200.0 for wl in range(380, 781, 20)}, name='s2')
+    gui._apply_state_change(
+        gui._state.add_loaded_many([('json:s1.json', s1), ('json:s2.json', s2)]),
+        'seed',
+    )
+    h1, h2 = gui._state.history[0], gui._state.history[1]
+    assert gui._state.current is h2
+    assert overlay._current_item is h2
+    assert overlay._reference is None
+
+    # Multi-UID, empty live, and invalid mode edge cases
+    gui.action_reference_change([h1.uid, h2.uid], mode='toggle')
+    assert gui._ui_elements.status_label.text == 'Need exactly one item for reference, got 2'
+    gui.action_reference_change([gui._state.live_item.uid], mode='set')
+    assert gui._ui_elements.status_label.text == 'No valid spectrum for reference.'
+    gui.action_reference_change([h1.uid], mode='bogus')  # type: ignore[arg-type]
+    assert gui._state.reference is None
+
+    # Set hidden h1 as reference and enable ratio scaling
+    gui.action_visibility_change([h1.uid], mode='unset')
+    canvas.draw_idle_calls = 0
+    gui.action_reference_change([h1.uid], mode='set')
+    assert gui._state.reference is h1
+    assert h1.reference is True
+    assert h1.visible is False
+    assert h1 in ht.updated
+    assert overlay._reference is h1
+    assert canvas.draw_idle_calls == 1
+
+    overlay.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
+    assert overlay._line_pool.get(h2.uid).artist.get_ydata() == pytest.approx([2.0] * 21)
+
+    # Clear via empty list + mode='unset'
+    gui.action_reference_change([], mode='unset')
+    assert gui._state.reference is None
+    assert h1.reference is False
+    assert overlay._reference is None
+
+
+def test_plot_gui_redraw_passes_live_and_history_reference_to_locus():
+    locus_canvas = make_canvas()
+    locus = GraphCIE1931(locus_canvas)
+    gui = make_headless_plot_gui(
+        graph=locus,
+        graph_type=GraphType.CIE1931,
+        history_size=5,
+        auto_capture=False,
+        ui_elements={'history_table': _HistoryTableStub(), 'status_label': _LabelStub()},
+    )
+    gui._apply_state_change(
+        gui._state.add_loaded_many([
+            ('json:s1.json', make_spectrum({wl: 100.0 for wl in range(380, 781, 20)}, name='s1')),
+            ('json:s2.json', make_spectrum({wl: 200.0 for wl in range(380, 781, 20)}, name='s2')),
+        ]),
+        'seed',
+    )
+    h1, h2 = gui._state.history[0], gui._state.history[1]
+    gui.action_visibility_change([h1.uid], mode='unset')
+
+    gui._process_spectrum(
+        make_spectrum({wl: 50.0 for wl in range(380, 781, 20)}, name='live'),
+        usable=True,
+    )
+    gui.action_reference_change('current', mode='set')
+    assert locus._current_item is gui._state.live_item
+    assert locus._reference is gui._state.live_item
+    assert len(locus._shadow_pool) == 1  # only visible h2 (h1 is hidden)
+
+    gui.action_reference_change([h2.uid], mode='set')
+    assert locus._reference is h2
+    assert locus._shadow_pool.get(h2.uid).artist.get_zorder() == 9
+
+    ref_reader = HistoryTreeview.HISTORY_COLUMNS['reference'].reader
+    assert ref_reader(h2) == 'R'
+    assert ref_reader(h1) == '·'

@@ -13,7 +13,7 @@ _VALID_MODES = ('set', 'toggle', 'unset')
 
 
 @dataclass(frozen=True)
-class StateChange:
+class StateChange:  # pylint: disable=too-many-instance-attributes
     """Structured delta describing how PlotState changed during an operation."""
 
     live_added: bool = False
@@ -21,6 +21,7 @@ class StateChange:
     removed: tuple[CapturedSpectrum, ...] = ()
     updated: tuple[CapturedSpectrum, ...] = ()
     current_changed: bool = False
+    reference_changed: bool = False
     redraw: bool = False
     reason: str | None = None
 
@@ -58,6 +59,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
         self._live_registered = False
         self._auto_capture = auto_capture
         self._current: CapturedSpectrum | None = None
+        self._reference_uid: int | None = None
 
     # ---- read-only queries --------------------------------------------------
 
@@ -95,6 +97,33 @@ class PlotState:  # pylint: disable=too-many-public-methods
     def current_spectrum(self) -> Spectrum | None:
         """Spectrum of the currently active entry, or None."""
         return self._current.spectrum if self._current is not None else None
+
+    @property
+    def reference_uid(self) -> int | None:
+        """UID of the designated reference entry, or None."""
+        return self._reference_uid
+
+    @property
+    def reference(self) -> CapturedSpectrum | None:
+        """Designated reference entry if available and backed by live data when live."""
+        if self._reference_uid is None:
+            return None
+        item = self.get_item(self._reference_uid)
+        if item is None:
+            return None
+        if item.live and not self.has_live:
+            return None
+        return item
+
+    @property
+    def reference_spectrum(self) -> Spectrum | None:
+        """Spectrum of the designated reference entry, or None."""
+        ref = self.reference
+        return ref.spectrum if ref is not None else None
+
+    def is_reference(self, uid: int) -> bool:
+        """Return True if uid is currently designated as the reference spectrum."""
+        return self._reference_uid is not None and self._reference_uid == uid
 
     @property
     def is_live_current(self) -> bool:
@@ -243,6 +272,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
                 removed=delta.removed,
                 updated=tuple(updated),
                 current_changed=delta.current_changed,
+                reference_changed=delta.reference_changed,
                 redraw=True,
             )
 
@@ -275,21 +305,36 @@ class PlotState:  # pylint: disable=too-many-public-methods
         self._live_data = spectrum
 
         updated: list[CapturedSpectrum] = []
+        reference_changed = False
+        ref_redraw = False
         if spectrum is None:
             self._live_item.file_name = None
             if self._live_item.dirty:
                 self._live_item.dirty = False
                 if self._live_registered:
                     updated.append(self._live_item)
+            if self._reference_uid == self._live_item.uid:
+                self._reference_uid = None
+                self._live_item.reference = False
+                reference_changed = True
+                if self._live_registered and self._live_item not in updated:
+                    updated.append(self._live_item)
+                ref_redraw = self._current is not None
         elif prev is not None and spectrum is not prev:
             self._live_item.file_name = None
             if not self._live_item.dirty:
                 self._live_item.dirty = True
                 if self._live_registered:
                     updated.append(self._live_item)
+            if self._reference_uid == self._live_item.uid:
+                ref_redraw = self._current is not None
 
-        redraw = self.is_live_current or self._live_item.visible
-        return StateChange(updated=tuple(updated), redraw=redraw)
+        redraw = self.is_live_current or self._live_item.visible or ref_redraw
+        return StateChange(
+            updated=tuple(updated),
+            reference_changed=reference_changed,
+            redraw=redraw,
+        )
 
     def snapshot_live(self) -> StateChange:
         """Snapshot the live spectrum into history without changing selection."""
@@ -316,6 +361,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
             removed=delta.removed,
             updated=tuple(updated),
             current_changed=delta.current_changed,
+            reference_changed=delta.reference_changed,
             redraw=delta.redraw,
         )
 
@@ -408,8 +454,68 @@ class PlotState:  # pylint: disable=too-many-public-methods
         redraw = any(not item.live or self.has_live for item in updated)
         return StateChange(updated=tuple(updated), redraw=redraw)
 
+    def _clear_current_reference(self) -> StateChange:
+        if self._reference_uid is None:
+            return StateChange()
+        prev = self.get_item(self._reference_uid)
+        self._reference_uid = None
+        if prev is not None:
+            prev.reference = False
+        return StateChange(
+            updated=(prev,) if prev is not None else (),
+            reference_changed=True,
+            redraw=self._current is not None,
+        )
+
+    def set_reference(
+        self,
+        uid: int | None,
+        mode: ToggleMode = 'toggle',
+    ) -> StateChange:
+        """Designate or clear the reference spectrum entry."""
+        if mode not in _VALID_MODES:
+            raise ValueError(f"invalid mode: {mode!r}")
+
+        if uid is None:
+            return (
+                self._clear_current_reference()
+                if mode in ('unset', 'toggle')
+                else StateChange()
+            )
+
+        item = self.get_item(uid)
+        if item is None or item.spectrum is None:
+            return StateChange(reason='not_found')
+
+        new_is_ref = _apply_toggle(self._reference_uid == uid, mode)
+        if not new_is_ref:
+            return (
+                self._clear_current_reference()
+                if self._reference_uid == uid
+                else StateChange()
+            )
+
+        if self._reference_uid == uid:
+            return StateChange()
+
+        updated: list[CapturedSpectrum] = []
+        if self._reference_uid is not None:
+            prev = self.get_item(self._reference_uid)
+            if prev is not None:
+                prev.reference = False
+                updated.append(prev)
+        self._reference_uid = uid
+        item.reference = True
+        updated.append(item)
+        return StateChange(
+            updated=tuple(updated),
+            reference_changed=True,
+            redraw=self._current is not None,
+        )
+
     def set_history_size(self, value: int) -> StateChange:
         """Resize history capacity, returning evicted entries and any selection updates."""
+        prev_current = self._current
         evicted = self._history.set_max_size(value)
         if not evicted:
             return StateChange()
@@ -420,11 +526,18 @@ class PlotState:  # pylint: disable=too-many-public-methods
         if self._current is not None and self._current.uid in evicted_uids:
             current_changed = self._fallback_after_removal(updated)
 
-        redraw = current_changed or any(e.visible for e in evicted)
+        ref_cleared = self._clear_reference_if_removed(evicted)
+        has_display = self._current is not None or prev_current is not None
+        redraw = (
+            current_changed
+            or any(e.visible for e in evicted)
+            or (ref_cleared and has_display)
+        )
         return StateChange(
             removed=tuple(evicted),
             updated=tuple(updated),
             current_changed=current_changed,
+            reference_changed=ref_cleared,
             redraw=redraw,
         )
 
@@ -437,11 +550,11 @@ class PlotState:  # pylint: disable=too-many-public-methods
         if mode not in _VALID_MODES:
             raise ValueError(f"invalid mode: {mode!r}")
 
-        uid_list = [uids] if isinstance(uids, int) else list(dict.fromkeys(uids))
+        prev_current = self._current
         touched: list[CapturedSpectrum] = []
         evicted_all: list[CapturedSpectrum] = []
 
-        for uid in uid_list:
+        for uid in [uids] if isinstance(uids, int) else list(dict.fromkeys(uids)):
             if uid == self._live_item.uid:
                 continue
             idx = self._history.index_of_uid(uid)
@@ -449,23 +562,28 @@ class PlotState:  # pylint: disable=too-many-public-methods
                 continue
             entry = self._history[idx]
             new_locked = _apply_toggle(entry.locked, mode)
-            if new_locked == entry.locked:
-                continue
-            touched.append(entry)
-            evicted_all.extend(self._history.set_locked(idx, new_locked))
+            if new_locked != entry.locked:
+                touched.append(entry)
+                evicted_all.extend(self._history.set_locked(idx, new_locked))
 
         evicted_uids = {e.uid for e in evicted_all}
         updated = [e for e in touched if e.uid not in evicted_uids]
-
-        current_changed = False
-        if self._current is not None and self._current.uid in evicted_uids:
-            current_changed = self._fallback_after_removal(updated)
-
-        redraw = current_changed or any(e.visible for e in evicted_all)
+        current_changed = (
+            self._fallback_after_removal(updated)
+            if (self._current is not None and self._current.uid in evicted_uids)
+            else False
+        )
+        ref_cleared = self._clear_reference_if_removed(evicted_all)
+        redraw = (
+            current_changed
+            or any(e.visible for e in evicted_all)
+            or (ref_cleared and (self._current is not None or prev_current is not None))
+        )
         return StateChange(
             removed=tuple(evicted_all),
             updated=tuple(updated),
             current_changed=current_changed,
+            reference_changed=ref_cleared,
             redraw=redraw,
         )
 
@@ -483,6 +601,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
         if not matched:
             return StateChange(reason='nothing_to_delete')
 
+        prev_current = self._current
         for idx, _entry in reversed(matched):
             self._history.remove(idx, force=True)
 
@@ -500,10 +619,14 @@ class PlotState:  # pylint: disable=too-many-public-methods
             current_changed = False
             redraw = any(e.visible for e in removed)
 
+        ref_cleared = self._clear_reference_if_removed(removed)
+        has_display = self._current is not None or prev_current is not None
+        redraw = redraw or (ref_cleared and has_display)
         return StateChange(
             removed=removed,
             updated=tuple(updated),
             current_changed=current_changed,
+            reference_changed=ref_cleared,
             redraw=redraw,
         )
 
@@ -519,7 +642,8 @@ class PlotState:  # pylint: disable=too-many-public-methods
         else:
             item.spectrum = renamed
         item.dirty = True
-        return StateChange(updated=(item,), redraw=item.visible)
+        redraw = item.visible or (uid == self._reference_uid and self._current is not None)
+        return StateChange(updated=(item,), redraw=redraw)
 
     def mark_saved(self, uid: int, file_name: str | None = None) -> StateChange:
         """Clear dirty flag (and optionally update file_name) after saving."""
@@ -537,6 +661,18 @@ class PlotState:  # pylint: disable=too-many-public-methods
     def _get_live_data(self) -> Spectrum | None:
         return self._live_data
 
+    def _clear_reference_if_removed(
+        self, removed: Iterable[CapturedSpectrum]
+    ) -> bool:
+        if self._reference_uid is None:
+            return False
+        for entry in removed:
+            if entry.uid == self._reference_uid:
+                entry.reference = False
+                self._reference_uid = None
+                return True
+        return False
+
     def _add_entries(
         self,
         entries: list[CapturedSpectrum],
@@ -551,10 +687,11 @@ class PlotState:  # pylint: disable=too-many-public-methods
             evicted_all.extend(self._history.add(entry, select=False))
             added.append(entry)
 
-        added_uids = {e.uid for e in added}
         evicted_uids = {e.uid for e in evicted_all}
         net_added = tuple(e for e in added if e.uid not in evicted_uids)
-        net_removed = tuple(e for e in evicted_all if e.uid not in added_uids)
+        net_removed = tuple(
+            e for e in evicted_all if e.uid not in {a.uid for a in added}
+        )
 
         updated: list[CapturedSpectrum] = []
         if select_last and len(self._history) > 0:
@@ -564,13 +701,14 @@ class PlotState:  # pylint: disable=too-many-public-methods
         else:
             current_changed = False
 
-        has_display = self._current is not None or prev_current is not None
+        ref_cleared = self._clear_reference_if_removed(net_removed)
         redraw = current_changed or (
-            has_display
+            (self._current is not None or prev_current is not None)
             and (
                 any(e.visible for e in net_added)
                 or any(e.visible for e in net_removed)
                 or bool(updated)
+                or ref_cleared
             )
         )
         return StateChange(
@@ -578,6 +716,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
             removed=net_removed,
             updated=tuple(updated),
             current_changed=current_changed,
+            reference_changed=ref_cleared,
             redraw=redraw,
         )
 

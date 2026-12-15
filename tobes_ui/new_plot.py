@@ -599,10 +599,14 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         with Timer(f"Graph update ({descriptor})"):
             if current_item is None:
                 self._graph.update(spectrum=None,
-                                   additional_items=[])  # No current item, no vegan powers!
+                                   additional_items=[],  # No current item, no vegan powers!
+                                   current_item=None,
+                                   reference=self._state.reference)
             else:
                 self._graph.update(spectrum=current_item.spectrum,
-                                   additional_items=additional_items)
+                                   additional_items=additional_items,
+                                   current_item=current_item,
+                                   reference=self._state.reference)
 
         # Update label
         self._update_bottom_labels()
@@ -902,6 +906,29 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
             LOGGER.debug('bug: unhandled mode %s', mode)
             return
         self._apply_state_change(delta, 'lock change')
+
+    def action_reference_change(self, uids: list[int] | Literal['current'] | None,
+                                mode: Literal['set', 'toggle', 'unset'] = 'toggle'):
+        """Designate or clear the reference spectrum."""
+        LOGGER.debug("%s, %s", mode, uids)
+        try:
+            if uids is None or (isinstance(uids, list) and not uids and mode == 'unset'):
+                delta = self._state.set_reference(None, mode=mode)
+            else:
+                resolved = self._state.resolve_uids(uids, allow_current_live=True)
+                if len(resolved) != 1:
+                    self._update_status(
+                        f'Need exactly one item for reference, got {len(resolved)}'
+                    )
+                    return
+                delta = self._state.set_reference(resolved[0], mode=mode)
+                if not delta.ok:
+                    self._update_status('No valid spectrum for reference.')
+                    return
+        except ValueError:
+            LOGGER.debug('bug: unhandled mode %s', mode)
+            return
+        self._apply_state_change(delta, 'reference change')
 
     def action_save(self, uids : list[int] | Literal['current']):
         """Save given uids as raw tobes json"""

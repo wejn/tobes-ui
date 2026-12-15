@@ -776,3 +776,174 @@ def test_set_history_size_returns_evicted_and_updates_selection():
     assert d_live.redraw is True
     assert state.is_live_current is True
     assert state.history.entries() == [h3]
+
+
+# ---- independent reference spectrum state -----------------------------------
+
+
+def test_set_reference_modes_and_hidden_reference():
+    state = PlotState(history_size=5)
+    assert state.reference_uid is None
+    assert state.reference is None
+    assert state.reference_spectrum is None
+    assert state.is_reference(123456) is False
+
+    with pytest.raises(ValueError):
+        state.set_reference(None, mode='bogus')  # type: ignore[arg-type]
+
+    # Unknown UID or empty live item returns not_found
+    assert state.set_reference(999999).reason == 'not_found'
+    assert state.set_reference(state.live_item.uid).reason == 'not_found'
+
+    s1 = _spec('s1')
+    state.add_loaded_many([('json:s1.json', s1), ('json:s2.json', _spec('s2'))])
+    h1 = state.history[0]
+    state.set_visibility(h1.uid, 'unset')
+    assert h1.visible is False
+
+    # Hidden item can be set as reference without toggling visibility
+    d1 = state.set_reference(h1.uid, mode='set')
+    assert d1.ok is True
+    assert d1.reference_changed is True
+    assert d1.redraw is True
+    assert d1.updated == (h1,)
+    assert h1.reference is True
+    assert h1.visible is False
+    assert state.reference is h1
+    assert state.reference_uid == h1.uid
+    assert state.reference_spectrum is s1
+    assert state.is_reference(h1.uid) is True
+
+    # Redundant set on already-reference is a no-op
+    d_dup = state.set_reference(h1.uid, mode='set')
+    assert d_dup.reference_changed is False
+    assert d_dup.redraw is False
+    assert not d_dup.updated
+
+
+def test_set_reference_single_invariant_and_none_clear():
+    state = PlotState(history_size=5)
+    state.add_loaded_many([('json:s1.json', _spec('s1')), ('json:s2.json', _spec('s2'))])
+    h1, h2 = state.history[0], state.history[1]
+    state.set_reference(h1.uid, mode='set')
+
+    # Setting h2 clears h1 and updates both (single-reference invariant)
+    d2 = state.set_reference(h2.uid, mode='set')
+    assert d2.reference_changed is True
+    assert d2.redraw is True
+    assert d2.updated == (h1, h2)
+    assert h1.reference is False
+    assert h2.reference is True
+    assert state.reference is h2
+
+    # Unsetting non-reference UID is a no-op
+    d_noop = state.set_reference(h1.uid, mode='unset')
+    assert d_noop.reference_changed is False
+    assert state.reference is h2
+
+    # Toggle off h2
+    d_off = state.set_reference(h2.uid, mode='toggle')
+    assert d_off.reference_changed is True
+    assert d_off.redraw is True
+    assert d_off.updated == (h2,)
+    assert h2.reference is False
+    assert state.reference is None
+
+    # None with 'set' is no-op; None with 'unset'/'toggle' clears active reference
+    assert state.set_reference(None, mode='unset').reference_changed is False
+    state.set_reference(h1.uid, mode='set')
+    assert state.set_reference(None, mode='set').reference_changed is False
+    assert state.reference is h1
+    d_none_clear = state.set_reference(None, mode='unset')
+    assert d_none_clear.reference_changed is True
+    assert d_none_clear.updated == (h1,)
+    assert h1.reference is False
+    assert state.reference is None
+
+
+def test_reference_cleanup_on_delete_eviction_resize_and_unlock():
+    # 1. Deletion of hidden reference still triggers redraw when current exists
+    state = PlotState(history_size=5)
+    state.add_loaded_many([('json:a.json', _spec('a')), ('json:b.json', _spec('b'))])
+    a, b = state.history[0], state.history[1]
+    state.set_visibility(a.uid, 'unset')
+    state.set_reference(a.uid, mode='set')
+    assert state.current is b
+
+    d_del = state.delete(a.uid)
+    assert d_del.removed == (a,)
+    assert d_del.reference_changed is True
+    assert d_del.redraw is True
+    assert a.reference is False
+    assert state.reference is None
+
+    # 2. Eviction via _add_entries (and record_live with auto_capture=True) clears reference
+    state2 = PlotState(history_size=1, auto_capture=True)
+    d_add1 = state2.add_loaded(None, _spec('old'), locked=False)
+    old = d_add1.added[0]
+    state2.set_visibility(old.uid, 'unset')
+    state2.set_reference(old.uid, mode='set')
+    d_live = state2.record_live(_spec('new_live'))
+    assert d_live.removed == (old,)
+    assert d_live.reference_changed is True
+    assert old.reference is False
+    assert state2.reference is None
+
+    # 3. Eviction via set_history_size clears hidden reference and sets redraw=True
+    state3 = PlotState(history_size=3)
+    state3.add_loaded_many([(None, _spec(f's{i}')) for i in range(3)], locked=False)
+    h0 = state3.history[0]
+    state3.set_visibility(h0.uid, 'unset')
+    state3.set_reference(h0.uid, mode='set')
+    d_resize = state3.set_history_size(2)
+    assert d_resize.removed == (h0,)
+    assert d_resize.reference_changed is True
+    assert d_resize.redraw is True
+    assert h0.reference is False
+    assert state3.reference is None
+
+    # 4. Eviction via set_locked unlock clears hidden reference and sets redraw=True
+    state4 = PlotState(history_size=1)
+    state4.add_loaded_many([('json:x.json', _spec('x')), ('json:y.json', _spec('y'))])
+    x = state4.history[0]
+    state4.set_visibility(x.uid, 'unset')
+    state4.set_reference(x.uid, mode='set')
+    d_unlock = state4.set_locked(x.uid, mode='unset')
+    assert d_unlock.removed == (x,)
+    assert d_unlock.reference_changed is True
+    assert d_unlock.redraw is True
+    assert x.reference is False
+    assert state4.reference is None
+
+
+def test_live_reference_and_rename_redraw_when_hidden():
+    state = PlotState(history_size=5, auto_capture=False)
+    state.add_loaded('json:h.json', _spec('h'))
+    h = state.history[0]
+
+    # Set hidden live spectrum as reference while viewing h
+    live1 = _spec('live1')
+    state.record_live(live1)
+    state.select_uid(h.uid)
+    state.set_visibility(state.live_item.uid, 'unset')
+    assert state.live_item.visible is False
+    d_ref = state.set_reference(state.live_item.uid, mode='set')
+    assert d_ref.ok is True
+    assert state.reference is state.live_item
+
+    # Updating hidden live reference triggers redraw
+    d_upd = state.set_live_spectrum(_spec('live2'))
+    assert d_upd.redraw is True
+    assert d_upd.reference_changed is False
+
+    # Renaming hidden reference triggers redraw
+    d_ren = state.rename(state.live_item.uid, 'Live Ref')
+    assert d_ren.redraw is True
+
+    # Clearing live spectrum to None clears reference_uid and marks reference_changed
+    d_clr = state.set_live_spectrum(None)
+    assert d_clr.reference_changed is True
+    assert d_clr.redraw is True
+    assert state.live_item.reference is False
+    assert state.live_item in d_clr.updated
+    assert state.reference is None

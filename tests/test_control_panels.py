@@ -14,6 +14,7 @@ from tobes_ui.controls.display import DisplayControl
 from tobes_ui.controls.integration import IntegrationControl
 from tobes_ui.controls.peak_detection import PeakDetectionControl
 from tobes_ui.controls.reference_match import ReferenceMatchControl
+from tobes_ui.controls.reference_scale import ReferenceScaleControl
 from tobes_ui.controls.sampling import SamplingControl
 from tobes_ui.controls.smoothing import SmoothingControl
 from tobes_ui.controls.strong_lines import StrongLinesControl
@@ -42,9 +43,11 @@ ALL_CONTROL_PANELS = [
     (AxisControl, {'show_vis': True, 'allow_float': False, 'absolute_limits': (0, 10000)}),
     (CaptureControl, {}),
     (DisplayControl, {}),
+    (DisplayControl, {'show_legend_toggle': True}),
     (IntegrationControl, {}),
     (PeakDetectionControl, {}),
     (ReferenceMatchControl, {}),
+    (ReferenceScaleControl, {}),
     (SamplingControl, {}),
     (SmoothingControl, {}),
     (StrongLinesControl, {}),
@@ -156,6 +159,48 @@ def test_display_capture_sampling_and_smoothing_controls_sync(tk_root):
     assert smooth.controls_state == {'mode': 'boxcar', 'width': 0}
     smooth._width_spinbox.set(3)
     assert events == [{'mode': 'boxcar', 'width': 3}]
+
+
+def test_reference_scale_and_legend_display_controls_sync(tk_root):
+    # DisplayControl with show_legend_toggle=True
+    events = []
+    disp_leg = DisplayControl(
+        tk_root,
+        data={'raw_data': False, 'show_legend': False},
+        show_legend_toggle=True,
+        on_change=events.append,
+    )
+    assert not events
+    assert disp_leg.controls_state == {'raw_data': False, 'show_legend': False}
+    disp_leg._show_legend.set(True)
+    disp_leg._change_cb()
+    assert events == [{'raw_data': False, 'show_legend': True}]
+    assert dict(DisplayControl.DEFAULT_DATA) == {'raw_data': False}
+
+    # ReferenceScaleControl
+    events.clear()
+    ref_ctrl = ReferenceScaleControl(
+        tk_root,
+        data={'mode': 'none', 'wavelength': 550},
+        on_change=events.append,
+    )
+    assert not events
+    assert ref_ctrl.controls_state == {'mode': 'none', 'wavelength': 550}
+    assert str(ref_ctrl._wavelength_spinbox.spinbox().cget('state')) == 'disabled'
+
+    ref_ctrl._mode.set('ratio')
+    assert str(ref_ctrl._wavelength_spinbox.spinbox().cget('state')) == 'disabled'
+    assert events[-1] == {'mode': 'ratio', 'wavelength': 550}
+
+    ref_ctrl._mode.set('match')
+    assert str(ref_ctrl._wavelength_spinbox.spinbox().cget('state')) == 'normal'
+    assert events[-1] == {'mode': 'match', 'wavelength': 550}
+
+    ref_ctrl._wavelength_spinbox.set(620)
+    assert events[-1] == {'mode': 'match', 'wavelength': 620}
+    ref_ctrl.on_change = None
+    ref_ctrl._wavelength_spinbox.set(480)
+    assert ref_ctrl.controls_state == {'mode': 'match', 'wavelength': 480}
 
 
 def test_calibration_and_strong_lines_controls_sync(tk_root):

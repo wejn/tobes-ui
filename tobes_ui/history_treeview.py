@@ -7,8 +7,7 @@ from dataclasses import dataclass
 from functools import wraps
 from typing import Literal
 
-import tkinter as tk
-from tkinter import ttk
+from tkinter import font as tkfont, ttk
 
 from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.logger import LOGGER
@@ -49,6 +48,8 @@ class HistoryTreeview(ttk.Treeview):
                                 reader=lambda e: '✓' if e.locked else '·'),
         'dirty': HistoryColumn(text='D', anchor='center', width=24, stretch=False,
                                reader=lambda e: '!' if e.dirty else '·'),
+        'reference': HistoryColumn(text='R', anchor='center', width=24, stretch=False,
+                                   reader=lambda e: 'R' if e.reference else '·'),
         'name': HistoryColumn(
             text='Name', anchor='w', width=120, stretch=True,
             reader=lambda e: 'Last acquisition' if e.live else str(e.spectrum.graph_title())),
@@ -77,7 +78,7 @@ class HistoryTreeview(ttk.Treeview):
 
         # setup bold font for current entry
         style = ttk.Style()
-        default_font = tk.font.nametofont(style.lookup('Treeview', 'font'))
+        default_font = tkfont.nametofont(style.lookup('Treeview', 'font'))
         bold_font = default_font.copy()
         bold_font.configure(weight='bold')
         self.tag_configure(self.CURRENT_TAG, font=bold_font, background='lightgray')
@@ -92,6 +93,8 @@ class HistoryTreeview(ttk.Treeview):
         self.bind('<V>', self._on_vis_toggle)
         self.bind('<l>', self._on_lock_toggle)
         self.bind('<L>', self._on_lock_toggle)
+        self.bind('<r>', self._on_ref_toggle)
+        self.bind('<R>', self._on_ref_toggle)
         self.bind('<d>', self._on_save)
         self.bind('<D>', self._on_save)
         self.bind('<n>', self._on_rename)
@@ -133,6 +136,9 @@ class HistoryTreeview(ttk.Treeview):
                 self._plot_window.action_locked_change(uids, mode=num_to_mode[event.num])
             case 'dirty':
                 self._plot_window.action_save(uids)
+            case 'reference':
+                if event.num == 3:
+                    self._plot_window.action_reference_change(None, mode='unset')
             case _:
                 LOGGER.debug('action %s has no click-%d handler', col_key, event.num)
 
@@ -159,6 +165,8 @@ class HistoryTreeview(ttk.Treeview):
                     self._plot_window.action_locked_change([uid], mode='toggle')
                 case 'dirty':
                     self._plot_window.action_save([uid])
+                case 'reference':
+                    self._plot_window.action_reference_change([uid], mode='toggle')
                 case 'name':
                     self._plot_window.action_select([uid])
                 case _:
@@ -175,6 +183,12 @@ class HistoryTreeview(ttk.Treeview):
         """Handler for toggling lock on from the treeview (history)"""
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
         self._plot_window.action_locked_change(uids, mode='toggle')
+
+    @with_plot_window_and_selection
+    def _on_ref_toggle(self, _event):
+        """Handler for toggling reference on from the treeview (history)"""
+        uids = [self._iid_to_uid[iid] for iid in self.selection()]
+        self._plot_window.action_reference_change(uids, mode='toggle')
 
     @with_plot_window_and_selection
     def _on_save(self, _event):
