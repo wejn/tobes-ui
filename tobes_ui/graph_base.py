@@ -69,11 +69,34 @@ def nearest_series_point(
     return (float(wls[best]), val)
 
 
+def _canvas_supports_blit(canvas) -> bool:
+    """Return True if canvas exposes Matplotlib blitting and event hooks."""
+    return canvas is not None and all(
+        hasattr(canvas, attr)
+        for attr in (
+            'mpl_connect',
+            'mpl_disconnect',
+            'copy_from_bbox',
+            'restore_region',
+            'blit',
+            'get_width_height',
+        )
+    )
+
+
 class GraphCursor:  # pylint: disable=too-many-instance-attributes
     """Lazy Matplotlib artist manager for interactive cursor dot, crosshair, and annotation."""
 
-    def __init__(self, axis):
+    def __init__(self, axis, canvas=None):
         self._axis = axis
+        self._canvas = (
+            canvas if canvas is not None else getattr(axis.figure, 'canvas', None)
+        )
+        self._blit_enabled = _canvas_supports_blit(self._canvas)
+        self._bg = None
+        self._bg_size: tuple[int, int] | None = None
+        self._canvas_cids: list[int] = []
+        self._axis_cids: list[int] = []
         self._dot = None
         self._vline = None
         self._hline = None
@@ -81,10 +104,71 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
         self.visible = False
         self.hover_x: float | None = None
         self.state_token = None
+        if self._blit_enabled:
+            self._canvas_cids.append(
+                self._canvas.mpl_connect('draw_event', self._on_draw)
+            )
+            self._canvas_cids.append(
+                self._canvas.mpl_connect('resize_event', self._on_invalidate)
+            )
+            self._axis_cids.append(
+                self._axis.callbacks.connect('xlim_changed', self._on_invalidate)
+            )
+            self._axis_cids.append(
+                self._axis.callbacks.connect('ylim_changed', self._on_invalidate)
+            )
+
+    def invalidate_background(self) -> None:
+        """Drop any cached clean-background snapshot."""
+        self._bg = None
+        self._bg_size = None
+
+    def _on_invalidate(self, _event=None) -> None:
+        self.invalidate_background()
+
+    def _draw_artists(self) -> None:
+        for artist in (self._vline, self._hline, self._dot, self._annot):
+            if artist is not None and artist.get_visible():
+                self._axis.draw_artist(artist)
+
+    def _on_draw(self, event) -> None:
+        renderer = getattr(event, 'renderer', None)
+        if renderer is None or not hasattr(renderer, 'width'):
+            self.invalidate_background()
+            return
+        size = (int(renderer.width), int(renderer.height))
+        tkphoto = getattr(self._canvas, '_tkphoto', None)
+        if tkphoto is not None and (tkphoto.width(), tkphoto.height()) != size:
+            return
+        self._bg = self._canvas.copy_from_bbox(self._axis.figure.bbox)
+        self._bg_size = size
+        if self.visible:
+            self._draw_artists()
+
+    def blit(self) -> bool:
+        """Blit cursor artists over the cached background; return False to fall back."""
+        if not self._blit_enabled or self._bg is None:
+            return False
+        if getattr(self._canvas, '_idle_draw_id', None) is not None:
+            return False
+        renderer = getattr(self._canvas, 'renderer', None)
+        if renderer is None or not hasattr(renderer, 'width'):
+            self.invalidate_background()
+            return False
+        size = (int(renderer.width), int(renderer.height))
+        if size != self._bg_size or self._canvas.get_width_height() != self._bg_size:
+            self.invalidate_background()
+            return False
+        self._canvas.restore_region(self._bg)
+        if self.visible:
+            self._draw_artists()
+        self._canvas.blit(self._axis.figure.bbox)
+        return True
 
     def _ensure_artists(
         self, *, need_dot: bool, need_vline: bool, need_hline: bool
     ) -> None:
+        animated = self._blit_enabled
         if need_dot and self._dot is None:
             dot = Line2D(
                 [], [],
@@ -96,6 +180,7 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
                 linestyle='none',
                 zorder=19,
                 visible=False,
+                animated=animated,
                 label='_nolegend_',
             )
             self._axis.add_line(dot)
@@ -109,6 +194,7 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
                 zorder=20,
                 bbox={'boxstyle': 'round', 'fc': 'white', 'alpha': 0.85},
                 visible=False,
+                animated=animated,
             )
         if need_vline and self._vline is None:
             self._vline = self._axis.axvline(
@@ -119,6 +205,7 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
                 alpha=0.5,
                 zorder=18,
                 visible=False,
+                animated=animated,
                 label='_nolegend_',
             )
         if need_hline and self._hline is None:
@@ -130,6 +217,7 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
                 alpha=0.5,
                 zorder=18,
                 visible=False,
+                animated=animated,
                 label='_nolegend_',
             )
 
@@ -206,7 +294,20 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
         return True
 
     def destroy(self) -> None:
-        """Remove created cursor artists and reset state."""
+        """Disconnect listeners, remove created cursor artists, and reset state."""
+        for cid in self._canvas_cids:
+            try:
+                self._canvas.mpl_disconnect(cid)
+            except (ValueError, RuntimeError):
+                pass
+        self._canvas_cids.clear()
+        for cid in self._axis_cids:
+            try:
+                self._axis.callbacks.disconnect(cid)
+            except (ValueError, KeyError, RuntimeError):
+                pass
+        self._axis_cids.clear()
+        self.invalidate_background()
         for attr in ('_dot', '_vline', '_hline', '_annot'):
             artist = getattr(self, attr)
             if artist is not None:
@@ -254,6 +355,7 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         self._last_data = (None, [])
         self._current_item = None
         self._reference = None
+        self._cursor: GraphCursor | None = None
         self._options = self._init_options(options)
 
     @classmethod
@@ -282,7 +384,9 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         current_item=None,
         reference=None,
     ):
-        """Cache latest data and update the graph without redrawing."""
+        """Cache latest data, invalidate cursor background, and update without redrawing."""
+        if self._cursor is not None:
+            self._cursor.invalidate_background()
         if current_item is None and hasattr(spectrum, 'uid'):
             current_item = spectrum
             spectrum = spectrum.spectrum
@@ -319,9 +423,17 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         return OptionApplyResult()
 
     def redraw(self):
-        """Redraw the graph."""
+        """Invalidate cached cursor background and queue a full canvas redraw."""
+        if self._cursor is not None:
+            self._cursor.invalidate_background()
         if self._canvas is not None:
             self._canvas.draw_idle()
+
+    def redraw_cursor(self):
+        """Blit interactive cursor over cached background, falling back to full redraw."""
+        if self._cursor is not None and self._cursor.blit():
+            return
+        self.redraw()
 
     def destroy(self):
         """Clean-up on the way out."""
@@ -503,7 +615,7 @@ class XYGraph(Graph, ABC):
         self._axis.set_title(self.DEFAULT_TITLE)
         self._axis.grid(True, alpha=0.3)
         self._axis.set_aspect('auto')
-        self._cursor = GraphCursor(self._axis)
+        self._cursor = GraphCursor(self._axis, canvas=self._canvas)
         self._overlay_layer = ReferenceOverlayLayer(self._axis)
         self._sync_reference_overlays()
 

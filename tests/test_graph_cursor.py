@@ -1,10 +1,15 @@
 """Unit tests for Graph-owned interactive cursors and PlotGUI pointer delegation."""
 
 from datetime import datetime
+import io
+import tkinter as tk
 from types import SimpleNamespace
 import warnings
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.figure import Figure
+import numpy as np
 import pytest
 
 from tobes_ui.captured_spectrum import CapturedSpectrum
@@ -300,7 +305,7 @@ def test_plot_gui_wires_motion_and_leave_callbacks(monkeypatch):
     assert 'motion_notify_event' in mpl_callbacks
     assert 'axes_leave_event' in mpl_callbacks
 
-    class _SpyGraph(Graph):
+    class _SpyGraph(Graph):  # pylint: disable=too-many-instance-attributes
         def __init__(self, canvas):
             super().__init__(canvas)
             self._xlim = XYGraph.DEFAULT_XLIM
@@ -310,6 +315,7 @@ def test_plot_gui_wires_motion_and_leave_callbacks(monkeypatch):
             self.next_motion = True
             self.next_leave = False
             self.redraws = 0
+            self.cursor_redraws = 0
 
         def _clear(self):
             pass
@@ -328,6 +334,9 @@ def test_plot_gui_wires_motion_and_leave_callbacks(monkeypatch):
         def redraw(self):
             self.redraws += 1
 
+        def redraw_cursor(self):
+            self.cursor_redraws += 1
+
     spy = _SpyGraph(make_canvas())
     stub_gui._graph = spy
     ev1, ev2, ev3 = (
@@ -340,11 +349,11 @@ def test_plot_gui_wires_motion_and_leave_callbacks(monkeypatch):
     )
     assert not spy.motion_calls
     assert stub_gui._root.flush_after() == 1 and spy.motion_calls == [ev3]
-    assert spy.redraws == 1
+    assert spy.cursor_redraws == 1 and spy.redraws == 0
 
     spy.next_motion = False
     mpl_callbacks['motion_notify_event'](ev3)
-    assert stub_gui._root.flush_after() == 1 and spy.redraws == 1
+    assert stub_gui._root.flush_after() == 1 and spy.cursor_redraws == 1
 
     # Pending motion followed by leave cancels deferred timer instead of resurrecting cursor
     mpl_callbacks['motion_notify_event'](ev1)
@@ -353,11 +362,11 @@ def test_plot_gui_wires_motion_and_leave_callbacks(monkeypatch):
     mpl_callbacks['axes_leave_event'](ev_leave)
     assert pending_id in stub_gui._root.cancelled_after_ids
     assert stub_gui._root.flush_after() == 0
-    assert spy.leave_calls == [ev_leave] and spy.redraws == 1
+    assert spy.leave_calls == [ev_leave] and spy.cursor_redraws == 1
 
     spy.next_leave = True
     mpl_callbacks['axes_leave_event'](ev_leave)
-    assert spy.redraws == 2
+    assert spy.cursor_redraws == 2 and spy.redraws == 0
 
     # Closing window cancels any queued motion callback
     mpl_callbacks['motion_notify_event'](ev2)
@@ -492,3 +501,107 @@ def test_locus_graph_crosshair_hide_leave_and_destroy():
     assert (cur._dot, cur._vline, cur._hline, cur._annot) == (None, None, None, None)
     assert not ax.lines
     assert not ax.texts
+
+
+@pytest.mark.parametrize(
+    ('graph_cls', 'x_pos', 'y_pos'),
+    [(GraphLine, 550.0, 100.0), (GraphOverlay, 550.0, 100.0), (GraphCIE1931, 0.3, 0.3)],
+)
+def test_cursor_blitting_agg_pixel_exact_invalidation_and_disconnect(
+    monkeypatch, graph_cls, x_pos, y_pos
+):
+    fig = Figure(figsize=(5, 4), dpi=100)
+    fig.add_subplot(111)
+    canvas = FigureCanvasAgg(fig)
+    spec = make_spectrum({wl: 100.0 for wl in range(380, 781, 10)}, name='flat')
+    graph = graph_cls(canvas, spectrum=spec)
+    cur = graph._cursor
+    assert cur._blit_enabled is True
+
+    counts = {'idle': 0, 'blit': 0}
+    orig_idle, orig_blit = canvas.draw_idle, canvas.blit
+
+    def _spy_idle(*args, **kwargs):
+        counts['idle'] += 1
+        return orig_idle(*args, **kwargs)
+
+    def _spy_blit(*args, **kwargs):
+        counts['blit'] += 1
+        return orig_blit(*args, **kwargs)
+
+    monkeypatch.setattr(canvas, 'draw_idle', _spy_idle)
+    monkeypatch.setattr(canvas, 'blit', _spy_blit)
+
+    graph.redraw_cursor()
+    assert counts == {'idle': 1, 'blit': 0}
+    canvas.draw()
+    clean_rgba = np.asarray(canvas.renderer.buffer_rgba()).copy()
+
+    assert graph.on_motion(_motion(canvas.figure.axes[0], x_pos, y_pos)) is True
+    graph.redraw_cursor()
+    assert counts == {'idle': 1, 'blit': 1}
+    active = [a for a in (cur._dot, cur._vline, cur._hline, cur._annot) if a is not None]
+    assert active and all(a.get_animated() for a in active)
+    assert not np.array_equal(clean_rgba, np.asarray(canvas.renderer.buffer_rgba()))
+
+    assert graph.on_leave() is True
+    graph.redraw_cursor()
+    assert counts == {'idle': 1, 'blit': 2}
+    assert np.array_equal(clean_rgba, np.asarray(canvas.renderer.buffer_rgba()))
+
+    assert graph.on_motion(_motion(canvas.figure.axes[0], x_pos, y_pos)) is True
+    graph.update(make_spectrum({wl: 200.0 for wl in range(380, 781, 10)}, name='up'))
+    assert cur._bg is None
+    canvas.draw()
+    assert cur._bg is not None
+    assert not np.array_equal(clean_rgba, np.asarray(canvas.renderer.buffer_rgba()))
+
+    x0, x1 = canvas.figure.axes[0].get_xlim()
+    canvas.figure.axes[0].set_xlim(x0 + 0.01, x1)
+    assert cur._bg is None
+    graph.redraw_cursor()
+    assert counts['idle'] == 2
+
+    graph.destroy()
+    assert not cur._canvas_cids and not cur._axis_cids and cur._bg is None
+
+
+def test_cursor_blitting_tkagg_pending_idle_and_high_dpi_savefig():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tk display unavailable: {exc}")
+    root.withdraw()
+    try:
+        fig = Figure(figsize=(5, 4), dpi=100)
+        ax = fig.add_subplot(111)
+        canvas = FigureCanvasTkAgg(fig, root)
+        canvas.get_tk_widget().pack()
+        root.update_idletasks()
+
+        spec = make_spectrum({wl: 100.0 for wl in range(380, 781, 10)}, name='flat')
+        graph = GraphCIE1931(canvas, spectrum=spec)
+        canvas.draw()
+        assert graph.on_motion(_motion(ax, 0.3, 0.3)) is True
+        assert graph._cursor.blit() is True
+        screen_size = graph._cursor._bg_size
+
+        canvas._idle_draw_id = 'pending'
+        assert graph._cursor.blit() is False
+        canvas._idle_draw_id = None
+
+        fig.savefig(io.BytesIO(), format='png', dpi=200)
+        assert graph._cursor._bg_size == screen_size
+
+        idle_calls = []
+        orig_idle = canvas.draw_idle
+        canvas.draw_idle = lambda *a, **kw: idle_calls.append(a)
+        graph.redraw_cursor()
+        assert len(idle_calls) == 1
+        canvas.draw_idle = orig_idle
+
+        canvas.draw()
+        assert graph._cursor.blit() is True
+        graph.destroy()
+    finally:
+        root.destroy()

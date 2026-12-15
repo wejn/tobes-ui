@@ -479,12 +479,12 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         if event is None or self._graph is None or self._closed:
             return
         if self._graph.on_motion(event):
-            self._graph.redraw()
+            self._graph.redraw_cursor()
 
     def _on_plot_leave(self, event):
         self._cancel_pending_motion()
         if self._graph is not None and not self._closed and self._graph.on_leave(event):
-            self._graph.redraw()
+            self._graph.redraw_cursor()
 
     def _setup_graph_options_frame(self, parent):
         outer = tk.Frame(parent)

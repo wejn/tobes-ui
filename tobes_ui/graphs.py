@@ -324,7 +324,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._legend = None
         self._legend_label: str | None = None
         self._shadow_pool = ArtistPool()
-        self._cursor = GraphCursor(self._axis)
+        self._cursor = GraphCursor(self._axis, canvas=self._canvas)
         self._xlim = self._axis.get_xlim()
         self._ylim = self._axis.get_ylim()
 
