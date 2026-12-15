@@ -7,7 +7,7 @@ from datetime import datetime
 from itertools import takewhile
 import pprint
 import struct
-import time
+import threading
 from typing import Callable
 
 import numpy as np
@@ -167,6 +167,7 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
         LOGGER.debug("Constants: %s", self.constants())
 
         self._integration_time_set = None  # See _set_integration_time()
+        self._stop_event = threading.Event()
 
     def constants(self):
         """Return list of spectrometer-related constants with their values"""
@@ -189,8 +190,13 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
         LOGGER.debug("%s -> %s", name, value)
         self._props.set(name, value)
 
+    def stop_stream(self):
+        """Interrupt an in-flight stream_data() sleep promptly."""
+        self._stop_event.set()
+
     def cleanup(self):
         """Cleanup function to ensure proper shutdown"""
+        self._stop_event.set()
         try:
             if self._spectrometer:
                 LOGGER.debug("cleaning up")
@@ -376,8 +382,9 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
             raise CaptureError("Not active")
 
         LOGGER.debug("enter")
+        self._stop_event.clear()
         try:
-            while True:
+            while not self._stop_event.is_set():
                 mode = self._props.exposure_mode
                 LOGGER.debug("Getting spectrum...")
                 if mode == ExposureMode.AUTOMATIC:
@@ -474,8 +481,8 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
                 if max_fps > 0:
                     sleepy_time = max(0, 1/max_fps - exp_time/1000000)
                     LOGGER.debug("thanks to max fps %.3f, sleeping for %.3fs", max_fps, sleepy_time)
-                    if sleepy_time > 0:
-                        time.sleep(sleepy_time)
+                    if sleepy_time > 0 and self._stop_event.wait(sleepy_time):
+                        break
         except CaptureError:
             raise
         except Exception as ex:

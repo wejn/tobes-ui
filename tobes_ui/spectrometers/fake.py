@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import pprint
 import random
-import time
+import threading
 from typing import Callable
 
 from tobes_ui.common import AttrDict
@@ -79,6 +79,7 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
         LOGGER.debug("Constants: %s", self.constants())
 
         self._integration_time_set = None  # See _set_integration_time()
+        self._stop_event = threading.Event()
 
     def constants(self):
         """Return list of spectrometer-related constants with their values"""
@@ -101,8 +102,13 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
         LOGGER.debug("%s -> %s", name, value)
         self._props.set(name, value)
 
+    def stop_stream(self):
+        """Interrupt an in-flight stream_data() sleep promptly."""
+        self._stop_event.set()
+
     def cleanup(self):
         """Cleanup function to ensure proper shutdown"""
+        self._stop_event.set()
 
     @property
     def device_id(self):
@@ -126,7 +132,8 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
 
     def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
         """Stream spectral data to the where_to callback, until told to stop"""
-        while True:
+        self._stop_event.clear()
+        while not self._stop_event.is_set():
             rp = max(0.0, min(1.0, self._props.randomize_by))
             spectrum = replace(
                 self._data,
@@ -159,7 +166,8 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
                 max_fps = 5
             sleepy_time = max(0, 1/max_fps)
             LOGGER.debug("thanks to max fps %.3f, sleeping for %.3fs", max_fps, sleepy_time)
-            time.sleep(sleepy_time)
+            if self._stop_event.wait(sleepy_time):
+                break
 
         LOGGER.debug("done")
         return self

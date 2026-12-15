@@ -296,6 +296,9 @@ class Spectrometer(ABC):
         Raises CaptureError in case things go pear shaped.
         """
 
+    def stop_stream(self):
+        """Optional hook to interrupt an in-flight stream_data() from another thread."""
+
     @abstractmethod
     def cleanup(self):
         """Cleanup function to ensure proper shutdown"""
