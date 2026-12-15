@@ -334,9 +334,9 @@ class LocusGraph(Graph):
             s=42,
             facecolors='none',
             edgecolors='#555555',
-            linestyles=':',
+            linestyles='-',
             linewidths=1.0,
-            alpha=0.85,
+            alpha=0.5,
             zorder=8,
         )
         return coll, {'spec': spec}
@@ -363,7 +363,7 @@ class LocusGraph(Graph):
             entry.artist.set_zorder(8)
 
     def _sync_shadows(self, spectrum, additional_items):
-        """Synchronize optional dotted shadow outlines for additional_items."""
+        """Synchronize optional solid shadow outlines for additional_items."""
         if not self._show_shadows or spectrum is None or spectrum.series().empty:
             self._shadow_pool.clear()
             return
@@ -418,7 +418,7 @@ class LocusGraph(Graph):
                     marker="o",
                     color="#F5F5F5",
                     markeredgecolor="#333333",
-                    markeredgewidth=0.75,
+                    markeredgewidth=1.2,
                     markersize=6.75,
                     zorder=10)
 

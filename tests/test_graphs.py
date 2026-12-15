@@ -463,26 +463,28 @@ def test_locus_graph_shadows_incremental_reuse_ref_styling_and_clear(monkeypatch
     # Redundant off emit is a no-op
     assert graph.apply_options('display', {'show_shadows': False}) == OptionApplyResult()
 
-    # Enabling shadows renders unfilled dotted gray outlines (dark outline for ref)
+    # Enabling shadows renders unfilled solid translucent outlines (dark outline for ref)
     assert graph.apply_options('display', {'show_shadows': True}) == OptionApplyResult(
         redraw=True
     )
     assert len(graph._shadow_pool) == 2
     assert len(canvas.axis.lines) == bg_lines + 1
     assert canvas.axis.get_legend() is None
+    assert graph._point.get_markeredgewidth() == pytest.approx(1.2)
+
+    def _assert_shadow_style(coll, zorder, lw):
+        # Solid translucent outlines have no dash sequence (None)
+        assert len(coll.get_facecolors()) == 0
+        assert coll.get_alpha() == pytest.approx(0.5)
+        assert coll.get_zorder() == zorder
+        assert coll.get_linewidths()[0] == pytest.approx(lw)
+        ls = coll.get_linestyles()
+        assert len(ls) == 1 and ls[0][1] is None
 
     coll2 = graph._shadow_pool.get(c2.uid).artist
     coll3 = graph._shadow_pool.get(c3.uid).artist
-    assert len(coll2.get_facecolors()) == 0
-    assert len(coll3.get_facecolors()) == 0
-    assert coll2.get_zorder() == 8
-    assert coll2.get_linewidths()[0] == pytest.approx(1.0)
-    assert coll3.get_zorder() == 9
-    assert coll3.get_linewidths()[0] == pytest.approx(1.2)
-    # Dotted linestyles have short dash length == linewidth (unlike dashed ~3.7 * lw)
-    ls2 = coll2.get_linestyles()
-    assert len(ls2) == 1
-    assert ls2[0][1][0] == pytest.approx(1.0)
+    _assert_shadow_style(coll2, 8, 1.0)
+    _assert_shadow_style(coll3, 9, 1.2)
 
     # Spy on _compute_locus_point: unchanged shadows must NOT recompute colorimetry
     computed = []
