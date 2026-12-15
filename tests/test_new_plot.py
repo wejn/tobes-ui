@@ -837,3 +837,85 @@ def test_update_bottom_labels_handles_none_and_zero_spectrum_time():
     gui._update_bottom_labels()
     assert acquisition_label.text == 'n/a'
     assert integration_label.text == 'n/a'
+
+
+def test_action_switch_graph_type_uses_explicit_ordered_enum_cycling(monkeypatch):
+    from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
+
+    assert PlotGUI.GRAPH_TYPE_ORDER == tuple(GraphType)
+
+    dropdown_calls = []
+    set_calls = []
+
+    class _DropdownStub:
+        def set_active(self, gt):
+            dropdown_calls.append(gt)
+
+    gui = make_headless_plot_gui(
+        graph=None,
+        graph_type=GraphType.LINE,
+        ui_elements={'graph_type_dropdown': _DropdownStub()},
+    )
+
+    def _fake_set_graph_type(gt):
+        set_calls.append(gt)
+        gui._graph_type = gt
+
+    monkeypatch.setattr(gui, 'action_set_graph_type', _fake_set_graph_type)
+
+    # At start of order: prev=True is a no-op
+    gui.action_switch_graph_type(prev=True)
+    assert not dropdown_calls
+    assert not set_calls
+
+    # Step forward through all remaining GraphTypes in explicit order
+    for _ in range(len(PlotGUI.GRAPH_TYPE_ORDER) - 1):
+        gui.action_switch_graph_type(prev=False)
+
+    expected_forward = list(PlotGUI.GRAPH_TYPE_ORDER[1:])
+    assert dropdown_calls == expected_forward
+    assert set_calls == expected_forward
+    assert gui._graph_type == GraphType.OVERLAY
+
+    # At end of order: prev=False is a no-op
+    dropdown_calls.clear()
+    set_calls.clear()
+    gui.action_switch_graph_type(prev=False)
+    assert not dropdown_calls
+    assert not set_calls
+
+    # Step backward all the way to the start
+    for _ in range(len(PlotGUI.GRAPH_TYPE_ORDER) - 1):
+        gui.action_switch_graph_type(prev=True)
+
+    expected_backward = list(reversed(PlotGUI.GRAPH_TYPE_ORDER[:-1]))
+    assert dropdown_calls == expected_backward
+    assert set_calls == expected_backward
+    assert gui._graph_type == GraphType.LINE
+
+    # None / unknown current graph type returns cleanly without raising
+    dropdown_calls.clear()
+    set_calls.clear()
+    gui._graph_type = None
+    gui.action_switch_graph_type(prev=True)
+    gui.action_switch_graph_type(prev=False)
+    assert not dropdown_calls
+    assert not set_calls
+
+    # Non-contiguous enum values cycle cleanly by order rather than GraphType(cur +/- 1)
+    monkeypatch.setattr(
+        gui,
+        'GRAPH_TYPE_ORDER',
+        (GraphType.LINE, GraphType.CIE1976UCS, GraphType.OVERLAY),
+    )
+    gui._graph_type = GraphType.LINE
+    gui.action_switch_graph_type(prev=False)
+    gui.action_switch_graph_type(prev=False)
+    gui.action_switch_graph_type(prev=True)
+    gui.action_switch_graph_type(prev=True)
+    assert set_calls == [
+        GraphType.CIE1976UCS,
+        GraphType.OVERLAY,
+        GraphType.CIE1976UCS,
+        GraphType.LINE,
+    ]

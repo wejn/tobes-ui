@@ -43,6 +43,10 @@ from tobes_ui.wrap_frame import WrapFrame
 class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
     """New plot GUI."""
 
+    GRAPH_TYPE_ORDER: tuple[GraphType, ...] = tuple(
+        item['graph_key'] for item in GraphTypeDropdown.GRAPHS
+    )
+
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         root,
@@ -820,20 +824,17 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         """Switch graph to previous/next type"""
         LOGGER.debug("%s", prev)
 
-        min_val = min(e.value for e in GraphType)
-        max_val = max(e.value for e in GraphType)
-        cur = self._graph_type.value
+        order = self.GRAPH_TYPE_ORDER
+        try:
+            idx = order.index(self._graph_type)
+        except ValueError:
+            return
 
-        graph_type = None
-        if prev and min_val < cur:
-            graph_type = GraphType(cur - 1)
-
-        if not prev and cur < max_val:
-            graph_type = GraphType(cur + 1)
-
-        if not graph_type:
+        next_idx = idx - 1 if prev else idx + 1
+        if not 0 <= next_idx < len(order):
             return  # no-op: can't move either way
 
+        graph_type = order[next_idx]
         if 'graph_type_dropdown' in self._ui_elements:
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
