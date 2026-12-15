@@ -44,13 +44,11 @@ class PlotState:  # pylint: disable=too-many-public-methods
     """Single source of truth for plot history, live capture, and selection.
 
     All mutations return a :class:`StateChange` delta so the UI can apply
-    Treeview and graph updates cleanly after each state transition finishes
-    (avoiding re-entrant eviction callbacks).
+    Treeview and graph updates cleanly after each state transition finishes.
     """
 
     def __init__(self, history_size: int = 50, auto_capture: bool = True) -> None:
-        self._history = SpectrumHistory(history_size, on_evict=self._on_history_evict)
-        self._pending_evicted: list[CapturedSpectrum] = []
+        self._history = SpectrumHistory(history_size)
         self._live_data: Spectrum | None = None
         self._live_item = LiveCapturedSpectrum(
             locked=True,
@@ -408,9 +406,8 @@ class PlotState:  # pylint: disable=too-many-public-methods
             new_locked = _apply_toggle(entry.locked, mode)
             if new_locked == entry.locked:
                 continue
-            self._history.set_locked(idx, new_locked)
             touched.append(entry)
-            evicted_all.extend(self._drain_evicted())
+            evicted_all.extend(self._history.set_locked(idx, new_locked))
 
         evicted_uids = {e.uid for e in evicted_all}
         updated = [e for e in touched if e.uid not in evicted_uids]
@@ -495,16 +492,6 @@ class PlotState:  # pylint: disable=too-many-public-methods
     def _get_live_data(self) -> Spectrum | None:
         return self._live_data
 
-    def _on_history_evict(self, entry: CapturedSpectrum) -> None:
-        self._pending_evicted.append(entry)
-
-    def _drain_evicted(self) -> list[CapturedSpectrum]:
-        if not self._pending_evicted:
-            return []
-        evicted = self._pending_evicted
-        self._pending_evicted = []
-        return evicted
-
     def _add_entries(
         self,
         entries: list[CapturedSpectrum],
@@ -516,9 +503,8 @@ class PlotState:  # pylint: disable=too-many-public-methods
         evicted_all: list[CapturedSpectrum] = []
 
         for entry in entries:
-            self._history.add(entry, select=False)
+            evicted_all.extend(self._history.add(entry, select=False))
             added.append(entry)
-            evicted_all.extend(self._drain_evicted())
 
         added_uids = {e.uid for e in added}
         evicted_uids = {e.uid for e in evicted_all}

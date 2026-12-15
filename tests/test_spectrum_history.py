@@ -5,7 +5,7 @@ import random
 import pytest
 
 from tobes_ui.captured_spectrum import CapturedSpectrum, LiveCapturedSpectrum
-from tobes_ui.spectrum_history import HistoryFullError, SpectrumHistory
+from tobes_ui.spectrum_history import SpectrumHistory
 
 # pylint: disable=missing-function-docstring
 
@@ -24,10 +24,15 @@ def names(h: SpectrumHistory) -> list[str]:
     return [e.file_name for e in h]
 
 
-def fill(h: SpectrumHistory, *specs: str) -> None:
-    """'a' = unlocked entry named a, 'A' = locked entry named a."""
+def fill(h: SpectrumHistory, *specs: str) -> list[CapturedSpectrum]:
+    """'a' = unlocked entry named a, 'A' = locked entry named a.
+
+    Returns all evicted entries in eviction order.
+    """
+    evicted: list[CapturedSpectrum] = []
     for s in specs:
-        h.add(make(s.lower(), locked=s.isupper()))
+        evicted.extend(h.add(make(s.lower(), locked=s.isupper())))
+    return evicted
 
 
 # ---- basics -----------------------------------------------------------------
@@ -38,8 +43,6 @@ def test_empty_state():
     assert len(h) == 0
     assert h.current is None
     assert h.current_index == -1
-    assert h.select_next() is False
-    assert h.select_prev() is False
 
 
 def test_invalid_max_size():
@@ -48,14 +51,12 @@ def test_invalid_max_size():
     h = SpectrumHistory(3)
     with pytest.raises(ValueError):
         h.max_size = 0
-    with pytest.raises(ValueError):
-        SpectrumHistory(3, overflow="nope")  # type: ignore[arg-type]
 
 
-def test_add_selects_new_entry_and_returns_index():
+def test_add_selects_new_entry_and_returns_empty_evicted():
     h = SpectrumHistory(5)
-    assert h.add(make("a")) == 0
-    assert h.add(make("b")) == 1
+    assert not h.add(make("a"))
+    assert not h.add(make("b"))
     assert h.current_index == 1
     assert h.current.file_name == "b"
 
@@ -64,25 +65,14 @@ def test_add_without_select_keeps_current():
     h = SpectrumHistory(5)
     fill(h, "a", "b")
     h.current_index = 0
-    h.add(make("c"), select=False)
+    assert not h.add(make("c"), select=False)
     assert h.current_index == 0
 
 
 def test_add_without_select_on_empty_still_selects():
     h = SpectrumHistory(5)
-    h.add(make("a"), select=False)
+    assert not h.add(make("a"), select=False)
     assert h.current_index == 0
-
-
-def test_navigation_bounds():
-    h = SpectrumHistory(5)
-    fill(h, "a", "b", "c")
-    assert h.select_next() is False
-    assert h.select_prev() and h.select_prev()
-    assert h.current_index == 0
-    assert h.select_prev() is False
-    assert h.select_next() is True
-    assert h.current_index == 1
 
 
 def test_current_index_setter_bounds():
@@ -101,109 +91,61 @@ def test_current_index_setter_bounds():
 
 def test_evicts_oldest_when_full():
     h = SpectrumHistory(3)
-    fill(h, "a", "b", "c", "d")
+    evicted = fill(h, "a", "b", "c", "d")
+    assert [e.file_name for e in evicted] == ["a"]
     assert names(h) == ["b", "c", "d"]
     assert h.current_index == 2
 
 
 def test_eviction_skips_locked():
     h = SpectrumHistory(3)
-    fill(h, "A", "b", "c", "d")
+    evicted = fill(h, "A", "b", "c", "d")
+    assert [e.file_name for e in evicted] == ["b"]
     assert names(h) == ["a", "c", "d"]
 
 
 def test_eviction_order_preserved_with_interleaved_locks():
     h = SpectrumHistory(4)
-    fill(h, "a", "B", "c", "D", "e", "f")
+    evicted = fill(h, "a", "B", "c", "D", "e", "f")
+    assert [e.file_name for e in evicted] == ["a", "c"]
     assert names(h) == ["b", "d", "e", "f"]
 
 
 def test_max_size_one():
     h = SpectrumHistory(1)
-    fill(h, "a", "b")
+    evicted = fill(h, "a", "b")
+    assert [e.file_name for e in evicted] == ["a"]
     assert names(h) == ["b"]
     assert h.current_index == 0
 
 
-def test_on_evict_called_oldest_first_and_not_on_remove():
-    evicted: list[str] = []
-    h = SpectrumHistory(2, on_evict=lambda e: evicted.append(e.file_name))
-    fill(h, "a", "b", "c", "d")
-    assert evicted == ["a", "b"]
-    h.remove(0)
-    assert evicted == ["a", "b"]
-
-
-def test_on_evict_exception_leaves_consistent_state():
-    def boom(_):
-        raise RuntimeError
-
-    h = SpectrumHistory(2, on_evict=boom)
-    fill(h, "a", "b")
-    with pytest.raises(RuntimeError):
-        h.add(make("c"))
-    assert names(h) == ["b", "c"]
-    assert h.current_index == 1
+def test_add_returns_evicted_oldest_first():
+    h = SpectrumHistory(2)
+    a, b, c, d = make("a"), make("b"), make("c"), make("d")
+    assert not h.add(a)
+    assert not h.add(b)
+    assert h.add(c) == [a]
+    assert h.add(d) == [b]
 
 
 # ---- full + all locked ------------------------------------------------------
 
 
-def test_all_locked_grow_mode_evicts_only_previous_unlocked_newest():
+def test_all_locked_evicts_only_previous_unlocked_newest():
     h = SpectrumHistory(3)
-    fill(h, "A", "B", "C")
-    h.add(make("d"))
+    assert not fill(h, "A", "B", "C")
+    d = make("d")
+    assert not h.add(d)
     assert names(h) == ["a", "b", "c", "d"]
-    h.add(make("e"))
+    assert h.add(make("e")) == [d]
     assert names(h) == ["a", "b", "c", "e"]
     assert h.current_index == 3
 
 
-def test_all_locked_grow_mode_locked_additions_grow_unbounded():
+def test_all_locked_additions_grow_unbounded():
     h = SpectrumHistory(2)
-    fill(h, "A", "B", "C", "D")
+    assert not fill(h, "A", "B", "C", "D")
     assert len(h) == 4
-
-
-def test_all_locked_reject_mode_raises_and_preserves_state():
-    h = SpectrumHistory(3, overflow="reject")
-    fill(h, "A", "B", "C")
-    h.current_index = 1
-    with pytest.raises(HistoryFullError):
-        h.add(make("d"))
-    assert names(h) == ["a", "b", "c"]
-    assert h.current_index == 1
-
-
-def test_reject_mode_allows_add_when_something_evictable():
-    h = SpectrumHistory(3, overflow="reject")
-    fill(h, "A", "b", "C")
-    h.add(make("d"))
-    assert names(h) == ["a", "c", "d"]
-
-
-def test_reject_mode_evicts_unlocked_newest_when_rest_locked():
-    h = SpectrumHistory(3, overflow="reject")
-    fill(h, "A", "B", "c")
-    h.add(make("d"))
-    assert names(h) == ["a", "b", "d"]
-
-
-def test_reject_mode_below_capacity_never_raises():
-    h = SpectrumHistory(3, overflow="reject")
-    fill(h, "A", "B")
-    h.add(make("c", locked=True))
-    assert len(h) == 3
-
-
-def test_reject_mode_recovers_after_unlock():
-    h = SpectrumHistory(2, overflow="reject")
-    fill(h, "A", "B")
-    with pytest.raises(HistoryFullError):
-        h.add(make("c"))
-    h.set_locked(0, False)
-    h.add(make("c"))
-    assert names(h) == ["b", "c"]
 
 
 # ---- current index tracking -------------------------------------------------
@@ -213,7 +155,8 @@ def test_current_shifts_down_when_older_entry_evicted():
     h = SpectrumHistory(3)
     fill(h, "a", "b", "c")
     h.current_index = 2
-    h.add(make("d"), select=False)
+    evicted = h.add(make("d"), select=False)
+    assert [e.file_name for e in evicted] == ["a"]
     assert h.current.file_name == "c"
 
 
@@ -221,7 +164,8 @@ def test_current_evicted_falls_onto_next_entry():
     h = SpectrumHistory(3)
     fill(h, "a", "b", "c")
     h.current_index = 0
-    h.add(make("d"), select=False)
+    evicted = h.add(make("d"), select=False)
+    assert [e.file_name for e in evicted] == ["a"]
     assert names(h) == ["b", "c", "d"]
     assert h.current_index == 0
     assert h.current.file_name == "b"
@@ -282,7 +226,7 @@ def test_remove_locked_requires_force():
 def test_negative_indices():
     h = SpectrumHistory(5)
     fill(h, "a", "b", "c")
-    h.set_locked(-1, True)
+    assert not h.set_locked(-1, True)
     assert h[2].locked
     assert h.remove(-2).file_name == "b"
     assert names(h) == ["a", "c"]
@@ -304,48 +248,32 @@ def test_index_out_of_range():
 def test_lock_prevents_eviction():
     h = SpectrumHistory(2)
     fill(h, "a", "b")
-    h.set_locked(0, True)
-    h.add(make("c"))
+    assert not h.set_locked(0, True)
+    evicted = h.add(make("c"))
+    assert [e.file_name for e in evicted] == ["b"]
     assert names(h) == ["a", "c"]
 
 
-def test_unlock_below_scan_hint_makes_entry_evictable_again():
-    # Regression guard for the internal "oldest unlocked" hint.
-    h = SpectrumHistory(3)
-    fill(h, "A", "B", "c")
-    h.add(make("d"))  # scan advances hint past the locked prefix
-    assert names(h) == ["a", "b", "d"]
-    h.set_locked(0, False)  # len == max_size, so no trim yet
-    assert names(h) == ["a", "b", "d"]
-    h.add(make("e"))
-    assert names(h) == ["b", "d", "e"]
-
-
-def test_unlock_triggers_trim_when_over_limit():
+def test_unlock_triggers_trim_and_returns_evicted():
     h = SpectrumHistory(2)
     fill(h, "A", "B", "c")
     assert len(h) == 3
-    h.set_locked(0, False)
+    a = h[0]
+    assert h.set_locked(0, False) == [a]
     assert names(h) == ["b", "c"]
 
 
 def test_unlock_does_not_evict_newest():
     h = SpectrumHistory(1)
-    fill(h, "A", "b")
+    fill(h, "A", "B")
     assert names(h) == ["a", "b"]
-    h.set_locked(0, False)
+    # Unlocking newest alone cannot evict it
+    assert not h.set_locked(1, False)
+    assert names(h) == ["a", "b"]
+    # Unlocking oldest evicts oldest, keeping newest
+    a = h[0]
+    assert h.set_locked(0, False) == [a]
     assert names(h) == ["b"]
-
-
-def test_remove_locked_prefix_entry_keeps_hint_valid():
-    h = SpectrumHistory(3)
-    fill(h, "A", "B", "c", "d")  # hint now past the locked prefix
-    h.remove(0, force=True)
-    h.set_locked(0, False)  # old "b", now at index 0
-    h.add(make("e"))
-    h.add(make("f"))
-    assert "b" not in names(h)
-    assert len(h) <= 3
 
 
 # ---- max_size changes -------------------------------------------------------
@@ -443,16 +371,16 @@ def test_indexed_reflects_post_eviction_indices():
 
 def test_repr_empty():
     assert repr(SpectrumHistory(3)) == (
-        "SpectrumHistory(len=0, max_size=3, current=-1, overflow='grow', entries=[])"
+        "SpectrumHistory(len=0, max_size=3, current=-1, entries=[])"
     )
 
 
 def test_repr_marks_current_and_locked():
-    h = SpectrumHistory(5, overflow="reject")
+    h = SpectrumHistory(5)
     fill(h, "a", "B", "c")
     h.current_index = 1
     assert repr(h) == (
-        "SpectrumHistory(len=3, max_size=5, current=1, overflow='reject', "
+        "SpectrumHistory(len=3, max_size=5, current=1, "
         "entries=['a', >'b'[L], 'c'])"
     )
 
@@ -479,26 +407,29 @@ def test_repr_quotes_awkward_file_names():
 
 
 class _Ref:
-    """Naive O(n) reference implementation (grow mode)."""
+    """Naive reference implementation."""
 
     def __init__(self, max_size: int) -> None:
         self.e: list[CapturedSpectrum] = []
         self.max = max_size
         self.cur = -1
 
-    def rm(self, i: int) -> None:
-        self.e.pop(i)
+    def rm(self, i: int) -> CapturedSpectrum:
+        removed = self.e.pop(i)
         if i < self.cur:
             self.cur -= 1
         elif i == self.cur:
             self.cur = min(self.cur, len(self.e) - 1)
+        return removed
 
-    def trim(self) -> None:
+    def trim(self) -> list[CapturedSpectrum]:
+        evicted: list[CapturedSpectrum] = []
         while len(self.e) > self.max:
             i = next((k for k, x in enumerate(self.e) if not x.locked), None)
             if i is None or i == len(self.e) - 1:
                 break
-            self.rm(i)
+            evicted.append(self.rm(i))
+        return evicted
 
 
 @pytest.mark.parametrize("seed", range(200))
@@ -515,17 +446,16 @@ def test_matches_reference_model(seed: int):
             counter += 1
             entry = make(f"e{counter}", locked=rng.random() < 0.4)
             select = rng.random() < 0.7
-            h.add(entry, select=select)
+            evicted = h.add(entry, select=select)
             ref.e.append(entry)
             if select or ref.cur < 0:
                 ref.cur = len(ref.e) - 1
-            ref.trim()
+            assert evicted == ref.trim()
         elif op in ("lock", "unlock") and ref.e:
             i = rng.randrange(len(ref.e))
             locked = op == "lock"
-            h.set_locked(i, locked)
-            if not locked:
-                ref.trim()
+            evicted = h.set_locked(i, locked)
+            assert evicted == (ref.trim() if not locked else [])
         elif op in ("remove", "force") and ref.e:
             i = rng.randrange(len(ref.e))
             force = op == "force"
@@ -576,15 +506,15 @@ def test_history_uid_lookup_across_add_remove_and_evict():
     assert h.get_by_uid(a.uid) is None
     assert h.index_of_uid(a.uid) is None
 
-    h.add(a)
-    h.add(b)
+    assert not h.add(a)
+    assert not h.add(b)
     assert h.get_by_uid(a.uid) is a
     assert h.get_by_uid(b.uid) is b
     assert h.index_of_uid(a.uid) == 0
     assert h.index_of_uid(b.uid) == 1
 
     # Adding c evicts a
-    h.add(c)
+    assert h.add(c) == [a]
     assert h.get_by_uid(a.uid) is None
     assert h.index_of_uid(a.uid) is None
     assert h.get_by_uid(b.uid) is b
