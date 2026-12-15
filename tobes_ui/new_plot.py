@@ -465,6 +465,22 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
 
         return outer
 
+    def _max_fps_limits(self, sm) -> tuple[float, float]:
+        """Return (min_fps, max_fps) from spectrometer metadata or CaptureControl defaults."""
+        default_min, default_max = CaptureControl.DEFAULT_MAX_FPS_LIMITS
+        if not hasattr(sm, 'property_info'):
+            return CaptureControl.DEFAULT_MAX_FPS_LIMITS
+        info = sm.property_info('max_fps')
+        if not info:
+            return CaptureControl.DEFAULT_MAX_FPS_LIMITS
+        raw_min = info.get('min')
+        raw_max = info.get('max')
+        min_fps = float(raw_min) if raw_min is not None else default_min
+        max_fps = float(raw_max) if raw_max is not None else default_max
+        if min_fps > max_fps:
+            return CaptureControl.DEFAULT_MAX_FPS_LIMITS
+        return (min_fps, max_fps)
+
     def _setup_capture_options_frame(self, parent):  # pylint: disable=too-many-locals
         cof_outer = tk.Frame(parent)
         # do NOT call grid(), this is managed by CollapsiblePanedWindow
@@ -502,29 +518,37 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         sm = self._spectrometer
         initial_ic, disabled_minmax = self._initial_integration_config()
         controls = {
-            'integration_control': IntegrationControl(cof, data=initial_ic,
-                                                      disabled_minmax=disabled_minmax,
-                                                      on_change=self._apply_integration_ctrl),
+            'integration_control': IntegrationControl(
+                cof,
+                data=initial_ic,
+                disabled_minmax=disabled_minmax,
+                exposure_limits=self._exposure_limits_ms(),
+                on_change=self._apply_integration_ctrl,
+            ),
             'sampling_control': SamplingControl(cof,
                                                 on_change=self._apply_sampling_ctrl),
             'smoothing_control': SmoothingControl(cof,
                                                   on_change=self._apply_smoothing_ctrl),
         }
 
-        # If the SM has at least one of the properties
         props = sm.properties()
-        if 'max_fps' in props or 'correct_dark_counts' in props or 'correct_nonlinearity' in props:
+        capture_keys = ('correct_dark_counts', 'correct_nonlinearity', 'max_fps')
+        if any(k in props for k in capture_keys):
             initial_cc = {
-                    'correct_dark_counts': sm.property_getdef('correct_dark_counts', False),
-                    'correct_nonlinearity': sm.property_getdef('correct_nonlinearity', False),
-                    'max_fps': sm.property_getdef('max_fps', 1000),
+                k: props[k] for k in capture_keys if k in props and props[k] is not None
             }
-            self._capture_flags = {k: bool(v) for k, v in initial_cc.items() if k != 'max_fps'}
-            controls.update({
-                'capture_control': CaptureControl(cof,
-                                                  data=initial_cc,
-                                                  on_change=self._apply_capture_ctrl),
-            })
+            self._capture_flags = {
+                k: bool(v) for k, v in initial_cc.items() if k != 'max_fps'
+            }
+            controls['capture_control'] = CaptureControl(
+                cof,
+                data=initial_cc,
+                show_dark_corr='correct_dark_counts' in props,
+                show_nl_corr='correct_nonlinearity' in props,
+                show_max_fps='max_fps' in props,
+                max_fps_limits=self._max_fps_limits(sm),
+                on_change=self._apply_capture_ctrl,
+            )
 
         self._ui_elements.update(controls)
         cof.add_many(controls.values())
@@ -680,9 +704,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
                 if flags.get(key, False) != new_val:
                     trash_agg_sm = True
                 flags[key] = new_val
-        self._set_spectrometer_properties(updates)
-        if trash_agg_sm:
-            self._spectrum_agg_sm.clear()  # trash the aggregator / smoother
+        self._set_spectrometer_properties(updates, reset_agg=trash_agg_sm)
 
     def _apply_sampling_ctrl(self, data):
         """Applies Sampling Control data"""

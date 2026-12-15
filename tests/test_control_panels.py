@@ -42,11 +42,13 @@ def _tk_root_fixture():
 ALL_CONTROL_PANELS = [
     (AxisControl, {'show_vis': True, 'allow_float': False, 'absolute_limits': (0, 10000)}),
     (CaptureControl, {}),
+    (CaptureControl, {'show_dark_corr': False, 'show_nl_corr': False, 'show_max_fps': True}),
     (DisplayControl, {}),
     (DisplayControl, {'show_legend_toggle': True}),
     (DisplayControl, {'show_shadows_toggle': True}),
     (DisplayControl, {'show_raw_data_toggle': False, 'show_shadows_toggle': True}),
     (IntegrationControl, {}),
+    (IntegrationControl, {'exposure_limits': (0.1, 5000.0)}),
     (PeakDetectionControl, {}),
     (ReferenceMatchControl, {}),
     (ReferenceScaleControl, {}),
@@ -428,3 +430,159 @@ def test_control_panel_deep_copies_default_and_passed_data(monkeypatch):
     p3 = _NestedDefaultPanel(parent=None, data=passed)
     p3.controls_state['nested']['items'].append(10)
     assert passed == {'mode': 'manual', 'nested': {'items': [9]}}
+
+
+def test_capture_control_capabilities_and_freerun_max_fps(tk_root):
+    # Default CaptureControl allows max_fps=0 (freerun) and clamps negative values to 0.0
+    events = []
+    cap_all = CaptureControl(tk_root, data={'max_fps': 1.5}, on_change=events.append)
+    cap_all._max_fps_spinbox.set(0.0)
+    assert cap_all.controls_state['max_fps'] == pytest.approx(0.0)
+    assert events[-1]['max_fps'] == pytest.approx(0.0)
+    cap_all._max_fps_spinbox.set(-5.0)
+    assert cap_all.controls_state['max_fps'] == pytest.approx(0.0)
+    cap_all._max_fps_spinbox.set(1000.0)
+    assert cap_all.controls_state['max_fps'] == pytest.approx(1000.0)
+    cap_all.destroy()
+
+    # FakeSpectrometer-style: max_fps only (no dark or NL checkboxes shown)
+    events.clear()
+    cap_fps_only = CaptureControl(
+        tk_root,
+        data={'max_fps': 0.5},
+        show_dark_corr=False,
+        show_nl_corr=False,
+        show_max_fps=True,
+        max_fps_limits=(0.0, 1000.0),
+        on_change=events.append,
+    )
+    assert not events
+    assert cap_fps_only._cd_cbox is None
+    assert cap_fps_only._nl_cbox is None
+    assert cap_fps_only._max_fps_spinbox is not None
+    assert cap_fps_only._max_fps_spinbox.grid_info()['row'] == 0
+    assert cap_fps_only.controls_state == {'max_fps': 0.5}
+    cap_fps_only._max_fps_spinbox.set(0.0)
+    assert cap_fps_only.controls_state == {'max_fps': 0.0}
+    assert events == [{'max_fps': 0.0}]
+    cap_fps_only.destroy()
+
+    # Dark-only and NL-only configurations emit only their own keys
+    cap_dark = CaptureControl(
+        tk_root,
+        data={'correct_dark_counts': True},
+        show_dark_corr=True,
+        show_nl_corr=False,
+        show_max_fps=False,
+    )
+    assert cap_dark._cd_cbox is not None
+    assert cap_dark._nl_cbox is None
+    assert cap_dark._max_fps_spinbox is None
+    assert cap_dark.controls_state == {'correct_dark_counts': True}
+    cap_dark.destroy()
+
+    cap_nl = CaptureControl(
+        tk_root,
+        data={'correct_nonlinearity': True},
+        show_dark_corr=False,
+        show_nl_corr=True,
+        show_max_fps=False,
+    )
+    assert cap_nl._cd_cbox is None
+    assert cap_nl._nl_cbox is not None
+    assert cap_nl._max_fps_spinbox is None
+    assert cap_nl.controls_state == {'correct_nonlinearity': True}
+    cap_nl.destroy()
+
+
+def test_integration_control_sub_ms_backend_bounds_and_label_click(tk_root):
+    events = []
+    ctrl = IntegrationControl(
+        tk_root,
+        data={'mode': 'auto', 'min': 0.5, 'max': 5000.0, 'value': 0.2},
+        exposure_limits=(0.1, 5000.0),
+        on_change=events.append,
+    )
+    assert not events
+    assert ctrl.controls_state == {'mode': 'auto', 'min': 0.5, 'max': 5000.0}
+    assert float(ctrl._auto_min_spinbox.increment) == pytest.approx(0.1)
+    assert float(ctrl._auto_max_spinbox.increment) == pytest.approx(1.0)
+    assert float(ctrl._manual_value_spinbox.increment) == pytest.approx(0.1)
+
+    ctrl._auto_min_spinbox.set(0.05)
+    assert ctrl.controls_state['min'] == pytest.approx(0.1)
+    ctrl._auto_max_spinbox.set(10000.0)
+    assert ctrl.controls_state['max'] == pytest.approx(5000.0)
+
+    # Label formatting preserves sub-ms float and click copies float into manual mode
+    ctrl.integration_time = None
+    assert ctrl._integration_time_var.get() == 'n/a'
+    ctrl._on_integration_time_click(None)
+    assert ctrl._mode.get() == 'auto'
+
+    ctrl.integration_time = 0.5
+    assert ctrl._integration_time_var.get() == '0.5'
+    assert ctrl.integration_time == pytest.approx(0.5)
+    events.clear()
+    ctrl._on_integration_time_click(None)
+    assert ctrl._mode.get() == 'manual'
+    assert ctrl.controls_state == {'mode': 'manual', 'value': pytest.approx(0.5)}
+    assert events == [{'mode': 'manual', 'value': pytest.approx(0.5)}]
+    ctrl.destroy()
+
+
+def test_initial_integration_config_and_setup_capture_options_capabilities(tk_root):
+    class _BackendSpySM:
+        def __init__(self, props, info_map):
+            self._props = dict(props)
+            self._info_map = dict(info_map)
+
+        def properties(self):
+            return dict(self._props)
+
+        def property_get(self, name):
+            return self._props[name]
+
+        def property_info(self, name):
+            return self._info_map.get(name)
+
+    # TorchBearer-like: (100, 5000000) us -> (0.1, 5000.0) ms, no capture props
+    tb_sm = _BackendSpySM(
+        {'exposure_mode': ExposureMode.MANUAL, 'exposure_time': 500},
+        {'exposure_time': {'name': 'exposure_time', 'min': 100, 'max': 5000000}},
+    )
+    tb_gui = make_headless_plot_gui(spectrometer=tb_sm, refresh_type=RefreshType.NONE)
+    assert tb_gui._exposure_limits_ms() == pytest.approx((0.1, 5000.0))
+    cfg, disabled = tb_gui._initial_integration_config()
+    assert cfg == {'mode': 'manual', 'value': pytest.approx(0.5)}
+    assert disabled is True
+    tb_frame = tb_gui._setup_capture_options_frame(tk_root)
+    assert 'capture_control' not in tb_gui._ui_elements
+    assert tb_gui._ui_elements.integration_control._exposure_limits == pytest.approx((0.1, 5000.0))
+    tb_frame.destroy()
+
+    # FakeSpectrometer-like: max_fps only (no dark/NL), Ocean-like exposure bounds
+    fake_sm = _BackendSpySM(
+        {
+            'exposure_mode': ExposureMode.AUTOMATIC,
+            'exposure_time': 10000,
+            'auto_min_exposure_time': None,
+            'auto_max_exposure_time': None,
+            'max_fps': 0.5,
+        },
+        {
+            'exposure_time': {'name': 'exposure_time', 'min': 1000, 'max': 65000000},
+            'max_fps': {'name': 'max_fps', 'min': 0.0, 'max': 1000.0},
+        },
+    )
+    fake_gui = make_headless_plot_gui(spectrometer=fake_sm, refresh_type=RefreshType.NONE)
+    fake_frame = fake_gui._setup_capture_options_frame(tk_root)
+    cap_ctrl = fake_gui._ui_elements.capture_control
+    assert cap_ctrl._cd_cbox is None
+    assert cap_ctrl._nl_cbox is None
+    assert cap_ctrl._max_fps_spinbox is not None
+    assert cap_ctrl.controls_state == {'max_fps': pytest.approx(0.5)}
+    assert fake_gui._ui_elements.integration_control._exposure_limits == pytest.approx(
+        (1.0, 65000.0)
+    )
+    fake_frame.destroy()

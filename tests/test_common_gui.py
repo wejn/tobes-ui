@@ -18,7 +18,7 @@ from tests.gui_helpers import HeadlessRoot as _FakeRoot, make_headless_plot_gui
 from tests.test_graph_options import make_spectrum
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access
-# pylint: disable=too-few-public-methods,too-many-instance-attributes,too-many-arguments
+# pylint: disable=too-few-public-methods,too-many-instance-attributes,too-many-arguments,too-many-lines
 
 
 class _FakeSpectrometer:
@@ -540,6 +540,7 @@ def test_apply_controls_use_cached_properties_without_querying_spectrometer():
 
         gui._apply_integration_ctrl({'mode': 'auto', 'min': 2, 'max': 100})
         assert sm.set_many_event.wait(timeout=1.0)
+        gui._process_event_queue()
         assert sm.properties_calls == 1  # No extra properties() calls during worker lifetime
         assert sm.property_get('auto_min_exposure_time') == 2000
         assert sm.property_get('auto_max_exposure_time') == 100000
@@ -561,20 +562,24 @@ def test_apply_controls_use_cached_properties_without_querying_spectrometer():
             },
         )
         assert sm.set_many_event.wait(timeout=1.0)
+        gui._process_event_queue()
         assert not cleared
         assert sm.properties_calls == 1
         assert 'unknown_prop' not in sm._props
 
-        # Toggling correct_dark_counts False -> True clears agg/sm
+        # Toggling correct_dark_counts False -> True defers agg/sm reset until worker applies it
         sm.set_many_event.clear()
         PlotGUI._apply_capture_ctrl(gui, {'correct_dark_counts': True})
         assert sm.set_many_event.wait(timeout=1.0)
+        assert not cleared  # Not cleared before event queue runs on main thread
+        gui._process_event_queue()
         assert len(cleared) == 1
 
         # Re-applying correct_dark_counts=True sees updated cache -> does NOT clear again
         sm.set_many_event.clear()
         PlotGUI._apply_capture_ctrl(gui, {'correct_dark_counts': True})
         assert sm.set_many_event.wait(timeout=1.0)
+        gui._process_event_queue()
         assert len(cleared) == 1
         assert sm.properties_calls == 1
     finally:
@@ -992,3 +997,152 @@ def test_on_close_unregisters_atexit_cleanup_on_normal_and_wedged_shutdown(monke
     finally:
         unwedge.set()
         worker.join(timeout=1.0)
+
+
+def test_apply_integration_ctrl_converts_sub_ms_floats_to_int_us():
+    from tobes_ui.properties import IntProperty  # pylint: disable=import-outside-toplevel
+    from tobes_ui.spectrometer import SpectrometerProperties  # pylint: disable=import-outside-toplevel
+
+    class _TypedProps(SpectrometerProperties):
+        auto_min_exposure_time = IntProperty(min_value=1, max_value=5000000)
+        auto_max_exposure_time = IntProperty(min_value=1, max_value=5000000)
+
+    class _TypedSM:
+        def __init__(self):
+            self._props = _TypedProps(
+                exposure_mode=ExposureMode.AUTOMATIC,
+                exposure_time=10000,
+                auto_min_exposure_time=1000,
+                auto_max_exposure_time=500000,
+            )
+            self._props.configure('exposure_time', min_value=100, max_value=5000000)
+
+        def properties(self):
+            return {p['name']: self._props.get(p['name']) for p in self._props.properties()}
+
+        def properties_set_many(self, updates):
+            for name, value in updates.items():
+                self._props.set(name, value)
+
+    sm = _TypedSM()
+    gui = _TestGUI(_FakeRoot(), sm, auto_start=False)
+    try:
+        gui._apply_integration_ctrl({'mode': 'manual', 'value': 0.1})
+        assert sm._props.exposure_time == 100
+        assert isinstance(sm._props.exposure_time, int)
+
+        gui._apply_integration_ctrl({'mode': 'manual', 'value': 0.29})
+        assert sm._props.exposure_time == 290
+        assert isinstance(sm._props.exposure_time, int)
+
+        gui._apply_integration_ctrl({'mode': 'auto', 'min': 0.5, 'max': 250.5})
+        assert sm._props.auto_min_exposure_time == 500
+        assert sm._props.auto_max_exposure_time == 250500
+        assert isinstance(sm._props.auto_min_exposure_time, int)
+        assert isinstance(sm._props.auto_max_exposure_time, int)
+    finally:
+        gui._on_close()
+
+
+def test_agg_reset_synchronized_with_worker_property_apply_does_not_mix_frames():
+    frame2_ready = threading.Event()
+    release_frame2 = threading.Event()
+    frame3_pushed = threading.Event()
+
+    def stream_fn(where_to):
+        s1 = make_spectrum({500: 100.0}, name='f1')
+        s2 = make_spectrum({500: 100.0}, name='f2')
+        s3 = make_spectrum({500: 500.0}, name='f3')
+
+        if not where_to(s1, True):
+            return
+        frame2_ready.set()
+        release_frame2.wait(timeout=2.0)
+        if not where_to(s2, True):
+            return
+        if not where_to(s3, True):
+            return
+        frame3_pushed.set()
+        release_frame2.wait(timeout=2.0)
+
+    sm = _FakeSpectrometer(stream_fn=stream_fn)
+    gui = _TestGUI(_FakeRoot(), sm, auto_start=True)
+    try:
+        gui._spectrum_agg.func = 'avg'
+        gui._spectrum_agg.window_size = 4
+        gui._set_refresh_type(RefreshType.CONTINUOUS)
+        assert frame2_ready.wait(timeout=1.0)
+
+        # Drain Frame 1 into aggregator
+        gui._process_event_queue()
+        assert gui._spectrum.spd[500] == pytest.approx(100.0)
+        assert gui._spectrum_agg._items == 1
+
+        # Queue dark-counts toggle while worker is paused inside Frame 2 read (old setting)
+        PlotGUI._apply_capture_ctrl(gui, {'correct_dark_counts': True})
+        # Aggregator MUST NOT be prematurely cleared before Frame 2 drains
+        assert gui._spectrum_agg._items == 1
+
+        # Let Frame 2 finish and worker apply property -> pushes reset barrier between F2 and F3
+        release_frame2.set()
+        assert sm.set_many_event.wait(timeout=1.0)
+        assert frame3_pushed.wait(timeout=1.0)
+
+        # First queue drain processes Frame 2 (old 100.0) then executes the reset barrier
+        gui._process_event_queue()
+        assert gui._spectrum.spd[500] == pytest.approx(100.0)
+        assert gui._spectrum_agg._items == 0
+
+        # Second queue drain processes Frame 3 (new 500.0) cleanly with zero mixing
+        gui._process_event_queue()
+        assert gui._spectrum.spd[500] == pytest.approx(500.0)
+        assert gui._spectrum_agg._items == 1
+    finally:
+        release_frame2.set()
+        gui._on_close()
+
+
+def test_failed_property_update_does_not_reset_aggregator():
+    root = _FakeRoot()
+    sm = _FakeSpectrometer()
+    sm.set_many_error = ValueError('rejected')
+    gui = _TestGUI(root, sm, auto_start=True)
+    cleared = []
+    try:
+        gui._spectrum_agg_sm = SimpleNamespace(clear=lambda: cleared.append(True))
+        gui._apply_integration_ctrl({'mode': 'manual', 'value': 25})
+        assert sm.set_many_event.wait(timeout=1.0)
+        assert _wait_for(lambda: bool(gui._events))
+        gui._process_event_queue()
+        assert any('Property update error: rejected' in msg for msg in gui.status_messages)
+        assert not cleared
+    finally:
+        gui._on_close()
+
+
+def test_process_spectrum_resets_aggregator_when_exposure_time_changes():
+    from dataclasses import replace  # pylint: disable=import-outside-toplevel
+
+    gui = _TestGUI(_FakeRoot(), _FakeSpectrometer(), auto_start=False)
+    try:
+        gui._spectrum_agg.func = 'avg'
+        gui._spectrum_agg.window_size = 4
+
+        f1 = replace(make_spectrum({500: 100.0}, name='f1'), time=10.0)
+        f2 = replace(make_spectrum({500: 200.0}, name='f2'), time=10.0)
+        f3 = replace(make_spectrum({500: 500.0}, name='f3'), time=25.0)
+        f4 = replace(make_spectrum({500: 700.0}, name='f4'), time=25.0)
+
+        gui._process_spectrum(f1, True)
+        gui._process_spectrum(f2, True)
+        assert gui._spectrum.spd[500] == pytest.approx(150.0)
+
+        # Exposure time jump (10 -> 25 ms) resets aggregator automatically
+        gui._process_spectrum(f3, True)
+        assert gui._spectrum.spd[500] == pytest.approx(500.0)
+
+        # Subsequent frame at same exposure time (25 ms) averages normally with f3
+        gui._process_spectrum(f4, True)
+        assert gui._spectrum.spd[500] == pytest.approx(600.0)
+    finally:
+        gui._on_close()

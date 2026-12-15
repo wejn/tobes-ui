@@ -547,6 +547,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         controls = {
             'integration_control': IntegrationControl(controls_frame, data=initial_ic,
                                                       disabled_minmax=disabled_minmax,
+                                                      exposure_limits=self._exposure_limits_ms(),
                                                       on_change=self._apply_integration_ctrl),
             'sampling_control': SamplingControl(controls_frame,
                                                 on_change=self._apply_sampling_ctrl),

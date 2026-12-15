@@ -48,11 +48,13 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
         self._refresh_type = initial_rt
         self._refresh_cond = threading.Condition()
         self._pending_properties: dict = {}
+        self._pending_reset_agg = False
         self._property_names: frozenset[str] | None = None
 
         self._spectrum_agg = SpectrumAggregator(1)
         self._spectrum_sm = SpectrumSmoother(0, "boxcar")
         self._spectrum_agg_sm = SpectrumAggregatorSmoother(self._spectrum_agg, self._spectrum_sm)
+        self._last_agg_exposure_time = None
         self._spectrum = None  # Spectrum captured by spectrometer (last)
 
         self._event_lock = threading.Lock()
@@ -112,6 +114,11 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
     def _setup_ui(self):
         """Setup UI, inserting elements into self._ui_elements as needed."""
 
+    def _reset_spectrum_agg_sm(self):
+        """Reset spectrum aggregator/smoother state on the main thread."""
+        self._last_agg_exposure_time = None
+        self._spectrum_agg_sm.clear()
+
     def _process_spectrum(self, spectrum, usable):
         """Processes captured spectrum, runs in main thread.
 
@@ -121,6 +128,12 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
         if 'integration_control' in self._ui_elements:
             self._ui_elements.integration_control.integration_time = spectrum.time
         if usable:
+            if (
+                self._last_agg_exposure_time is not None
+                and spectrum.time != self._last_agg_exposure_time
+            ):
+                self._spectrum_agg_sm.clear()
+            self._last_agg_exposure_time = spectrum.time
             self._spectrum = self._spectrum_agg_sm.add(spectrum)
 
     @abstractmethod
@@ -151,7 +164,7 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
             self._property_names = frozenset(self._spectrometer.properties())
         return self._property_names
 
-    def _set_spectrometer_properties(self, updates: dict):
+    def _set_spectrometer_properties(self, updates: dict, *, reset_agg: bool = False):
         """Queue spectrometer property updates to apply safely on the worker thread.
 
         If the worker thread is not running (e.g. pre-start or headless unit tests),
@@ -164,30 +177,41 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
             worker = self._worker_thread
             if worker is not None and worker.is_alive():
                 self._pending_properties.update(updates)
+                if reset_agg:
+                    self._pending_reset_agg = True
                 self._refresh_cond.notify_all()
                 return
 
         self._spectrometer.properties_set_many(dict(updates))
+        if reset_agg:
+            self._reset_spectrum_agg_sm()
 
     def _apply_pending_properties(self):
         """Pop and apply queued spectrometer property updates on the worker thread."""
         with self._refresh_cond:
-            if not self._pending_properties:
+            if not self._pending_properties and not self._pending_reset_agg:
                 return
             pending = self._pending_properties
             self._pending_properties = {}
+            reset_agg = self._pending_reset_agg
+            self._pending_reset_agg = False
 
         spectrometer = self._spectrometer
         if spectrometer is None:
             return
 
         try:
-            spectrometer.properties_set_many(pending)
+            if pending:
+                spectrometer.properties_set_many(pending)
         except Exception as ex:  # pylint: disable=broad-exception-caught
             LOGGER.debug("Failed to apply spectrometer properties %s", pending, exc_info=True)
             self._push_event(
                 lambda ex=ex: self._update_status(f'Property update error: {ex}')
             )
+            return
+
+        if reset_agg:
+            self._push_event(self._reset_spectrum_agg_sm)
 
     def _pop_next_event(self, *, allow_spectrum: bool):
         with self._event_lock:
@@ -257,7 +281,7 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
 
         match rt:
             case RefreshType.CONTINUOUS:
-                self._spectrum_agg_sm.clear()
+                self._reset_spectrum_agg_sm()
                 self._update_status('Starting capture...')
             case RefreshType.NONE:
                 self._update_status('Stopping capture...')
@@ -265,7 +289,7 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
                 if old_rt == RefreshType.CONTINUOUS:
                     self._update_status('Switching to single capture...')
                 else:
-                    self._spectrum_agg_sm.clear()
+                    self._reset_spectrum_agg_sm()
                     self._update_status('Starting single capture...')
             case RefreshType.DISABLED:
                 self._update_status('Disabling capture...')
@@ -382,6 +406,7 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
         with self._refresh_cond:
             self._refresh_type = RefreshType.DISABLED
             self._pending_properties.clear()
+            self._pending_reset_agg = False
             self._refresh_cond.notify_all()
             worker = self._worker_thread
             self._worker_thread = None
@@ -423,13 +448,39 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
 
         self._root.destroy()
 
+    _DEFAULT_EXPOSURE_LIMITS_MS = (0.1, 65535.0)
+
+    def _exposure_limits_ms(self) -> tuple[float, float]:
+        """Return (min_ms, max_ms) bounds for exposure_time from spectrometer metadata."""
+        default_min, default_max = self._DEFAULT_EXPOSURE_LIMITS_MS
+        sm = self._spectrometer
+        if sm is None or not hasattr(sm, 'property_info'):
+            return self._DEFAULT_EXPOSURE_LIMITS_MS
+
+        info = sm.property_info('exposure_time')
+        if not info:
+            return self._DEFAULT_EXPOSURE_LIMITS_MS
+
+        raw_min = info.get('min')
+        raw_max = info.get('max')
+        min_ms = raw_min / 1000 if raw_min is not None and raw_min > 0 else default_min
+        max_ms = raw_max / 1000 if raw_max is not None and raw_max > 0 else default_max
+        if min_ms > max_ms:
+            return self._DEFAULT_EXPOSURE_LIMITS_MS
+        return (float(min_ms), float(max_ms))
+
     def _initial_integration_config(self) -> tuple[dict, bool]:
         """Build initial IntegrationControl data and disabled_minmax flag from spectrometer."""
         sm = self._spectrometer
+        min_ms, max_ms = self._exposure_limits_ms()
+
+        def _clamp_ms(raw_us: float) -> float:
+            return max(min_ms, min(max_ms, float(raw_us) / 1000))
+
         if sm.property_get('exposure_mode') == ExposureMode.MANUAL:
             initial_ic = {
                 'mode': 'manual',
-                'value': sm.property_get('exposure_time') / 1000,
+                'value': _clamp_ms(sm.property_get('exposure_time')),
             }
         else:
             initial_ic = {'mode': 'auto'}
@@ -438,13 +489,9 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
         if 'auto_max_exposure_time' in smp and 'auto_min_exposure_time' in smp:
             disabled_minmax = False
             if smp['auto_min_exposure_time'] is not None:
-                initial_ic['min'] = min(
-                    65535, max(1, round(smp['auto_min_exposure_time'] / 1000))
-                )
+                initial_ic['min'] = _clamp_ms(smp['auto_min_exposure_time'])
             if smp['auto_max_exposure_time'] is not None:
-                initial_ic['max'] = min(
-                    65535, max(1, round(smp['auto_max_exposure_time'] / 1000))
-                )
+                initial_ic['max'] = _clamp_ms(smp['auto_max_exposure_time'])
         return initial_ic, disabled_minmax
 
     def _apply_integration_ctrl(self, data):
@@ -457,15 +504,15 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
         match data['mode']:
             case 'auto':
                 if 'auto_min_exposure_time' in prop_names:
-                    updates['auto_min_exposure_time'] = data['min'] * 1000  # ms -> µs
+                    updates['auto_min_exposure_time'] = round(data['min'] * 1000)  # ms -> µs
                 if 'auto_max_exposure_time' in prop_names:
-                    updates['auto_max_exposure_time'] = data['max'] * 1000  # ms -> µs
+                    updates['auto_max_exposure_time'] = round(data['max'] * 1000)  # ms -> µs
                 updates['exposure_mode'] = ExposureMode.AUTOMATIC
             case 'manual':
                 updates['exposure_mode'] = ExposureMode.MANUAL
-                updates['exposure_time'] = data['value'] * 1000  # ms -> µs
+                updates['exposure_time'] = round(data['value'] * 1000)  # ms -> µs
 
-        self._set_spectrometer_properties(updates)
+        self._set_spectrometer_properties(updates, reset_agg=True)
 
     def _apply_sampling_ctrl(self, data):
         """Applies Sampling Control data."""
