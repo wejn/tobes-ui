@@ -680,6 +680,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         LOGGER.debug(data)
         super()._apply_sampling_ctrl(data)
         delta = self._state.set_live_spectrum(self._spectrum)
+        self._spectrum = self._state.live_spectrum
         self._apply_state_change(delta, 'sampling ctrl')
 
     def _apply_smoothing_ctrl(self, data):
@@ -687,6 +688,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
         LOGGER.debug(data)
         super()._apply_smoothing_ctrl(data)
         delta = self._state.set_live_spectrum(self._spectrum)
+        self._spectrum = self._state.live_spectrum
         self._apply_state_change(delta, 'smoothing ctrl')
 
     def _on_capture_stop(self):
@@ -951,6 +953,8 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
                                         initialvalue=item.spectrum.name)
         if result is not None:
             delta = self._state.rename(uid, result)
+            if uid == self._state.live_item.uid:
+                self._spectrum = self._state.live_spectrum
             self._apply_state_change(delta, 'name change')
 
     def action_select(self, uids : list[int]):

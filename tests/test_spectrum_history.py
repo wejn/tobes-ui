@@ -301,6 +301,24 @@ def test_growing_max_size_is_noop():
     assert names(h) == ["a", "b"]
 
 
+def test_set_max_size_returns_evicted_and_validates():
+    h = SpectrumHistory(5)
+    fill(h, "A", "b", "c", "D", "e")
+    b, c = h[1], h[2]
+
+    evicted = h.set_max_size(2)
+    assert evicted == [b, c]
+    assert names(h) == ["a", "d", "e"]
+    assert h.max_size == 2
+
+    assert not h.set_max_size(10)
+    assert h.max_size == 10
+
+    with pytest.raises(ValueError):
+        h.set_max_size(0)
+    assert h.max_size == 10
+
+
 # ---- random access / snapshots / filtering ----------------------------------
 
 
@@ -467,9 +485,12 @@ def test_matches_reference_model(seed: int):
                 ref.rm(i)
         elif op == "max":
             m = rng.randint(1, 6)
-            h.max_size = m
             ref.max = m
-            ref.trim()
+            if rng.random() < 0.5:
+                assert h.set_max_size(m) == ref.trim()
+            else:
+                h.max_size = m
+                ref.trim()
         elif op == "nav" and ref.e:
             i = rng.randrange(len(ref.e))
             h.current_index = i

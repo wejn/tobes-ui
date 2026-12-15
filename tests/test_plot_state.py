@@ -630,3 +630,149 @@ def test_additional_visible_items_includes_visible_live_and_excludes_current():
     state.set_live_spectrum(_spec('live2'))
     state.show_live()
     assert state.additional_visible_items() == [h1, h2]
+
+
+# ---- live file_name, rename preservation, visibility guard, history resize --
+
+
+def test_record_live_clears_stale_file_name_for_both_auto_capture_modes():
+    state = PlotState(history_size=5, auto_capture=False)
+    state.record_live(_spec('cap1'))
+    state.mark_saved(state.live_item.uid, 'json:/tmp/cap1.json')
+    assert state.live_item.file_name == 'json:/tmp/cap1.json'
+    assert state.live_item.dirty is False
+
+    d2 = state.record_live(_spec('cap2'))
+    assert state.live_item.file_name is None
+    assert state.live_item.dirty is True
+    assert state.live_item in d2.updated
+
+    # Also cleared when auto_capture=True
+    state.mark_saved(state.live_item.uid, 'json:/tmp/cap2.json')
+    assert state.live_item.file_name == 'json:/tmp/cap2.json'
+    state.auto_capture = True
+    state.record_live(_spec('cap3'))
+    assert state.live_item.file_name is None
+    assert state.live_item.dirty is False
+
+
+def test_set_live_spectrum_preserves_name_and_updates_dirty_and_file_name():
+    state = PlotState(history_size=5, auto_capture=False)
+    raw = make_spectrum({450: 50.0, 550: 100.0}, name=None)
+    state.record_live(raw)
+    state.rename(state.live_item.uid, 'My Lamp')
+    state.mark_saved(state.live_item.uid, 'json:/tmp/lamp.json')
+    assert state.live_item.file_name == 'json:/tmp/lamp.json'
+    assert state.live_item.dirty is False
+
+    # Reprocessing with unnamed spectrum preserves user name, clears file_name, marks dirty
+    smoothed = make_spectrum({450: 55.0, 550: 95.0}, name=None)
+    d_smooth = state.set_live_spectrum(smoothed)
+    assert state.live_spectrum is not None
+    assert state.live_spectrum.name == 'My Lamp'
+    assert state.live_item.file_name is None
+    assert state.live_item.dirty is True
+    assert d_smooth.updated == (state.live_item,)
+    assert d_smooth.redraw is True
+
+    # Calling set_live_spectrum with the exact same Spectrum object does not re-dirty
+    current_live = state.live_spectrum
+    state.mark_saved(state.live_item.uid, 'json:/tmp/lamp_smooth.json')
+    d_same = state.set_live_spectrum(current_live)
+    assert state.live_item.file_name == 'json:/tmp/lamp_smooth.json'
+    assert state.live_item.dirty is False
+    assert not d_same.updated
+
+    # Empty string name (non-None) is also preserved when incoming is unnamed
+    state.rename(state.live_item.uid, '')
+    state.set_live_spectrum(make_spectrum({450: 60.0, 550: 90.0}, name=None))
+    assert state.live_spectrum is not None
+    assert state.live_spectrum.name == ''
+
+    # Explicit non-None incoming name takes precedence
+    explicit = _spec('explicit_name')
+    state.set_live_spectrum(explicit)
+    assert state.live_spectrum is explicit
+
+    # Clearing to None clears file_name and dirty
+    state.mark_saved(state.live_item.uid, 'json:/tmp/explicit.json')
+    state.rename(state.live_item.uid, 'explicit_dirty')
+    d_clear = state.set_live_spectrum(None)
+    assert state.has_live is False
+    assert state.live_item.file_name is None
+    assert state.live_item.dirty is False
+    assert d_clear.updated == (state.live_item,)
+
+    # A brand new capture via record_live does not inherit an old live name
+    state.record_live(make_spectrum({450: 10.0, 550: 20.0}, name=None))
+    state.rename(state.live_item.uid, 'Old Capture')
+    state.record_live(make_spectrum({450: 30.0, 550: 40.0}, name=None))
+    assert state.live_spectrum is not None
+    assert state.live_spectrum.name is None
+
+
+def test_set_visibility_ignores_unregistered_empty_live_uid():
+    state = PlotState(history_size=5)
+    for mode in ('set', 'toggle', 'unset'):
+        delta = state.set_visibility(state.live_item.uid, mode=mode)
+        assert not delta.updated
+        assert delta.redraw is False
+        assert state.live_item.visible is False
+
+    # Mixing unregistered live_item.uid with a history item only affects history
+    state.add_loaded_many([('json:a.json', _spec('a')), ('json:b.json', _spec('b'))])
+    a = state.history[0]
+    delta = state.set_visibility([state.live_item.uid, a.uid], mode='toggle')
+    assert delta.updated == (a,)
+    assert delta.redraw is True
+    assert a.visible is False
+    assert state.live_item.visible is False
+
+
+def test_set_history_size_returns_evicted_and_updates_selection():
+    state = PlotState(history_size=5)
+    state.add_loaded_many(
+        [(None, _spec(f's{i}')) for i in range(4)],
+        locked=False,
+    )
+    h0, h1, h2, h3 = state.history[0], state.history[1], state.history[2], state.history[3]
+
+    # Invalid size raises ValueError without changing max_size
+    with pytest.raises(ValueError):
+        state.set_history_size(0)
+    assert state.history.max_size == 5
+
+    # Growing is a clean no-op
+    d_grow = state.set_history_size(10)
+    assert not d_grow.removed
+    assert d_grow.current_changed is False
+    assert d_grow.redraw is False
+
+    # Evicting only hidden non-current entry does not redraw
+    state.set_visibility(h0.uid, 'unset')
+    d_hidden = state.set_history_size(3)
+    assert d_hidden.removed == (h0,)
+    assert d_hidden.current_changed is False
+    assert d_hidden.redraw is False
+    assert state.current is h3
+
+    # Evicting current entry falls back to next visible entry and redraws
+    state.select_uid(h1.uid)
+    assert state.current is h1
+    d_evict_cur = state.set_history_size(2)
+    assert d_evict_cur.removed == (h1,)
+    assert d_evict_cur.current_changed is True
+    assert d_evict_cur.redraw is True
+    assert state.current is h2
+    assert state.history.entries() == [h2, h3]
+
+    # Evicting visible non-current entry while viewing live keeps live current and redraws
+    state.auto_capture = False
+    state.record_live(_spec('live'))
+    assert state.is_live_current is True
+    d_live = state.set_history_size(1)
+    assert d_live.removed == (h2,)
+    assert d_live.current_changed is False
+    assert d_live.redraw is True
+    assert state.is_live_current is True
+    assert state.history.entries() == [h3]

@@ -105,10 +105,14 @@ class SpectrumHistory:
 
     @max_size.setter
     def max_size(self, value: int) -> None:
+        self.set_max_size(value)
+
+    def set_max_size(self, value: int) -> list[CapturedSpectrum]:
+        """Set max size, trim excess unlocked entries, and return evicted entries (oldest first)."""
         if value < 1:
             raise ValueError("max_size must be >= 1")
         self._max_size = value
-        self._trim()
+        return self._trim()
 
     # ---- current entry ------------------------------------------------------
 

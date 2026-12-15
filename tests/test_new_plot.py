@@ -511,3 +511,97 @@ def test_history_treeview_name_heading_click_does_not_call_action_select():
     tv.identify_column = lambda _x: '#1'
     tv._on_click(SimpleNamespace(x=10, y=5, num=1))
     assert calls == [('vis', [101, 102], 'set')]
+
+
+def test_saving_subsequent_live_capture_prompts_instead_of_overwriting(tmp_path):
+    first_path = tmp_path / 'first.json'
+    second_path = tmp_path / 'second.json'
+    third_path = tmp_path / 'third.json'
+    choices = iter([str(first_path), str(second_path), str(third_path)])
+    dialog_calls = []
+
+    def _ask_save(**kwargs):
+        dialog_calls.append(kwargs)
+        return next(choices)
+
+    from tobes_ui.spectrum_io import SpectrumIO  # pylint: disable=import-outside-toplevel
+
+    canvas = make_canvas()
+    graph = GraphLine(canvas)
+    gui = make_headless_plot_gui(
+        graph=graph,
+        graph_type=GraphType.LINE,
+        auto_capture=False,
+        io=SpectrumIO(file_template=str(tmp_path / '{name}'), ask_save_path=_ask_save),
+        ui_elements={'status_label': _LabelStub(), 'history_table': _HistoryTableStub()},
+    )
+
+    cap1 = make_spectrum({450: 100.0, 550: 200.0}, name=None)
+    gui._process_spectrum(cap1, usable=True)
+    gui.action_save('current')
+    assert len(dialog_calls) == 1
+    assert first_path.read_text(encoding='utf-8') == cap1.to_json()
+    assert gui._state.live_item.file_name == f'json:{first_path}'
+    assert gui._state.live_item.dirty is False
+
+    # Next live capture must clear stale file_name and prompt Save As
+    cap2 = make_spectrum({450: 300.0, 550: 400.0}, name=None)
+    gui._process_spectrum(cap2, usable=True)
+    assert gui._state.live_item.file_name is None
+    assert gui._state.live_item.dirty is True
+
+    gui.action_save('current')
+    assert len(dialog_calls) == 2
+    assert first_path.read_text(encoding='utf-8') == cap1.to_json()
+    assert second_path.read_text(encoding='utf-8') == cap2.to_json()
+
+    # Modifying live spectrum via smoothing after save clears file_name and marks dirty
+    gui._apply_smoothing_ctrl({'mode': 'boxcar', 'width': 1})
+    assert gui._state.live_item.file_name is None
+    assert gui._state.live_item.dirty is True
+
+    gui.action_save('current')
+    assert len(dialog_calls) == 3
+    assert second_path.read_text(encoding='utf-8') == cap2.to_json()
+    assert third_path.exists()
+
+
+def test_live_rename_survives_sampling_and_smoothing_controls(monkeypatch):
+    gui, _canvas, _graph, _ht, _xaz = _make_history_gui(history_size=5)
+    gui.action_auto_capture_into_history(False)
+
+    raw1 = make_spectrum({450: 100.0, 550: 200.0, 650: 300.0}, name=None)
+    raw2 = make_spectrum({450: 140.0, 550: 240.0, 650: 340.0}, name=None)
+    gui._process_spectrum(raw1, usable=True)
+    gui._process_spectrum(raw2, usable=True)
+
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.simpledialog.askstring',
+        lambda *_a, **_kw: 'My LED',
+    )
+    gui.action_rename('current')
+    assert gui._state.live_spectrum is not None
+    assert gui._state.live_spectrum.name == 'My LED'
+    assert gui._spectrum is not None
+    assert gui._spectrum.name == 'My LED'
+
+    # Sampling control reprocesses via aggregator but preserves user name
+    gui._apply_sampling_ctrl({'mode': 'avg', 'samples': 2})
+    assert gui._state.live_spectrum.name == 'My LED'
+    assert gui._spectrum.name == 'My LED'
+    assert 'agg:avg' in gui._state.live_spectrum.y_axis
+
+    # Smoothing control reprocesses via smoother and still preserves user name
+    gui._apply_smoothing_ctrl({'mode': 'boxcar', 'width': 1})
+    assert gui._state.live_spectrum.name == 'My LED'
+    assert gui._spectrum.name == 'My LED'
+    assert 'sm:boxcar' in gui._state.live_spectrum.y_axis
+
+    # Snapshotting captures the preserved name
+    gui.action_snapshot_current_spectrum()
+    assert gui._state.history[-1].spectrum.name == 'My LED'
+
+    # Subsequent new capture resets live name to None
+    raw3 = make_spectrum({450: 10.0, 550: 20.0, 650: 30.0}, name=None)
+    gui._process_spectrum(raw3, usable=True)
+    assert gui._state.live_spectrum.name is None

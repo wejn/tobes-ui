@@ -219,6 +219,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
     def record_live(self, spectrum: Spectrum) -> StateChange:
         """Record a newly acquired usable live spectrum."""
         self._live_data = spectrum
+        self._live_item.file_name = None
         live_added = not self._live_registered
         self._live_registered = True
 
@@ -262,9 +263,33 @@ class PlotState:  # pylint: disable=too-many-public-methods
 
     def set_live_spectrum(self, spectrum: Spectrum | None) -> StateChange:
         """Update the live spectrum in place (e.g. after sampling/smoothing changes)."""
+        prev = self._live_data
+        if (
+            spectrum is not None
+            and spectrum.name is None
+            and prev is not None
+            and prev.name is not None
+        ):
+            spectrum = replace(spectrum, name=prev.name)
+
         self._live_data = spectrum
+
+        updated: list[CapturedSpectrum] = []
+        if spectrum is None:
+            self._live_item.file_name = None
+            if self._live_item.dirty:
+                self._live_item.dirty = False
+                if self._live_registered:
+                    updated.append(self._live_item)
+        elif prev is not None and spectrum is not prev:
+            self._live_item.file_name = None
+            if not self._live_item.dirty:
+                self._live_item.dirty = True
+                if self._live_registered:
+                    updated.append(self._live_item)
+
         redraw = self.is_live_current or self._live_item.visible
-        return StateChange(redraw=redraw)
+        return StateChange(updated=tuple(updated), redraw=redraw)
 
     def snapshot_live(self) -> StateChange:
         """Snapshot the live spectrum into history without changing selection."""
@@ -372,7 +397,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
         for uid in uid_list:
             if uid == current_uid:
                 continue
-            item = self._live_item if uid == self._live_item.uid else self._history.get_by_uid(uid)
+            item = self.get_item(uid)
             if item is None:
                 continue
             new_visible = _apply_toggle(item.visible, mode)
@@ -382,6 +407,26 @@ class PlotState:  # pylint: disable=too-many-public-methods
 
         redraw = any(not item.live or self.has_live for item in updated)
         return StateChange(updated=tuple(updated), redraw=redraw)
+
+    def set_history_size(self, value: int) -> StateChange:
+        """Resize history capacity, returning evicted entries and any selection updates."""
+        evicted = self._history.set_max_size(value)
+        if not evicted:
+            return StateChange()
+
+        evicted_uids = {e.uid for e in evicted}
+        updated: list[CapturedSpectrum] = []
+        current_changed = False
+        if self._current is not None and self._current.uid in evicted_uids:
+            current_changed = self._fallback_after_removal(updated)
+
+        redraw = current_changed or any(e.visible for e in evicted)
+        return StateChange(
+            removed=tuple(evicted),
+            updated=tuple(updated),
+            current_changed=current_changed,
+            redraw=redraw,
+        )
 
     def set_locked(
         self,
