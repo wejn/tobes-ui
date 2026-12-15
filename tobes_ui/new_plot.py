@@ -326,8 +326,6 @@ class PlotGUI(CommonGUI):
         return plot_frame
 
     def _setup_plot(self, parent):
-        matplotlib.pyplot.rcParams.update({'figure.autolayout': True})
-
         fig = Figure()
         fig.add_subplot(111)  # ax
 
