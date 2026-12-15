@@ -32,6 +32,12 @@ from .graph_base import (
 )
 from .graph_overlay import GraphOverlay
 from .rainbow import get_rainbow_for_range
+from .tm30_cvg import (
+    discover_tm30_cvg_handles,
+    extract_tm30_cvg_data,
+    handles_attached,
+    update_tm30_cvg_handles,
+)
 from .types import GraphType
 
 __all__ = [
@@ -581,7 +587,7 @@ class GraphTM3018(Graph):
         super().__init__(canvas, spectrum, additional_items, options=options)
 
         self._kwargs = {
-                'annotate_kwargs': {'annotate':False},
+                'annotate_kwargs': {'annotate': False},
                 'transparent_background': False,
                 'show': False,
                 'axes': self._axis,
@@ -591,67 +597,146 @@ class GraphTM3018(Graph):
 
         self._xlim = (-1.5, 1.5)
         self._ylim = (-1.5, 1.5)
+        self._cvg_handles = None
+        self._unmanaged_cvg = False
+        self._placeholder_text = None
+        self._tm30_cache = None
 
         self.update(spectrum, additional_items)
 
-    def _clear(self):
-        """Clear TM30 graphic and show an empty-state placeholder."""
-        self._axis.clear()
+    def _ensure_placeholder_text(self, text: str, color: str) -> None:
+        if (
+            self._placeholder_text is not None
+            and self._placeholder_text.axes is self._axis
+        ):
+            self._placeholder_text.set_text(text)
+            self._placeholder_text.set_color(color)
+            self._placeholder_text.set_visible(True)
+            return
+        self._placeholder_text = self._axis.text(
+            0.5,
+            0.5,
+            text,
+            ha='center',
+            va='center',
+            fontsize=16,
+            color=color,
+            transform=self._axis.transAxes,
+            bbox={'facecolor': 'white', 'alpha': 0.9, 'pad': 20},
+            zorder=100,
+        )
+
+    def _show_placeholder(self, text: str, *, color: str, title: str) -> None:
+        if handles_attached(self._axis, self._cvg_handles):
+            for artist in self._cvg_handles.all_artists:
+                artist.set_visible(False)
+        elif (
+            self._unmanaged_cvg
+            or self._placeholder_text is None
+            or self._placeholder_text.axes is not self._axis
+        ):
+            self._axis.clear()
+            self._cvg_handles = None
+            self._unmanaged_cvg = False
+            self._placeholder_text = None
+
+        self._ensure_placeholder_text(text, color)
         self._axis.axis('off')
         self._axis.set_aspect('auto')
-        self._axis.set_title(self.DEFAULT_TITLE)
-        self._axis.text(
-                0.5, 0.5,
-                'No data',
-                ha='center', va='center', fontsize=16, color='gray',
-                transform=self._axis.transAxes,
-                bbox={"facecolor": 'white', "alpha": 0.9, "pad": 20})
+        self._axis.set_title(title)
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
 
-    def _update(self, spectrum, additional_items):
-        """Update the graph, but do not redraw."""
-        if spectrum.series().empty:
-            self._clear()
-            return
+    def _clear(self):
+        """Hide/clear TM30 graphic and show an empty-state placeholder."""
+        self._show_placeholder('No data', color='gray', title=self.DEFAULT_TITLE)
+
+    def _compute_tm30(self, spectrum):
+        series = spectrum.series()
+        series_sig = (series.wavelengths.tobytes(), series.values.tobytes())
+        if self._tm30_cache is not None and self._tm30_cache[0] == series_sig:
+            return self._tm30_cache[1], self._tm30_cache[2]
 
         spd = spectrum.to_spectral_distribution()
-
-        # pylint: disable-next=fixme
-        # FIXME: Can we do all this without full redraw (expensive)?
-
         with warnings.catch_warnings(), ColourBug1426Workaround():
             # TM30 on a crappy spectrum...
             warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
             warnings.filterwarnings('ignore', 'Mean of empty slice .*')
-            warnings.filterwarnings('ignore', 'Correlated colour temperature must be in domain.*')
+            warnings.filterwarnings(
+                'ignore', 'Correlated colour temperature must be in domain.*'
+            )
 
             xy_point = XYZ_to_xy(sd_to_XYZ(spd))
             cct = colour.temperature.xy_to_CCT(xy_point, method='daylight')
             spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
-            rf = spec_full.R_f
 
-            self._axis.clear()
+        self._tm30_cache = (series_sig, cct, spec_full)
+        return cct, spec_full
+
+    def _update(self, spectrum, additional_items):
+        """Update the graph incrementally when possible, without redrawing."""
+        if spectrum.series().empty:
+            self._clear()
+            return
+
+        cct, spec_full = self._compute_tm30(spectrum)
+        rf = spec_full.R_f
+        title = spectrum.graph_title()
+
+        if (
+            not math.isfinite(cct)
+            or not math.isfinite(rf)
+            or cct < 1000
+            or cct > 10000
+            or rf < 50
+        ):
+            self._show_placeholder(
+                f'$R_f$={rf:.2f} (need $\\geq 50$), CCT={cct:.0f} (need 1-10K)',
+                color='red',
+                title=title,
+            )
+            return
+
+        cvg_data = extract_tm30_cvg_data(spec_full)
+        if cvg_data is not None and handles_attached(self._axis, self._cvg_handles):
             if (
-                not math.isfinite(cct)
-                or not math.isfinite(rf)
-                or cct < 1000
-                or cct > 10000
-                or rf < 50
+                self._placeholder_text is not None
+                and self._placeholder_text.axes is self._axis
             ):
-                self._axis.axis('off')
-                self._axis.text(
-                        0.5, 0.5,
-                        f'$R_f$={rf:.2f} (need $\\geq 50$), CCT={cct:.0f} (need 1-10K)',
-                        ha='center', va='center', fontsize=16, color='red',
-                        transform=self._axis.transAxes,
-                        bbox={"facecolor": 'white', "alpha": 0.9, "pad": 20})
-            else:
-                self._axis.set_title(spectrum.graph_title())
-                plot_colour_vector_graphic(spec_full, **self._kwargs)
+                self._placeholder_text.set_visible(False)
+            if update_tm30_cvg_handles(
+                self._axis,
+                self._cvg_handles,
+                cvg_data,
+                title=title,
+                xlim=self._xlim,
+                ylim=self._ylim,
+            ):
+                return
 
+        self._axis.clear()
+        self._cvg_handles = None
+        self._placeholder_text = None
+        self._axis.set_title(title)
+        with ColourBug1426Workaround():
+            plot_colour_vector_graphic(spec_full, **self._kwargs)
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
+
+        self._cvg_handles = (
+            discover_tm30_cvg_handles(self._axis, cvg_data)
+            if cvg_data is not None
+            else None
+        )
+        self._unmanaged_cvg = self._cvg_handles is None
+
+    def destroy(self):
+        """Reset TM-30 artist handles and cache, then destroy graph."""
+        self._cvg_handles = None
+        self._unmanaged_cvg = False
+        self._placeholder_text = None
+        self._tm30_cache = None
+        super().destroy()
 
 
 def graph_class_for_type(t : GraphType) -> type[Graph]:  # pylint: disable=too-many-return-statements

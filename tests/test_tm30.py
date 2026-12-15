@@ -1,11 +1,38 @@
-"""Unit tests for GraphTM3018 single-pass TM-30 specification computation."""
+"""Unit tests for GraphTM3018 single-pass computation and incremental artist updates."""
+
+from dataclasses import replace
+from types import SimpleNamespace
+
+import colour
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.patches import FancyArrow
+import numpy as np
 
 import tobes_ui.graphs as graphs_mod
 from tobes_ui.graphs import GraphTM3018
+from tobes_ui.tm30_cvg import (
+    discover_tm30_cvg_handles,
+    extract_tm30_cvg_data,
+    update_tm30_cvg_handles,
+)
 
 from tests.test_graph_options import make_canvas, make_spectrum
 
-# pylint: disable=missing-function-docstring,protected-access
+# pylint: disable=missing-function-docstring,protected-access,too-many-locals
+
+
+def _spectrum_from_illuminant(key: str, *, name: str):
+    sd = colour.SDS_ILLUMINANTS[key]
+    spd = {
+        int(round(wl)): float(val)
+        for wl, val in zip(sd.wavelengths, sd.values)
+        if 380 <= wl <= 780
+    }
+    return make_spectrum(spd, name=name)
+
+
+def _visible_texts(axis):
+    return [text for text in axis.texts if text.get_visible()]
 
 
 def test_graph_tm3018_computes_fidelity_index_once_per_update(monkeypatch):
@@ -38,7 +65,7 @@ def test_graph_tm3018_computes_fidelity_index_once_per_update(monkeypatch):
     assert plot_calls[0] is tm30_calls[0][2]
     assert 'broadband' in ax.get_title()
 
-    # 2. Invalid narrowband spectrum (Rf < 50): computed once, shows red diagnostic
+    # 2. Invalid narrowband spectrum (Rf < 50): computed once, hides CVG & shows red diagnostic
     narrow = make_spectrum(
         {wl: (1000.0 if wl == 450 else 0.0) for wl in range(380, 781, 5)},
         name='narrow',
@@ -47,8 +74,9 @@ def test_graph_tm3018_computes_fidelity_index_once_per_update(monkeypatch):
     assert len(tm30_calls) == 2
     assert tm30_calls[1][1] is True
     assert len(plot_calls) == 1
-    assert len(ax.texts) == 1
-    assert '$R_f$=' in ax.texts[0].get_text() and 'CCT=' in ax.texts[0].get_text()
+    vis_narrow = _visible_texts(ax)
+    assert len(vis_narrow) == 1
+    assert '$R_f$=' in vis_narrow[0].get_text() and 'CCT=' in vis_narrow[0].get_text()
 
     # 3. All-zero spectrum (Rf=nan, CCT=nan): computed once, falls back cleanly
     zeros = make_spectrum({wl: 0.0 for wl in range(380, 781, 5)}, name='zeros')
@@ -56,9 +84,195 @@ def test_graph_tm3018_computes_fidelity_index_once_per_update(monkeypatch):
     assert len(tm30_calls) == 3
     assert tm30_calls[2][1] is True
     assert len(plot_calls) == 1
-    assert '$R_f$=' in ax.texts[0].get_text() and 'CCT=' in ax.texts[0].get_text()
+    vis_zero = _visible_texts(ax)
+    assert len(vis_zero) == 1
+    assert '$R_f$=' in vis_zero[0].get_text() and 'CCT=' in vis_zero[0].get_text()
 
     # 4. Empty spectrum: clears to placeholder without invoking TM-30
     graph.update(make_spectrum({}, name='empty'))
     assert len(tm30_calls) == 3
-    assert ax.texts[0].get_text() == 'No data'
+    vis_empty = _visible_texts(ax)
+    assert [t.get_text() for t in vis_empty] == ['No data']
+
+    # 5. Returning to a valid spectrum reuses cached CVG artists without calling upstream plot again
+    fl2 = _spectrum_from_illuminant('FL2', name='fl2')
+    graph.update(fl2)
+    assert len(tm30_calls) == 4
+    assert len(plot_calls) == 1
+    assert not graph._placeholder_text.get_visible()
+    assert 'fl2' in ax.get_title()
+
+
+def test_graph_tm3018_incremental_update_is_pixel_identical_and_reuses_artists(
+    monkeypatch,
+):
+    plot_calls = []
+    orig_plot = graphs_mod.plot_colour_vector_graphic
+
+    def _spy_plot(spec_full, **kwargs):
+        plot_calls.append(spec_full)
+        return orig_plot(spec_full, **kwargs)
+
+    monkeypatch.setattr(graphs_mod, 'plot_colour_vector_graphic', _spy_plot)
+
+    fl2 = _spectrum_from_illuminant('FL2', name='fl2')
+    d65 = _spectrum_from_illuminant('D65', name='d65')
+
+    canvas_inc = make_canvas()
+    agg_inc = FigureCanvasAgg(canvas_inc.figure)
+    graph_inc = GraphTM3018(canvas_inc, spectrum=fl2)
+    assert len(plot_calls) == 1
+
+    ax_inc = canvas_inc.axis
+    bg_img = ax_inc.images[0]
+    lines_snapshot = list(ax_inc.lines)
+    patches_snapshot = list(ax_inc.patches)
+    texts_snapshot = list(ax_inc.texts)
+    handles = graph_inc._cvg_handles
+    assert handles is not None
+    assert len(handles.arrows) == 16
+    assert set(handles.corner_values) == {'R_f', 'R_g', 'CCT', 'D_uv'}
+
+    # Incremental update to distinct spectrum D65 reuses exact artist objects
+    graph_inc.update(d65)
+    assert len(plot_calls) == 1
+    assert ax_inc.images[0] is bg_img
+    assert list(ax_inc.lines) == lines_snapshot
+    assert list(ax_inc.patches) == patches_snapshot
+    assert list(ax_inc.texts) == texts_snapshot
+    assert 'd65' in ax_inc.get_title()
+
+    # Fresh reference draw directly from D65 must produce byte-identical RGBA output
+    canvas_ref = make_canvas()
+    agg_ref = FigureCanvasAgg(canvas_ref.figure)
+    GraphTM3018(canvas_ref, spectrum=d65)
+    assert len(plot_calls) == 2
+
+    agg_inc.draw()
+    agg_ref.draw()
+    assert np.array_equal(
+        np.asarray(agg_inc.buffer_rgba()),
+        np.asarray(agg_ref.buffer_rgba()),
+    )
+
+
+def test_graph_tm3018_caches_unchanged_spectrum_across_renames(monkeypatch):
+    tm30_calls = []
+    plot_calls = []
+    orig_tm30 = graphs_mod.colour_fidelity_index_ANSIIESTM3018
+    orig_plot = graphs_mod.plot_colour_vector_graphic
+
+    def _spy_tm30(spd, additional_data=False):
+        tm30_calls.append(additional_data)
+        return orig_tm30(spd, additional_data)
+
+    def _spy_plot(spec_full, **kwargs):
+        plot_calls.append(spec_full)
+        return orig_plot(spec_full, **kwargs)
+
+    monkeypatch.setattr(graphs_mod, 'colour_fidelity_index_ANSIIESTM3018', _spy_tm30)
+    monkeypatch.setattr(graphs_mod, 'plot_colour_vector_graphic', _spy_plot)
+
+    fl2 = _spectrum_from_illuminant('FL2', name='initial-name')
+    canvas = make_canvas()
+    graph = GraphTM3018(canvas, spectrum=fl2)
+    assert len(tm30_calls) == 1
+    assert len(plot_calls) == 1
+    assert 'initial-name' in canvas.axis.get_title()
+
+    renamed = replace(fl2, name='renamed-lamp')
+    graph.update(renamed)
+    assert len(tm30_calls) == 1
+    assert len(plot_calls) == 1
+    assert 'renamed-lamp' in canvas.axis.get_title()
+
+
+def test_graph_tm3018_upstream_resilience_fallbacks(monkeypatch):
+    fl2 = _spectrum_from_illuminant('FL2', name='fl2')
+    d65 = _spectrum_from_illuminant('D65', name='d65')
+    narrow = make_spectrum(
+        {wl: (1000.0 if wl == 450 else 0.0) for wl in range(380, 781, 5)},
+        name='narrow',
+    )
+
+    # (a) Upstream plot changes artist layout (drop one arrow) -> graceful unmanaged fallback
+    orig_plot = graphs_mod.plot_colour_vector_graphic
+    drop_arrow_calls = []
+
+    def _plot_missing_arrow(spec_full, **kwargs):
+        drop_arrow_calls.append(spec_full)
+        res = orig_plot(spec_full, **kwargs)
+        arrows = [p for p in kwargs['axes'].patches if isinstance(p, FancyArrow)]
+        arrows[-1].remove()
+        return res
+
+    monkeypatch.setattr(graphs_mod, 'plot_colour_vector_graphic', _plot_missing_arrow)
+    c_drop = make_canvas()
+    g_drop = GraphTM3018(c_drop, spectrum=fl2)
+    assert g_drop._cvg_handles is None
+    assert g_drop._unmanaged_cvg is True
+    assert len(drop_arrow_calls) == 1
+
+    g_drop.update(d65)
+    assert len(drop_arrow_calls) == 2
+
+    # Transitioning from unmanaged CVG to invalid clears unmanaged artists cleanly
+    g_drop.update(narrow)
+    assert g_drop._unmanaged_cvg is False
+    assert not c_drop.axis.patches and not c_drop.axis.lines
+    assert len(_visible_texts(c_drop.axis)) == 1
+
+    # (b) Equal R_f/R_g still disambiguate corners, and format/attr drift falls back cleanly
+    monkeypatch.setattr(graphs_mod, 'plot_colour_vector_graphic', orig_plot)
+    orig_tm30 = graphs_mod.colour_fidelity_index_ANSIIESTM3018
+
+    # D65 is a daylight reference (R_f=100, R_g=100), so both corner strings match initially
+    c_eq = make_canvas()
+    g_eq = GraphTM3018(c_eq, spectrum=d65)
+    assert g_eq._cvg_handles is not None
+    assert g_eq._cvg_handles.corner_values['R_f'].get_text() == '100'
+    assert g_eq._cvg_handles.corner_values['R_g'].get_text() == '100'
+    assert g_eq._cvg_handles.corner_values['R_f'] is not g_eq._cvg_handles.corner_values['R_g']
+
+    # Updating to FL2 updates both corner annotations independently (R_f=70, R_g=86)
+    g_eq.update(fl2)
+    assert g_eq._cvg_handles.corner_values['R_f'].get_text() == '70'
+    assert g_eq._cvg_handles.corner_values['R_g'].get_text() == '86'
+
+    # Divergent corner format (e.g. '70.0' instead of '70') refuses handle matching cleanly
+    real_spec = orig_tm30(fl2.to_spectral_distribution(), True)
+    g_eq._cvg_handles.corner_values['R_f'].set_text('70.0')
+    assert discover_tm30_cvg_handles(c_eq.axis, extract_tm30_cvg_data(real_spec)) is None
+
+    # Hidden averages_test -> extract_tm30_cvg_data returns None cleanly
+    proxy_missing_attr = SimpleNamespace(R_f=real_spec.R_f)
+    assert extract_tm30_cvg_data(proxy_missing_attr) is None
+
+    # Update error inside update_tm30_cvg_handles returns False cleanly
+    broken_handles = replace(
+        g_eq._cvg_handles,
+        corner_values={'missing': g_eq._cvg_handles.corner_values['CCT']},
+    )
+    assert (
+        update_tm30_cvg_handles(
+            c_eq.axis,
+            broken_handles,
+            extract_tm30_cvg_data(real_spec),
+            title='t',
+            xlim=(-1.5, 1.5),
+            ylim=(-1.5, 1.5),
+        )
+        is False
+    )
+
+    # (c) External ax.clear() invalidates handles and next update recovers seamlessly
+    c_ext = make_canvas()
+    g_ext = GraphTM3018(c_ext, spectrum=fl2)
+    old_handles = g_ext._cvg_handles
+    assert old_handles is not None
+    c_ext.axis.clear()
+    g_ext.update(d65)
+    assert g_ext._cvg_handles is not None
+    assert g_ext._cvg_handles is not old_handles
+    assert len(c_ext.axis.patches) == 21
+    g_ext.destroy()
