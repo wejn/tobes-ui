@@ -91,7 +91,7 @@ class Hpcs310Loader(Loader, registered_types=['hpcs310', 'hpcs310-csv']):
     # pylint: disable=too-many-locals,too-many-branches,too-many-statements
 
     @classmethod
-    def load(cls, file: str) -> "Spectrum":
+    def from_file(cls, file: str) -> Spectrum:
         path = Path(file).expanduser()
         if not path.is_file():
             raise ValueError(f"Can't read {file}: not a file")

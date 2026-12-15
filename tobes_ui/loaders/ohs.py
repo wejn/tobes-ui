@@ -134,7 +134,7 @@ def _fmt_version(v: int) -> str:
 class OhsFileLoader(Loader, registered_types=['ohs', 'hopoo-ohs']):
     """Load hpcs ohs for hpcs320 and 330p as tobes Spectrum"""
     @classmethod
-    def load(cls, file: str) -> "Spectrum":
+    def from_file(cls, file: str) -> Spectrum:
         data = None
 
         try:

@@ -12,7 +12,7 @@ from tobes_ui.spectrometer import ExposureMode, ExposureStatus, Spectrum
 class HopooLoader(Loader, registered_types=['hpcs', 'hpcs-csv']):
     """Load hpcs csv for hpcs320 and 330 as tobes Spectrum"""
     @classmethod
-    def load(cls, file: str) -> "Spectrum":
+    def from_file(cls, file: str) -> Spectrum:
         spd = {}
         int_time = None
         device = None
@@ -61,7 +61,7 @@ class HopooLoader(Loader, registered_types=['hpcs', 'hpcs-csv']):
             except ValueError as exc:
                 raise ValueError(f"Can't read {file}: can't parse timestamp: {exc}") from exc
         else:
-            raise ValueError(f"Can't read {file}: not enough data for timestamp") from exc
+            raise ValueError(f"Can't read {file}: not enough data for timestamp")
 
         wl_raw = list(spd.keys())
         return Spectrum(

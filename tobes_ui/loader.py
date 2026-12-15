@@ -19,8 +19,8 @@ class Loader(ABC):
 
     @classmethod
     @abstractmethod
-    def from_file(cls, name: str) -> "Spectrum":
-        """Load Spectrum from given file"""
+    def from_file(cls, file: str) -> Spectrum:
+        """Load Spectrum from given file."""
 
     def __init_subclass__(cls, registered_types: list[str] = None, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -29,8 +29,8 @@ class Loader(ABC):
             Loader._loader_types[type_] = cls
 
     @classmethod
-    def load(cls, file: str) -> ('Spectrum', str):
-        """Method for loading Specrum in a generic fashion.
+    def load(cls, file: str) -> tuple[Spectrum, str]:
+        """Method for loading Spectrum in a generic fashion.
 
         Returns Spectrum and canonical file name (type:filename).
         """
@@ -42,12 +42,12 @@ class Loader(ABC):
             if type_ in Loader._loader_types:
                 LOGGER.debug("Trying loader type=%s with id=%s", type_, file_id)
                 try:
-                    spectrum = Loader._loader_types[type_].load(file_id)
+                    spectrum = Loader._loader_types[type_].from_file(file_id)
                     LOGGER.debug("Success with type: %s", type_)
                     return (spectrum, file)
                 except Exception as ex:  # pylint: disable=broad-exception-caught
                     LOGGER.debug("Loader type=%s doesn't work: %s", type_, ex)
-                    raise ValueError(f"Couldn't initialize loadr {type_}: {ex})") from ex
+                    raise ValueError(f"Couldn't initialize loader {type_}: {ex}") from ex
 
             raise ValueError(f'No such loader type: {type_}')
 
@@ -56,7 +56,7 @@ class Loader(ABC):
         for loader_cls in Loader._registry:
             LOGGER.debug("Trying loader class: %s", loader_cls)
             try:
-                spectrum = loader_cls.load(file)
+                spectrum = loader_cls.from_file(file)
                 type_ = next((t for t, c in Loader._loader_types.items() if c == loader_cls), None)
                 if type_ is None:  # shouldn't happen
                     LOGGER.warning('BUG: No idea what type "%s" is -- native?', file)

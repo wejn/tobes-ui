@@ -7,5 +7,5 @@ class JsonLoader(Loader, registered_types=['json']):
     """Json file loader plugin for tobes"""
 
     @classmethod
-    def load(cls, file: str) -> "Spectrum":
+    def from_file(cls, file: str) -> Spectrum:
         return Spectrum.from_file(file)
