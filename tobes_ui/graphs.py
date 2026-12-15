@@ -1,11 +1,11 @@
 """Graphs plotted for the new plot."""
 
+from dataclasses import dataclass
 import math
 import warnings
 
-import colour
 from colour.colorimetry import sd_to_XYZ
-from colour.models import XYZ_to_xy, xy_to_Luv_uv, xy_to_UCS_uv
+from colour.models import UCS_to_uv, XYZ_to_UCS, XYZ_to_xy, xy_to_Luv_uv, xy_to_UCS_uv
 from colour.plotting import (
     plot_planckian_locus_in_chromaticity_diagram_CIE1931,
     plot_planckian_locus_in_chromaticity_diagram_CIE1960UCS,
@@ -13,7 +13,8 @@ from colour.plotting import (
 )
 from colour.plotting.tm3018.components import plot_colour_vector_graphic
 from colour.quality import colour_fidelity_index_ANSIIESTM3018
-from colour.utilities import ColourRuntimeWarning
+from colour.temperature import uv_to_CCT
+from colour.utilities import ColourRuntimeWarning, ColourUsageWarning
 from matplotlib.path import Path
 from matplotlib.patches import PathPatch
 import numpy as np
@@ -578,10 +579,21 @@ class GraphCIE1976UCS(LocusGraph):
     COORD_NAMES = ("u'", "v'")
 
 
+@dataclass(frozen=True)
+class _TM30Eval:
+    """Outcome of evaluating a spectrum for ANSI/IES TM-30-18 display."""
+
+    spec_full: object | None
+    error: str | None = None
+
+
 class GraphTM3018(Graph):
     """TM3018 graph."""
 
     DEFAULT_TITLE = 'TM-30-18'
+    _TM30_MIN_CCT = 1000.0
+    _TM30_MAX_CCT = 10000.0
+    _TM30_MIN_RF = 50.0
 
     def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
         super().__init__(canvas, spectrum, additional_items, options=options)
@@ -651,27 +663,145 @@ class GraphTM3018(Graph):
         """Hide/clear TM30 graphic and show an empty-state placeholder."""
         self._show_placeholder('No data', color='gray', title=self.DEFAULT_TITLE)
 
-    def _compute_tm30(self, spectrum):
+    @staticmethod
+    def _format_tm30_threshold_error(rf: float | None, cct: float | None) -> str:
+        rf_str = f'{rf:.2f}' if rf is not None and math.isfinite(rf) else 'n/a'
+        cct_str = f'{cct:.0f}' if cct is not None and math.isfinite(cct) else 'n/a'
+        return f'$R_f$={rf_str} (need $\\geq 50$), CCT={cct_str} (need 1-10K)'
+
+    @classmethod
+    def _validate_tm30_series(cls, series) -> str | None:
+        if series.wavelengths.size < 2:
+            return 'TM-30 unavailable (need at least 2 wavelength samples)'
+        if not (
+            np.all(np.isfinite(series.wavelengths))
+            and np.all(np.isfinite(series.values))
+        ):
+            return 'TM-30 unavailable (non-finite spectral values)'
+        if series.bounds.y_max <= 0.0:
+            return cls._format_tm30_threshold_error(None, None)
+        if series.bounds.x_max <= 360.0 or series.bounds.x_min >= 780.0:
+            return 'TM-30 unavailable (spectrum outside 360-780 nm)'
+        return None
+
+    @staticmethod
+    def _spec_full_metrics_finite(spec_full) -> bool:
+        for attr in ('R_g', 'D_uv'):
+            if hasattr(spec_full, attr):
+                try:
+                    if not math.isfinite(float(getattr(spec_full, attr))):
+                        return False
+                except (TypeError, ValueError):
+                    return False
+        for attr in ('averages_test', 'averages_reference'):
+            if hasattr(spec_full, attr):
+                arr = np.asarray(getattr(spec_full, attr), dtype=np.float64)
+                if not np.all(np.isfinite(arr)):
+                    return False
+        if hasattr(spec_full, 'average_norms'):
+            norms = np.asarray(spec_full.average_norms, dtype=np.float64)
+            if not (np.all(np.isfinite(norms)) and np.all(norms > 0.0)):
+                return False
+        return True
+
+    @classmethod
+    def _validate_spec_full(cls, spec_full, fallback_cct: float) -> _TM30Eval:
+        try:
+            rf = float(spec_full.R_f)
+            spec_cct = float(getattr(spec_full, 'CCT', fallback_cct))
+        except (AttributeError, TypeError, ValueError):
+            return _TM30Eval(
+                spec_full=None,
+                error=cls._format_tm30_threshold_error(None, fallback_cct),
+            )
+
+        if not math.isfinite(spec_cct):
+            spec_cct = fallback_cct
+        if (
+            not math.isfinite(rf)
+            or rf < cls._TM30_MIN_RF
+            or not math.isfinite(spec_cct)
+            or spec_cct < cls._TM30_MIN_CCT
+            or spec_cct > cls._TM30_MAX_CCT
+        ):
+            return _TM30Eval(
+                spec_full=None,
+                error=cls._format_tm30_threshold_error(rf, spec_cct),
+            )
+
+        if not cls._spec_full_metrics_finite(spec_full):
+            return _TM30Eval(
+                spec_full=None,
+                error=cls._format_tm30_threshold_error(rf, spec_cct),
+            )
+
+        return _TM30Eval(spec_full=spec_full, error=None)
+
+    def _evaluate_tm30(self, spectrum) -> _TM30Eval:
+        with warnings.catch_warnings(), ColourBug1426Workaround():
+            # Suppress benign alignment/domain/empty-bin warnings from upstream colour.
+            warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
+            warnings.filterwarnings('ignore', category=ColourUsageWarning)
+            warnings.filterwarnings(
+                'ignore', category=RuntimeWarning, module=r'^(colour|numpy)\b'
+            )
+
+            try:
+                spd = spectrum.to_spectral_distribution()
+                xyz = np.asarray(sd_to_XYZ(spd), dtype=np.float64)
+                if (
+                    xyz.shape != (3,)
+                    or not np.all(np.isfinite(xyz))
+                    or not np.all(xyz > 0.0)
+                ):
+                    return _TM30Eval(
+                        spec_full=None,
+                        error=self._format_tm30_threshold_error(None, None),
+                    )
+
+                uv = UCS_to_uv(XYZ_to_UCS(xyz))
+                cct_val, _duv = uv_to_CCT(
+                    uv, method='Ohno 2013', start=1000, end=25000
+                )
+                cct = float(cct_val)
+                if (
+                    not math.isfinite(cct)
+                    or cct < self._TM30_MIN_CCT
+                    or cct > self._TM30_MAX_CCT
+                ):
+                    return _TM30Eval(
+                        spec_full=None,
+                        error=self._format_tm30_threshold_error(None, cct),
+                    )
+
+                spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
+                return self._validate_spec_full(spec_full, cct)
+            except (
+                ValueError,
+                AssertionError,
+                IndexError,
+                TypeError,
+                ZeroDivisionError,
+                FloatingPointError,
+            ):
+                return _TM30Eval(
+                    spec_full=None, error='TM-30 unavailable for this spectrum'
+                )
+
+    def _compute_tm30(self, spectrum) -> _TM30Eval:
         series = spectrum.series()
         series_sig = (series.wavelengths.tobytes(), series.values.tobytes())
         if self._tm30_cache is not None and self._tm30_cache[0] == series_sig:
-            return self._tm30_cache[1], self._tm30_cache[2]
+            return self._tm30_cache[1]
 
-        spd = spectrum.to_spectral_distribution()
-        with warnings.catch_warnings(), ColourBug1426Workaround():
-            # TM30 on a crappy spectrum...
-            warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
-            warnings.filterwarnings('ignore', 'Mean of empty slice .*')
-            warnings.filterwarnings(
-                'ignore', 'Correlated colour temperature must be in domain.*'
-            )
+        series_err = self._validate_tm30_series(series)
+        if series_err is not None:
+            result = _TM30Eval(spec_full=None, error=series_err)
+        else:
+            result = self._evaluate_tm30(spectrum)
 
-            xy_point = XYZ_to_xy(sd_to_XYZ(spd))
-            cct = colour.temperature.xy_to_CCT(xy_point, method='daylight')
-            spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
-
-        self._tm30_cache = (series_sig, cct, spec_full)
-        return cct, spec_full
+        self._tm30_cache = (series_sig, result)
+        return result
 
     def _update(self, spectrum, additional_items):
         """Update the graph incrementally when possible, without redrawing."""
@@ -679,24 +809,17 @@ class GraphTM3018(Graph):
             self._clear()
             return
 
-        cct, spec_full = self._compute_tm30(spectrum)
-        rf = spec_full.R_f
         title = spectrum.graph_title()
-
-        if (
-            not math.isfinite(cct)
-            or not math.isfinite(rf)
-            or cct < 1000
-            or cct > 10000
-            or rf < 50
-        ):
+        result = self._compute_tm30(spectrum)
+        if result.error is not None or result.spec_full is None:
             self._show_placeholder(
-                f'$R_f$={rf:.2f} (need $\\geq 50$), CCT={cct:.0f} (need 1-10K)',
+                result.error or self._format_tm30_threshold_error(None, None),
                 color='red',
                 title=title,
             )
             return
 
+        spec_full = result.spec_full
         cvg_data = extract_tm30_cvg_data(spec_full)
         if cvg_data is not None and handles_attached(self._axis, self._cvg_handles):
             if (
