@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from types import SimpleNamespace
+import warnings
 
 import colour
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -35,6 +36,12 @@ def _visible_texts(axis):
     return [text for text in axis.texts if text.get_visible()]
 
 
+def _visible_placeholder_text(axis) -> str:
+    vis = _visible_texts(axis)
+    assert len(vis) == 1
+    return vis[0].get_text()
+
+
 def test_graph_tm3018_computes_fidelity_index_once_per_update(monkeypatch):
     tm30_calls = []
     plot_calls = []
@@ -56,51 +63,61 @@ def test_graph_tm3018_computes_fidelity_index_once_per_update(monkeypatch):
     canvas = make_canvas()
     ax = canvas.axis
 
-    # 1. Valid broadband spectrum: computed once with True and plotted with same spec_full
-    flat = make_spectrum({wl: 100.0 for wl in range(380, 781, 5)}, name='broadband')
-    graph = GraphTM3018(canvas, spectrum=flat)
-    assert len(tm30_calls) == 1
-    assert tm30_calls[0][1] is True
-    assert len(plot_calls) == 1
-    assert plot_calls[0] is tm30_calls[0][2]
-    assert 'broadband' in ax.get_title()
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
 
-    # 2. Invalid narrowband spectrum (Rf < 50): computed once, hides CVG & shows red diagnostic
-    narrow = make_spectrum(
-        {wl: (1000.0 if wl == 450 else 0.0) for wl in range(380, 781, 5)},
-        name='narrow',
-    )
-    graph.update(narrow)
-    assert len(tm30_calls) == 2
-    assert tm30_calls[1][1] is True
-    assert len(plot_calls) == 1
-    vis_narrow = _visible_texts(ax)
-    assert len(vis_narrow) == 1
-    assert '$R_f$=' in vis_narrow[0].get_text() and 'CCT=' in vis_narrow[0].get_text()
+        # 1. Valid broadband spectrum: computed once with True and plotted with same spec_full
+        flat = make_spectrum({wl: 100.0 for wl in range(380, 781, 5)}, name='broadband')
+        graph = GraphTM3018(canvas, spectrum=flat)
+        assert len(tm30_calls) == 1
+        assert tm30_calls[0][1] is True
+        assert len(plot_calls) == 1
+        assert plot_calls[0] is tm30_calls[0][2]
+        assert 'broadband' in ax.get_title()
 
-    # 3. All-zero spectrum (Rf=nan, CCT=nan): computed once, falls back cleanly
-    zeros = make_spectrum({wl: 0.0 for wl in range(380, 781, 5)}, name='zeros')
-    graph.update(zeros)
-    assert len(tm30_calls) == 3
-    assert tm30_calls[2][1] is True
-    assert len(plot_calls) == 1
-    vis_zero = _visible_texts(ax)
-    assert len(vis_zero) == 1
-    assert '$R_f$=' in vis_zero[0].get_text() and 'CCT=' in vis_zero[0].get_text()
+        # 2. In-range CCT narrowband (532 nm, Rf < 50): computed once, shows red diagnostic
+        narrow_532 = make_spectrum(
+            {wl: (1000.0 if wl == 532 else 0.0) for wl in range(380, 781, 1)},
+            name='narrow-532',
+        )
+        graph.update(narrow_532)
+        assert len(tm30_calls) == 2
+        assert tm30_calls[1][1] is True
+        assert len(plot_calls) == 1
+        text_532 = _visible_placeholder_text(ax)
+        assert '$R_f$=' in text_532 and 'CCT=' in text_532
 
-    # 4. Empty spectrum: clears to placeholder without invoking TM-30
-    graph.update(make_spectrum({}, name='empty'))
-    assert len(tm30_calls) == 3
-    vis_empty = _visible_texts(ax)
-    assert [t.get_text() for t in vis_empty] == ['No data']
+        # 3. Out-of-range CCT narrowband (450 nm, CCT ~36490 K): gated before TM-30 call
+        narrow_450 = make_spectrum(
+            {wl: (1000.0 if wl == 450 else 0.0) for wl in range(380, 781, 5)},
+            name='narrow-450',
+        )
+        graph.update(narrow_450)
+        assert len(tm30_calls) == 2
+        assert len(plot_calls) == 1
+        text_450 = _visible_placeholder_text(ax)
+        assert '$R_f$=n/a' in text_450 and 'CCT=' in text_450
 
-    # 5. Returning to a valid spectrum reuses cached CVG artists without calling upstream plot again
-    fl2 = _spectrum_from_illuminant('FL2', name='fl2')
-    graph.update(fl2)
-    assert len(tm30_calls) == 4
-    assert len(plot_calls) == 1
-    assert not graph._placeholder_text.get_visible()
-    assert 'fl2' in ax.get_title()
+        # 4. All-zero spectrum: gated on intensity before XYZ/CCT/TM-30 without warnings
+        zeros = make_spectrum({wl: 0.0 for wl in range(380, 781, 5)}, name='zeros')
+        graph.update(zeros)
+        assert len(tm30_calls) == 2
+        assert len(plot_calls) == 1
+        text_zero = _visible_placeholder_text(ax)
+        assert '$R_f$=n/a' in text_zero and 'CCT=n/a' in text_zero
+
+        # 5. Empty spectrum: clears to placeholder without invoking TM-30
+        graph.update(make_spectrum({}, name='empty'))
+        assert len(tm30_calls) == 2
+        assert _visible_placeholder_text(ax) == 'No data'
+
+        # 6. Returning to a valid spectrum reuses cached CVG artists without re-plotting
+        fl2 = _spectrum_from_illuminant('FL2', name='fl2')
+        graph.update(fl2)
+        assert len(tm30_calls) == 3
+        assert len(plot_calls) == 1
+        assert not graph._placeholder_text.get_visible()
+        assert 'fl2' in ax.get_title()
 
 
 def test_graph_tm3018_incremental_update_is_pixel_identical_and_reuses_artists(
@@ -276,3 +293,109 @@ def test_graph_tm3018_upstream_resilience_fallbacks(monkeypatch):
     assert g_ext._cvg_handles is not old_handles
     assert len(c_ext.axis.patches) == 21
     g_ext.destroy()
+
+
+def test_graph_tm3018_adversarial_spectra_produce_no_warnings_or_crashes():
+    fl2 = _spectrum_from_illuminant('FL2', name='fl2')
+    d65 = _spectrum_from_illuminant('D65', name='d65')
+
+    adversarial_cases = [
+        ('zeros', make_spectrum({wl: 0.0 for wl in range(380, 781, 5)}, name='zeros')),
+        ('negatives', make_spectrum({wl: -10.0 for wl in range(380, 781, 5)}, name='neg')),
+        (
+            'neg-z',
+            make_spectrum(
+                {wl: (-500.0 if wl < 460 else 100.0) for wl in range(380, 781, 5)},
+                name='neg-z',
+            ),
+        ),
+        (
+            'cancel-y',
+            make_spectrum(
+                {wl: (-100.0 if wl == 555 else 5.0) for wl in range(380, 781, 5)},
+                name='cancel-y',
+            ),
+        ),
+        (
+            'nan',
+            make_spectrum(
+                {wl: (float('nan') if wl == 550 else 100.0) for wl in range(380, 781, 5)},
+                name='nan',
+            ),
+        ),
+        (
+            'inf',
+            make_spectrum(
+                {wl: (float('inf') if wl == 550 else 100.0) for wl in range(380, 781, 5)},
+                name='inf',
+            ),
+        ),
+        ('uv-only', make_spectrum({wl: 100.0 for wl in range(250, 351, 5)}, name='uv')),
+        ('ir-only', make_spectrum({wl: 100.0 for wl in range(850, 1001, 5)}, name='ir')),
+        ('single-pt', make_spectrum({550: 100.0}, name='single')),
+        ('odd-3nm', make_spectrum({400: 100.0, 403: 100.0, 406: 100.0}, name='odd3nm')),
+        ('coarse-10nm', make_spectrum({wl: 100.0 for wl in range(380, 781, 10)}, name='c10nm')),
+        (
+            'spike-450',
+            make_spectrum(
+                {wl: (1000.0 if wl == 450 else 0.0) for wl in range(380, 781, 5)},
+                name='s450',
+            ),
+        ),
+        (
+            'spike-660',
+            make_spectrum(
+                {wl: (1000.0 if wl == 660 else 0.0) for wl in range(380, 781, 5)},
+                name='s660',
+            ),
+        ),
+        (
+            'spike-532',
+            make_spectrum(
+                {wl: (1000.0 if wl == 532 else 0.0) for wl in range(380, 781, 1)},
+                name='s532',
+            ),
+        ),
+        (
+            'rb-dual',
+            make_spectrum(
+                {wl: (1000.0 if wl in (450, 620) else 0.0) for wl in range(380, 781, 5)},
+                name='rb',
+            ),
+        ),
+        (
+            'extreme-bipole',
+            make_spectrum(
+                {
+                    wl: (-1e6 if wl == 500 else 1e6 if wl == 550 else 100.0)
+                    for wl in range(380, 781, 5)
+                },
+                name='bipole',
+            ),
+        ),
+        ('empty', make_spectrum({}, name='empty')),
+    ]
+
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    ax = canvas.axis
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        graph = GraphTM3018(canvas, spectrum=fl2)
+        agg.draw()
+
+        for label, spec in adversarial_cases:
+            graph.update(spec)
+            agg.draw()
+            vis_texts = _visible_texts(ax)
+            assert len(vis_texts) == 1, f'unexpected visible texts for {label}'
+            assert not any(im.get_visible() for im in ax.images), label
+
+        # Recover cleanly back to a valid spectrum
+        graph.update(d65)
+        agg.draw()
+        assert len(ax.images) == 1
+        assert ax.images[0].get_visible() is True
+        assert 'd65' in ax.get_title()
+        graph.destroy()
