@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from types import SimpleNamespace
+import warnings
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 import pytest
@@ -10,6 +11,8 @@ from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.graph_base import Graph
 from tobes_ui.graphs import (
     GraphCIE1931,
+    GraphCIE1960UCS,
+    GraphCIE1976UCS,
     GraphLine,
     GraphOverlay,
     GraphSpectrum,
@@ -264,7 +267,7 @@ def test_graph_overlay_cursor_scaling_gaps_and_row_cap():
 
 def test_non_xy_graphs_cursor_hooks_are_safe_noops():
     spec = make_spectrum({wl: 100.0 for wl in range(380, 781, 5)}, name='flat')
-    for graph_cls in (GraphCIE1931, GraphTM3018):
+    for graph_cls in (GraphTM3018,):
         canvas = make_canvas()
         graph = graph_cls(canvas, spectrum=spec)
         ax = canvas.axis
@@ -376,9 +379,91 @@ def test_plot_gui_graph_switch_cleans_cursor_and_reroutes_hover():
     assert overlay_graph._cursor.visible is True
     assert overlay_graph._cursor._vline.get_visible() is True
 
-    # Switching to CIE1931 destroys Overlay cursor and handles hover as safe no-op
+    # Switching to CIE1931 destroys Overlay cursor and routes hover to locus crosshair
     gui.action_set_graph_type(GraphType.CIE1931)
     assert overlay_graph._cursor._dot is None
     assert overlay_graph._cursor._vline is None
+    locus_graph = gui._graph
+    assert isinstance(locus_graph, GraphCIE1931)
     gui._on_plot_motion(_motion(canvas.axis, 0.3, 0.3))
+    assert locus_graph._cursor.visible is True
+    assert locus_graph._cursor._dot is None
+    assert locus_graph._cursor._vline.get_visible() is True
+    assert locus_graph._cursor._hline.get_visible() is True
+    assert locus_graph._cursor._annot.get_text() == 'x: 0.3000\ny: 0.3000'
     gui._on_plot_leave(SimpleNamespace(inaxes=canvas.axis))
+    assert locus_graph._cursor.visible is False
+    assert locus_graph._cursor._vline.get_visible() is False
+    assert locus_graph._cursor._hline.get_visible() is False
+
+
+@pytest.mark.parametrize(
+    ('locus_cls', 'x_name', 'y_name'),
+    [(GraphCIE1931, 'x', 'y'), (GraphCIE1960UCS, 'u', 'v'), (GraphCIE1976UCS, "u'", "v'")],
+)
+def test_locus_graph_crosshair_cursor_no_dot_and_quadrant_flip(locus_cls, x_name, y_name):
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    graph = locus_cls(canvas)
+    ax = canvas.axis
+    cur = graph._cursor
+    assert (cur._dot, cur._vline, cur._hline, cur._annot) == (None, None, None, None)
+
+    x_mid, y_mid = 0.5 * sum(graph.xlim), 0.5 * sum(graph.ylim)
+    pt = (x_mid - 0.1, y_mid - 0.1)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        assert graph.on_motion(_motion(ax, *pt)) is True
+        assert cur._dot is None
+        assert cur._vline.get_visible() and cur._hline.get_visible()
+        assert cur._vline.get_label() == '_nolegend_'
+        assert cur._hline.get_label() == '_nolegend_'
+        assert list(cur._vline.get_xdata()) == pytest.approx([pt[0], pt[0]])
+        assert list(cur._hline.get_ydata()) == pytest.approx([pt[1], pt[1]])
+        assert cur._annot.get_text() == f'{x_name}: {pt[0]:.4f}\n{y_name}: {pt[1]:.4f}'
+        assert (cur._annot.get_ha(), cur._annot.get_va()) == ('left', 'bottom')
+        assert ax.get_xlim() == pytest.approx(graph.xlim)
+        assert ax.get_ylim() == pytest.approx(graph.ylim)
+        assert graph.on_motion(_motion(ax, *pt)) is False
+        agg.draw()
+
+        graph.update(make_spectrum({wl: 100.0 for wl in range(380, 781, 10)}, name='flat'))
+        pt = (x_mid + 0.1, y_mid + 0.1)
+        assert graph.on_motion(_motion(ax, *pt)) is True
+        assert cur._annot.get_text() == f'{x_name}: {pt[0]:.4f}\n{y_name}: {pt[1]:.4f}'
+        assert (cur._annot.get_ha(), cur._annot.get_va()) == ('right', 'top')
+        agg.draw()
+
+
+def test_locus_graph_crosshair_hide_leave_and_destroy():
+    canvas = make_canvas()
+    graph = GraphCIE1931(canvas)
+    ax = canvas.axis
+    cur = graph._cursor
+    base_lines, base_texts = len(ax.lines), len(ax.texts)
+    graph.update(make_spectrum({wl: 100.0 for wl in range(380, 781, 10)}, name='flat'))
+
+    for bad_ev in (
+        _motion(None, 0.3, 0.3),
+        _motion(ax, None, 0.3),
+        _motion(ax, 0.3, None),
+        _motion(ax, float('nan'), 0.3),
+    ):
+        assert graph.on_motion(_motion(ax, 0.3, 0.3)) is True
+        assert graph.on_motion(bad_ev) is True
+        assert cur.visible is False
+        assert cur._hline.get_visible() is False
+        assert graph.on_motion(bad_ev) is False
+
+    assert graph.on_motion(_motion(ax, 0.3, 0.3)) is True
+    assert len(ax.lines) == base_lines + 3
+    assert len(ax.texts) == base_texts + 1
+    assert graph.on_leave() is True
+    assert cur.visible is False
+    assert graph.on_leave() is False
+
+    graph.destroy()
+    assert (cur._dot, cur._vline, cur._hline, cur._annot) == (None, None, None, None)
+    assert not ax.lines
+    assert not ax.texts

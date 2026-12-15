@@ -21,7 +21,9 @@ import numpy as np
 from .artist_pool import ArtistPool
 from .common import ColourBug1426Workaround
 from .graph_base import (
+    CursorReadout,
     Graph,
+    GraphCursor,
     OptionApplyResult,
     XYGraph,
     build_display_option_spec,
@@ -322,6 +324,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._legend = None
         self._legend_label: str | None = None
         self._shadow_pool = ArtistPool()
+        self._cursor = GraphCursor(self._axis)
         self._xlim = self._axis.get_xlim()
         self._ylim = self._axis.get_ylim()
 
@@ -453,8 +456,38 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._shadow_pool.clear()
         self._axis.set_title(self.DEFAULT_TITLE)  # pylint: disable=no-member
 
+    def on_motion(self, event) -> bool:
+        """Show cross-style X/Y cursor and coordinate annotation at pointer."""
+        if (
+            event is None
+            or event.inaxes is not self._axis
+            or event.xdata is None
+            or event.ydata is None
+        ):
+            return self._cursor.hide()
+        x = float(event.xdata)
+        y = float(event.ydata)
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return self._cursor.hide()
+        x_name, y_name = type(self).COORD_NAMES  # pylint: disable=no-member
+        readout = CursorReadout(
+            x=x,
+            y=y,
+            text=f'{x_name}: {x:.4f}\n{y_name}: {y:.4f}',
+            show_dot=False,
+            show_vline=True,
+            show_hline=True,
+        )
+        return self._cursor.show(readout)
+
+    def on_leave(self, event=None) -> bool:
+        """Hide locus crosshair cursor when pointer leaves the axes."""
+        del event
+        return self._cursor.hide()
+
     def destroy(self):
-        """Clear legend and shadow dots and destroy locus graph."""
+        """Clear cursor, legend, and shadow dots and destroy locus graph."""
+        self._cursor.destroy()
         self._remove_legend()
         self._shadow_pool.clear()
         super().destroy()

@@ -28,12 +28,14 @@ class OptionApplyResult:
 
 @dataclass(frozen=True)
 class CursorReadout:
-    """Data-coordinate readout rendered by an interactive XY cursor."""
+    """Data-coordinate readout rendered by an interactive graph cursor."""
 
     x: float
     y: float | None
     text: str
+    show_dot: bool = True
     show_vline: bool = False
+    show_hline: bool = False
     monospace: bool = False
 
 
@@ -67,20 +69,23 @@ def nearest_series_point(
     return (float(wls[best]), val)
 
 
-class _XYCursor:
-    """Lazy Matplotlib artist manager for XYGraph hover dot, guide, and annotation."""
+class GraphCursor:  # pylint: disable=too-many-instance-attributes
+    """Lazy Matplotlib artist manager for interactive cursor dot, crosshair, and annotation."""
 
     def __init__(self, axis):
         self._axis = axis
         self._dot = None
         self._vline = None
+        self._hline = None
         self._annot = None
         self.visible = False
         self.hover_x: float | None = None
         self.state_token = None
 
-    def _ensure_artists(self, *, need_vline: bool) -> None:
-        if self._dot is None:
+    def _ensure_artists(
+        self, *, need_dot: bool, need_vline: bool, need_hline: bool
+    ) -> None:
+        if need_dot and self._dot is None:
             dot = Line2D(
                 [], [],
                 marker='o',
@@ -116,6 +121,17 @@ class _XYCursor:
                 visible=False,
                 label='_nolegend_',
             )
+        if need_hline and self._hline is None:
+            self._hline = self._axis.axhline(
+                0.0,
+                color='k',
+                linestyle='--',
+                linewidth=0.8,
+                alpha=0.5,
+                zorder=18,
+                visible=False,
+                label='_nolegend_',
+            )
 
     def _quadrant(self, x: float, y: float, *, log_y: bool) -> tuple[int, int, str, str]:
         x0, x1 = self._axis.get_xlim()
@@ -128,7 +144,7 @@ class _XYCursor:
         va, dy = ('top', -12) if y > y_mid else ('bottom', 12)
         return dx, dy, ha, va
 
-    def show(self, readout: CursorReadout, *, log_y: bool) -> bool:
+    def show(self, readout: CursorReadout, *, log_y: bool = False) -> bool:
         """Show/update cursor artists for readout; return True if anything changed."""
         y0, y1 = self._axis.get_ylim()
         anchor_y = readout.y if readout.y is not None else min(y0, y1)
@@ -137,13 +153,18 @@ class _XYCursor:
         if self.visible and state == self.state_token:
             return False
 
-        self._ensure_artists(need_vline=readout.show_vline)
-        if readout.y is not None:
-            self._dot.set_data([readout.x], [readout.y])
-            self._dot.set_visible(True)
-        else:
-            self._dot.set_data([], [])
-            self._dot.set_visible(False)
+        self._ensure_artists(
+            need_dot=readout.show_dot,
+            need_vline=readout.show_vline,
+            need_hline=readout.show_hline,
+        )
+        if self._dot is not None:
+            if readout.show_dot and readout.y is not None:
+                self._dot.set_data([readout.x], [readout.y])
+                self._dot.set_visible(True)
+            else:
+                self._dot.set_data([], [])
+                self._dot.set_visible(False)
 
         if self._vline is not None:
             if readout.show_vline:
@@ -151,6 +172,13 @@ class _XYCursor:
                 self._vline.set_visible(True)
             else:
                 self._vline.set_visible(False)
+
+        if self._hline is not None:
+            if readout.show_hline and readout.y is not None:
+                self._hline.set_ydata([readout.y, readout.y])
+                self._hline.set_visible(True)
+            else:
+                self._hline.set_visible(False)
 
         self._annot.xy = (readout.x, anchor_y)
         self._annot.set_text(readout.text)
@@ -171,7 +199,7 @@ class _XYCursor:
         self.state_token = None
         if not self.visible:
             return False
-        for artist in (self._dot, self._vline, self._annot):
+        for artist in (self._dot, self._vline, self._hline, self._annot):
             if artist is not None:
                 artist.set_visible(False)
         self.visible = False
@@ -179,7 +207,7 @@ class _XYCursor:
 
     def destroy(self) -> None:
         """Remove created cursor artists and reset state."""
-        for attr in ('_dot', '_vline', '_annot'):
+        for attr in ('_dot', '_vline', '_hline', '_annot'):
             artist = getattr(self, attr)
             if artist is not None:
                 try:
@@ -475,7 +503,7 @@ class XYGraph(Graph, ABC):
         self._axis.set_title(self.DEFAULT_TITLE)
         self._axis.grid(True, alpha=0.3)
         self._axis.set_aspect('auto')
-        self._cursor = _XYCursor(self._axis)
+        self._cursor = GraphCursor(self._axis)
         self._overlay_layer = ReferenceOverlayLayer(self._axis)
         self._sync_reference_overlays()
 
