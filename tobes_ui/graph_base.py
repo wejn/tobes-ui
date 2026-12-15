@@ -117,6 +117,7 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         for extra_ax in list(self._fig.axes[1:]):
             extra_ax.remove()
         self._axis.clear()
+        self._axis.set_yscale('linear')
         self._axis.set_aspect('auto')
 
     @property
@@ -137,6 +138,34 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         if self._ylim is None:
             raise RuntimeError("BUG: self._ylim not set")
         return self._ylim
+
+
+def build_y_axis_option_spec(*, show_log: bool = False) -> OptionSpec:
+    """Build a shared Y-Axis OptionSpec with optional logarithmic scale toggle."""
+    kwargs: dict[str, object] = {
+        'absolute_limits': (-1e6, 1e9),
+        'spinbox_width': 7,
+    }
+    managed = {'mode', 'min', 'max'}
+    default: dict[str, object] = {
+        'mode': AxisControl.DEFAULT_MODE,
+        'min': 0.0,
+        'max': 65535.0,
+    }
+    if show_log:
+        kwargs['show_log'] = True
+        managed.add('scale')
+        default['scale'] = AxisControl.DEFAULT_SCALE
+    return OptionSpec(
+        key='y_axis',
+        control_cls=AxisControl,
+        title='Y-Axis',
+        kwargs=kwargs,
+        lim_fetcher='ylim',
+        shared=True,
+        managed_keys=frozenset(managed),
+        default=default,
+    )
 
 
 def build_display_option_spec(
@@ -177,9 +206,13 @@ class XYGraph(Graph, ABC):
     """Base class for wavelength vs. intensity X/Y spectral graphs."""
 
     ZOOMABLE = True
+    SUPPORTS_LOG_Y: bool = False
     Y_MARGIN = 1.05  # 5% margin past Y extremes
     DEFAULT_XLIM = (380, 780)
     DEFAULT_YLIM = (0.0, 1020.0)
+    DEFAULT_LOG_YLIM = (1.0, 1020.0)
+    LOG_EMPTY_YLIM = (1e-3, 1.0)
+    LOG_MIN_FALLBACK = 1e-3
     DEFAULT_YLABEL = 'Counts'
     DEFAULT_TITLE = 'Spectral Data'
 
@@ -198,19 +231,7 @@ class XYGraph(Graph, ABC):
             managed_keys=frozenset({'mode', 'min', 'max'}),
             default={'mode': AxisControl.DEFAULT_MODE, 'min': 0, 'max': 10000},
         ),
-        OptionSpec(
-            key='y_axis',
-            control_cls=AxisControl,
-            title='Y-Axis',
-            kwargs={
-                'absolute_limits': (-1e6, 1e9),
-                'spinbox_width': 7,
-            },
-            lim_fetcher='ylim',
-            shared=True,
-            managed_keys=frozenset({'mode', 'min', 'max'}),
-            default={'mode': AxisControl.DEFAULT_MODE, 'min': 0.0, 'max': 65535.0},
-        ),
+        build_y_axis_option_spec(show_log=False),
         build_display_option_spec(),
     )
 
@@ -218,13 +239,14 @@ class XYGraph(Graph, ABC):
     def make_option_panels(
         cls,
         *extra_specs: OptionSpec,
+        show_log_y: bool = False,
         show_legend_toggle: bool = False,
         show_shadows_toggle: bool = False,
     ) -> tuple[OptionSpec, ...]:
         """Return (x_axis, y_axis, display, *extra_specs) OptionSpecs."""
         return (
             cls.OPTION_PANELS[0],
-            cls.OPTION_PANELS[1],
+            build_y_axis_option_spec(show_log=show_log_y),
             build_display_option_spec(
                 show_legend_toggle=show_legend_toggle,
                 show_shadows_toggle=show_shadows_toggle,
@@ -246,6 +268,14 @@ class XYGraph(Graph, ABC):
     def _use_raw(self) -> bool:
         """Whether this graph should render raw (uninterpolated) spectrum data."""
         return bool(self._options.get('display', {}).get('raw_data', False))
+
+    @property
+    def _log_y(self) -> bool:
+        """Whether this graph currently renders with a logarithmic Y axis."""
+        return (
+            self.SUPPORTS_LOG_Y
+            and self._options.get('y_axis', {}).get('scale') == 'log'
+        )
 
     def _reset_xy_state(self):
         """Restore default labels and recompute/apply axis limits."""
@@ -282,16 +312,31 @@ class XYGraph(Graph, ABC):
         raw = self._use_raw
         return [b for s in spectra if (b := _spectrum_bounds(s, raw=raw)) is not None]
 
+    @classmethod
+    def _resolve_fixed_limit(cls, lo, hi, default_lim, *, log_y: bool):
+        if lo is None or hi is None or lo >= hi:
+            return default_lim
+        if log_y:
+            if hi <= 0:
+                return default_lim
+            if lo <= 0:
+                lo = max(1e-9, min(cls.LOG_MIN_FALLBACK, hi * 1e-3))
+        return (lo, hi)
+
     def _resolve_limit(self, opt, axis, spectrum, additional_items):
         """Resolve (min, max) for 'x' or 'y' from option dict and spectra."""
-        default_lim = self.DEFAULT_XLIM if axis == 'x' else self.DEFAULT_YLIM
+        log_y = axis == 'y' and self._log_y
+        default_lim = (
+            self.DEFAULT_XLIM
+            if axis == 'x'
+            else (self.DEFAULT_LOG_YLIM if log_y else self.DEFAULT_YLIM)
+        )
         mode = opt.get('mode', 'auto')
 
         if mode == 'fixed':
-            lo, hi = opt.get('min'), opt.get('max')
-            if lo is not None and hi is not None and lo < hi:
-                return (lo, hi)
-            return default_lim
+            return self._resolve_fixed_limit(
+                opt.get('min'), opt.get('max'), default_lim, log_y=log_y
+            )
 
         if mode == 'vis' and axis == 'x':
             return AxisControl.VISIBLE_SPECTRUM
@@ -305,11 +350,24 @@ class XYGraph(Graph, ABC):
             hi = max(b.x_max for b in bounds)
             return (lo, hi) if lo < hi else (lo - 1, hi + 1)
 
-        return self._y_limits_from_bounds(bounds)
+        return self._y_limits_from_bounds(bounds, log_scale=log_y)
 
     @classmethod
-    def _y_limits_from_bounds(cls, bounds):
+    def _y_limits_from_bounds(cls, bounds, *, log_scale: bool = False):
         """Compute (min, max) Y limits from a non-empty list of SpectrumBounds."""
+        if log_scale:
+            pos_mins = [
+                b.y_min_pos for b in bounds
+                if b.y_min_pos is not None and b.y_min_pos > 0
+            ]
+            hi = max(b.y_max for b in bounds)
+            if not pos_mins or hi <= 0:
+                return cls.LOG_EMPTY_YLIM
+            lo = min(pos_mins)
+            if lo >= hi:
+                return (lo / 10.0, hi * cls.Y_MARGIN)
+            return (lo, hi * cls.Y_MARGIN)
+
         lo = min(b.y_min for b in bounds)
         hi = max(b.y_max for b in bounds)
         if lo >= 0:
@@ -323,8 +381,18 @@ class XYGraph(Graph, ABC):
         self._axis.set_xlim(*self._xlim)
 
     def _apply_y_limit(self):
-        """Apply current Y limits to the matplotlib axis."""
-        self._axis.set_ylim(*self._ylim)
+        """Apply current Y scale and limits to the matplotlib axis without warnings."""
+        target_scale = 'log' if self._log_y else 'linear'
+        current_scale = self._axis.get_yscale()
+        if target_scale == 'log':
+            if current_scale != 'log':
+                self._axis.set_ylim(*self._ylim)
+                self._axis.set_yscale('log', nonpositive='mask')
+            self._axis.set_ylim(*self._ylim)
+        else:
+            if current_scale != 'linear':
+                self._axis.set_yscale('linear')
+            self._axis.set_ylim(*self._ylim)
 
     def _apply_limits(self):
         """Apply current X and Y limits to the matplotlib axis."""

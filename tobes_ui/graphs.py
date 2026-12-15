@@ -58,7 +58,12 @@ class GraphLine(XYGraph):
     SHADOW_LINESTYLE = '--'
     SHADOW_LINEWIDTH = 1.0
 
-    OPTION_PANELS = XYGraph.make_option_panels(show_shadows_toggle=True)
+    SUPPORTS_LOG_Y = True
+
+    OPTION_PANELS = XYGraph.make_option_panels(
+        show_log_y=True,
+        show_shadows_toggle=True,
+    )
 
     def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
         super().__init__(canvas, spectrum, additional_items, options=options)

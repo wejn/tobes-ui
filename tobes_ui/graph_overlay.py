@@ -20,6 +20,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     LINE_WIDTH = 1.0
     DIMMED_ALPHA = 0.5
     REFERENCE_COLOR = '#111111'
+    SUPPORTS_LOG_Y = True
     OPTION_PANELS = XYGraph.make_option_panels(
         OptionSpec(
             key='reference_scale',
@@ -29,6 +30,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             managed_keys=frozenset({'mode', 'wavelength'}),
             default={'mode': 'none', 'wavelength': 550},
         ),
+        show_log_y=True,
         show_legend_toggle=True,
     )
 

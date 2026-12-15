@@ -28,6 +28,8 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
 
     VISIBLE_SPECTRUM = (380, 750)
     DEFAULT_MODE = 'auto'
+    DEFAULT_SCALE = 'linear'
+    VALID_SCALES = ('linear', 'log')
     DEFAULT_DATA = {'mode': DEFAULT_MODE}
 
     def __init__(self, parent, **kwargs):
@@ -35,11 +37,13 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         self._lim_fetcher = kwargs.pop('lim_fetcher', None)
         self._allow_float = kwargs.pop('allow_float', True)
         self._show_vis = kwargs.pop('show_vis', False)
+        self._show_log = bool(kwargs.pop('show_log', False))
         self._min_gap = kwargs.pop('min_gap', 1e-6 if self._allow_float else 1)
         self._spinbox_width = kwargs.pop('spinbox_width', None)
         self._increment = kwargs.pop('increment', None)
         self._fixed_min_spinbox = None
         self._fixed_max_spinbox = None
+        self._log_scale = None
         al = (0.0, 1000000.0) if self._allow_float else (0, 1000000)
         self._absolute_limits = kwargs.pop('absolute_limits', al)
         if not callable(self._lim_fetcher):
@@ -130,6 +134,16 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
             ToolTip(vis_radio, "Use visible range "
                     f"({self.VISIBLE_SPECTRUM[0]}..{self.VISIBLE_SPECTRUM[1]} nm)")
 
+        log_cb = None
+        if self._show_log:
+            self._log_scale = tk.BooleanVar(
+                value=self._data.get('scale', self.DEFAULT_SCALE) == 'log'
+            )
+            log_cb = ttk.Checkbutton(
+                self, text="Log", variable=self._log_scale, command=self._change_cb
+            )
+            ToolTip(log_cb, "Use logarithmic scale")
+
         # --- Layout ---
         if self._lim_fetcher is None:
             auto_radio.grid(row=0, column=0, sticky='w', padx=5, pady=2, columnspan=2)
@@ -138,9 +152,16 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
             to_fixed_label.grid(row=0, column=1, sticky='nsew', padx=5, pady=2)
         fixed_radio.grid(row=1, column=0, sticky='w', padx=5, pady=2)
         fixed_widgets_frame.grid(row=1, column=1, sticky='w', padx=5, pady=2)
-        if self._show_vis:
+        if self._show_vis and self._show_log:
             global_radio.grid(row=2, column=0, sticky='w', padx=5, pady=2)
             vis_radio.grid(row=2, column=1, sticky='', padx=5, pady=2)
+            log_cb.grid(row=3, column=0, sticky='w', padx=5, pady=2)
+        elif self._show_vis:
+            global_radio.grid(row=2, column=0, sticky='w', padx=5, pady=2)
+            vis_radio.grid(row=2, column=1, sticky='', padx=5, pady=2)
+        elif self._show_log:
+            global_radio.grid(row=2, column=0, sticky='w', padx=5, pady=2)
+            log_cb.grid(row=2, column=1, sticky='w', padx=5, pady=2)
         else:
             global_radio.grid(row=2, column=0, sticky='w', padx=5, pady=2, columnspan=2)
 
@@ -155,11 +176,15 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
 
     def _build_data(self):
         """Read current widget values into a state dict."""
-        return {
+        data = {
             'mode': self._mode.get(),
             'min': self._fixed_min_spinbox.get(),
             'max': self._fixed_max_spinbox.get(),
         }
+        log_var = getattr(self, '_log_scale', None)
+        if log_var is not None:
+            data['scale'] = 'log' if log_var.get() else 'linear'
+        return data
 
     def _set_fixed_bounds(self, lo, hi):
         """Set fixed (min, max) spinboxes in non-colliding order."""

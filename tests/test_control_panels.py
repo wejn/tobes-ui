@@ -41,6 +41,7 @@ def _tk_root_fixture():
 
 ALL_CONTROL_PANELS = [
     (AxisControl, {'show_vis': True, 'allow_float': False, 'absolute_limits': (0, 10000)}),
+    (AxisControl, {'show_log': True, 'absolute_limits': (-1e6, 1e9), 'spinbox_width': 7}),
     (CaptureControl, {}),
     (CaptureControl, {'show_dark_corr': False, 'show_nl_corr': False, 'show_max_fps': True}),
     (DisplayControl, {}),
@@ -586,3 +587,46 @@ def test_initial_integration_config_and_setup_capture_options_capabilities(tk_ro
         (1.0, 65000.0)
     )
     fake_frame.destroy()
+
+
+def test_axis_control_show_log_emits_scale_and_preserves_non_log_default(tk_root):
+    events = []
+    y_ctrl = AxisControl(
+        tk_root,
+        show_log=True,
+        absolute_limits=(-1e6, 1e9),
+        spinbox_width=7,
+        data={'mode': 'auto', 'min': 0.0, 'max': 65535.0, 'scale': 'linear'},
+        on_change=events.append,
+    )
+    assert not events
+    assert y_ctrl._log_scale is not None
+    assert y_ctrl.controls_state == {
+        'mode': 'auto',
+        'min': 0.0,
+        'max': 65535.0,
+        'scale': 'linear',
+    }
+
+    y_ctrl._log_scale.set(True)
+    y_ctrl._change_cb()
+    assert events[-1] == {'mode': 'auto', 'min': 0.0, 'max': 65535.0, 'scale': 'log'}
+
+    y_ctrl._log_scale.set(False)
+    y_ctrl._change_cb()
+    assert events[-1] == {'mode': 'auto', 'min': 0.0, 'max': 65535.0, 'scale': 'linear'}
+    y_ctrl.destroy()
+
+    y_log = AxisControl(
+        tk_root,
+        show_log=True,
+        data={'mode': 'auto', 'scale': 'log'},
+    )
+    assert y_log._log_scale.get() is True
+    assert y_log.controls_state['scale'] == 'log'
+    y_log.destroy()
+
+    x_ctrl = AxisControl(tk_root, show_vis=True, allow_float=False)
+    assert x_ctrl._log_scale is None
+    assert 'scale' not in x_ctrl.controls_state
+    x_ctrl.destroy()
