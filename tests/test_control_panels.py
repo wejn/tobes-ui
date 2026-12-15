@@ -49,6 +49,10 @@ ALL_CONTROL_PANELS = [
     (DisplayControl, {'show_legend_toggle': True}),
     (DisplayControl, {'show_shadows_toggle': True}),
     (DisplayControl, {'show_raw_data_toggle': False, 'show_shadows_toggle': True}),
+    (
+        DisplayControl,
+        {'show_raw_data_toggle': False, 'show_legend_toggle': True, 'show_shadows_toggle': True},
+    ),
     (IntegrationControl, {}),
     (IntegrationControl, {'exposure_limits': (0.1, 5000.0)}),
     (OverlaysControl, {}),

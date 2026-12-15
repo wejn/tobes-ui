@@ -272,20 +272,23 @@ class GraphSpectrum(XYGraph):
         super()._apply_y_limit()
 
 
-class LocusGraph(Graph):
+class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
     """Generic locus graph, needs subclassing with a few constants to be useful."""
 
     OPTION_PANELS = (
         build_display_option_spec(
             show_raw_data_toggle=False,
+            show_legend_toggle=True,
             show_shadows_toggle=True,
         ),
     )
 
-    REQUIRED_CONSTANTS = ('PLOT_CALLABLE', # ~plot_planckian_locus_in_chromaticity_diagram_CIE1931
-                          'XY_TO_TGT', # some xy -> target coords callable
-                          'DEFAULT_TITLE', # str
-                          )
+    REQUIRED_CONSTANTS = (
+        'PLOT_CALLABLE',  # ~plot_planckian_locus_in_chromaticity_diagram_CIE1931
+        'XY_TO_TGT',  # some xy -> target coords callable
+        'DEFAULT_TITLE',  # str
+        'COORD_NAMES',  # (x_label, y_label) pair for point coordinates
+    )
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -315,11 +318,18 @@ class LocusGraph(Graph):
                     **self._kwargs)
 
         self._point = None  # no point (yet)
+        self._current_point: tuple[float, float] | None = None
+        self._legend = None
+        self._legend_label: str | None = None
         self._shadow_pool = ArtistPool()
         self._xlim = self._axis.get_xlim()
         self._ylim = self._axis.get_ylim()
 
         self.update(spectrum, additional_items)
+
+    @property
+    def _show_legend(self) -> bool:
+        return bool(self._options.get('display', {}).get('show_legend', True))
 
     @property
     def _show_shadows(self) -> bool:
@@ -333,7 +343,10 @@ class LocusGraph(Graph):
         with warnings.catch_warnings():
             warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
             xy_point = XYZ_to_xy(sd_to_XYZ(spd))
-        return type(self).XY_TO_TGT(xy_point)  # pylint: disable=no-member
+        tgt = type(self).XY_TO_TGT(xy_point)  # pylint: disable=no-member
+        if not (math.isfinite(tgt[0]) and math.isfinite(tgt[1])):
+            return None
+        return tgt
 
     def _create_shadow(self, _key, payload):
         spec, _is_ref = payload
@@ -397,8 +410,43 @@ class LocusGraph(Graph):
             update_style_fn=self._update_shadow_style,
         )
 
+    def _remove_legend(self):
+        if self._legend is not None:
+            self._legend.remove()
+            self._legend = None
+        self._legend_label = None
+
+    def _sync_legend(self):
+        if not self._show_legend or self._current_point is None or self._point is None:
+            self._remove_legend()
+            return
+
+        x_name, y_name = type(self).COORD_NAMES  # pylint: disable=no-member
+        label = (
+            f'{x_name}={self._current_point[0]:.4f}, '
+            f'{y_name}={self._current_point[1]:.4f}'
+        )
+        if self._legend is not None:
+            if label != self._legend_label:
+                self._legend.get_texts()[0].set_text(label)
+                self._legend_label = label
+            return
+
+        self._legend = self._axis.legend(
+            [self._point],
+            [label],
+            loc='upper right',
+            framealpha=0.8,
+            fontsize='small',
+            numpoints=1,
+        )
+        self._legend.set_zorder(15)
+        self._legend_label = label
+
     def _clear(self):
-        """Hide plotted chromaticity point, clear shadow dots, and restore title."""
+        """Hide plotted chromaticity point, clear shadows/legend, and restore title."""
+        self._current_point = None
+        self._remove_legend()
         if self._point is not None:
             self._point.set_data([], [])
             self._point.set_visible(False)
@@ -406,7 +454,8 @@ class LocusGraph(Graph):
         self._axis.set_title(self.DEFAULT_TITLE)  # pylint: disable=no-member
 
     def destroy(self):
-        """Clear shadow dots and destroy locus graph."""
+        """Clear legend and shadow dots and destroy locus graph."""
+        self._remove_legend()
         self._shadow_pool.clear()
         super().destroy()
 
@@ -417,6 +466,7 @@ class LocusGraph(Graph):
             self._clear()
             return
 
+        self._current_point = (float(point[0]), float(point[1]))
         if self._point is not None:
             self._point.set_data([point[0]], [point[1]])
             self._point.set_visible(True)
@@ -424,6 +474,7 @@ class LocusGraph(Graph):
             self._point, = self._axis.plot(
                     [point[0]], [point[1]],
                     marker="o",
+                    linestyle="none",
                     color="#F5F5F5",
                     markeredgecolor="#333333",
                     markeredgewidth=1.2,
@@ -431,6 +482,7 @@ class LocusGraph(Graph):
                     zorder=10)
 
         self._sync_shadows(spectrum, additional_items)
+        self._sync_legend()
 
         self._axis.set_title(spectrum.graph_title())
 
@@ -438,13 +490,20 @@ class LocusGraph(Graph):
         self._ylim = self._axis.get_ylim()
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
-        """Toggle locus shadows on display option changes."""
+        """Toggle locus shadows or coordinate legend on display option changes."""
         prev_shadows = self._show_shadows
+        prev_legend = self._show_legend
         super().apply_options(key, options)
-        if key == 'display' and self._show_shadows != prev_shadows:
-            spectrum, additional_items = self._last_data
-            self._sync_shadows(spectrum, additional_items)
-            return OptionApplyResult(redraw=True)
+        if key == 'display':
+            redraw = False
+            if self._show_shadows != prev_shadows:
+                spectrum, additional_items = self._last_data
+                self._sync_shadows(spectrum, additional_items)
+                redraw = True
+            if self._show_legend != prev_legend:
+                self._sync_legend()
+                redraw = True
+            return OptionApplyResult(redraw=redraw)
         return OptionApplyResult()
 
 
@@ -459,6 +518,7 @@ class GraphCIE1931(LocusGraph):
     PLOT_CALLABLE = plot_planckian_locus_in_chromaticity_diagram_CIE1931
     XY_TO_TGT = _xy_to_xy
     DEFAULT_TITLE = 'CIE1931'
+    COORD_NAMES = ('x', 'y')
 
 
 class GraphCIE1960UCS(LocusGraph):
@@ -467,6 +527,7 @@ class GraphCIE1960UCS(LocusGraph):
     PLOT_CALLABLE = plot_planckian_locus_in_chromaticity_diagram_CIE1960UCS
     XY_TO_TGT = xy_to_UCS_uv
     DEFAULT_TITLE = 'CIE1960UCS'
+    COORD_NAMES = ('u', 'v')
 
 
 class GraphCIE1976UCS(LocusGraph):
@@ -475,6 +536,7 @@ class GraphCIE1976UCS(LocusGraph):
     PLOT_CALLABLE = plot_planckian_locus_in_chromaticity_diagram_CIE1976UCS
     XY_TO_TGT = xy_to_Luv_uv
     DEFAULT_TITLE = 'CIE1976UCS'
+    COORD_NAMES = ("u'", "v'")
 
 
 class GraphTM3018(Graph):

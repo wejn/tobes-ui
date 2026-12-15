@@ -416,13 +416,22 @@ def test_graph_overlay_and_graph_line_options_store_coexistence():
     )
     assert changed is True
     assert eff == {'raw_data': True, 'show_shadows': True}
-    assert store.get(GraphType.CIE1931, locus_disp) == {'show_shadows': True}
-    assert store.get(GraphType.CIE1976UCS, locus_disp) == {'show_shadows': True}
+    assert store.get(GraphType.CIE1931, locus_disp) == {
+        'show_legend': False,
+        'show_shadows': True,
+    }
+    assert store.get(GraphType.CIE1976UCS, locus_disp) == {
+        'show_legend': False,
+        'show_shadows': True,
+    }
 
     # Toggling raw_data on GraphSpectrum preserves GraphOverlay's show_legend and Line/Locus shadows
     store.set(GraphType.SPECTRUM, spec_disp, {'raw_data': False})
     assert store.get(GraphType.LINE, line_disp) == {'raw_data': False, 'show_shadows': True}
-    assert store.get(GraphType.CIE1931, locus_disp) == {'show_shadows': True}
+    assert store.get(GraphType.CIE1931, locus_disp) == {
+        'show_legend': False,
+        'show_shadows': True,
+    }
     assert store.get(GraphType.OVERLAY, overlay_disp) == {
         'raw_data': False,
         'show_legend': False,
@@ -459,7 +468,7 @@ def test_locus_graph_shadows_incremental_reuse_ref_styling_and_clear(monkeypatch
     graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=c3)
     assert len(graph._shadow_pool) == 0
     assert len(canvas.axis.lines) == bg_lines + 1
-    assert canvas.axis.get_legend() is None
+    assert (leg := canvas.axis.get_legend()) is not None and len(leg.get_texts()) == 1
 
     # Redundant off emit is a no-op
     assert graph.apply_options('display', {'show_shadows': False}) == OptionApplyResult()
@@ -470,7 +479,7 @@ def test_locus_graph_shadows_incremental_reuse_ref_styling_and_clear(monkeypatch
     )
     assert len(graph._shadow_pool) == 2
     assert len(canvas.axis.lines) == bg_lines + 1
-    assert canvas.axis.get_legend() is None
+    assert (leg := canvas.axis.get_legend()) is not None and len(leg.get_texts()) == 1
     assert graph._point.get_markeredgewidth() == pytest.approx(1.2)
 
     def _assert_shadow_style(coll, zorder, lw):
@@ -922,3 +931,60 @@ def test_graph_spectrum_opts_out_of_log_y_and_store_preserves_log_setting():
         'max': 500.0,
         'scale': 'log',
     }
+
+
+@pytest.mark.parametrize(
+    ('locus_cls', 'x_name', 'y_name'),
+    [(GraphCIE1931, 'x', 'y'), (GraphCIE1960UCS, 'u', 'v'), (GraphCIE1976UCS, "u'", "v'")],
+)
+def test_locus_graph_optional_coordinate_legend(monkeypatch, locus_cls, x_name, y_name):
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    graph = locus_cls(canvas)
+    assert canvas.axis.get_legend() is None
+
+    legend_calls = []
+    orig_legend = canvas.axis.legend
+    monkeypatch.setattr(
+        canvas.axis, 'legend',
+        lambda *a, **kw: (legend_calls.append(a), orig_legend(*a, **kw))[1],
+    )
+    spec1 = make_spectrum({wl: 100.0 for wl in range(380, 781, 10)}, name='flat')
+    spec2 = make_spectrum(
+        {wl: (200.0 if wl < 550 else 50.0) for wl in range(380, 781, 10)}, name='cool'
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        graph.update(spec1)
+        pt1 = graph._compute_locus_point(spec1)
+        assert graph._point.get_linestyle() == 'None'
+        assert len(legend_calls) == 1
+        assert graph._legend.get_zorder() == 15
+        assert [t.get_text() for t in graph._legend.get_texts()] == [
+            f'{x_name}={pt1[0]:.4f}, {y_name}={pt1[1]:.4f}'
+        ]
+        agg.draw()
+
+        graph.update(spec2)
+        pt2 = graph._compute_locus_point(spec2)
+        assert len(legend_calls) == 1  # updated in place without recreating Legend
+        assert [t.get_text() for t in graph._legend.get_texts()] == [
+            f'{x_name}={pt2[0]:.4f}, {y_name}={pt2[1]:.4f}'
+        ]
+        assert graph.apply_options('display', {'show_legend': False}) == OptionApplyResult(
+            redraw=True
+        )
+        assert canvas.axis.get_legend() is None
+        assert graph.apply_options('display', {'show_legend': False}) == OptionApplyResult()
+        assert graph.apply_options('display', {'show_legend': True}) == OptionApplyResult(
+            redraw=True
+        )
+        assert canvas.axis.get_legend() is not None
+        agg.draw()
+
+        graph.update(None, [])
+        assert canvas.axis.get_legend() is None
+        graph.update(spec1)
+        assert canvas.axis.get_legend() is not None
+        graph.destroy()
+        assert canvas.axis.get_legend() is None
