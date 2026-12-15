@@ -615,6 +615,13 @@ def test_axis_control_show_log_emits_scale_and_preserves_non_log_default(tk_root
         'scale': 'linear',
     }
 
+    log_cb = next(
+        w for w in y_ctrl.winfo_children()
+        if isinstance(w, ttk.Checkbutton) and w.cget('text') == 'Log'
+    )
+    assert log_cb.grid_info()['sticky'] == ''
+    assert int(log_cb.grid_info()['column']) == 1
+
     y_ctrl._log_scale.set(True)
     y_ctrl._change_cb()
     assert events[-1] == {'mode': 'auto', 'min': 0.0, 'max': 65535.0, 'scale': 'log'}
@@ -632,6 +639,15 @@ def test_axis_control_show_log_emits_scale_and_preserves_non_log_default(tk_root
     assert y_log._log_scale.get() is True
     assert y_log.controls_state['scale'] == 'log'
     y_log.destroy()
+
+    xy_log = AxisControl(tk_root, show_vis=True, show_log=True)
+    xy_log_cb = next(
+        w for w in xy_log.winfo_children()
+        if isinstance(w, ttk.Checkbutton) and w.cget('text') == 'Log'
+    )
+    assert xy_log_cb.grid_info()['sticky'] == ''
+    assert int(xy_log_cb.grid_info()['columnspan']) == 2
+    xy_log.destroy()
 
     x_ctrl = AxisControl(tk_root, show_vis=True, allow_float=False)
     assert x_ctrl._log_scale is None

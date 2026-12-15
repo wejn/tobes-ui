@@ -155,13 +155,13 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         if self._show_vis and self._show_log:
             global_radio.grid(row=2, column=0, sticky='w', padx=5, pady=2)
             vis_radio.grid(row=2, column=1, sticky='', padx=5, pady=2)
-            log_cb.grid(row=3, column=0, sticky='w', padx=5, pady=2)
+            log_cb.grid(row=3, column=0, columnspan=2, sticky='', padx=5, pady=2)
         elif self._show_vis:
             global_radio.grid(row=2, column=0, sticky='w', padx=5, pady=2)
             vis_radio.grid(row=2, column=1, sticky='', padx=5, pady=2)
         elif self._show_log:
             global_radio.grid(row=2, column=0, sticky='w', padx=5, pady=2)
-            log_cb.grid(row=2, column=1, sticky='w', padx=5, pady=2)
+            log_cb.grid(row=2, column=1, sticky='', padx=5, pady=2)
         else:
             global_radio.grid(row=2, column=0, sticky='w', padx=5, pady=2, columnspan=2)
 
