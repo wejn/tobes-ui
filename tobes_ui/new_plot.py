@@ -53,6 +53,10 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
     GRAPH_TYPE_ORDER: tuple[GraphType, ...] = tuple(
         item['graph_key'] for item in GraphTypeDropdown.GRAPHS
     )
+    APP_TITLE = "tobes-ui"
+    GRAPH_TYPE_NAMES: dict[GraphType, str] = {
+        item['graph_key']: item['name'] for item in GraphTypeDropdown.GRAPHS
+    }
 
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -76,7 +80,8 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             else RefreshType.NONE
         )
 
-        super().__init__(root, spectrometer, "Plot window", refresh_type=initial_refresh)
+        super().__init__(root, spectrometer, self.APP_TITLE, refresh_type=initial_refresh)
+        self._last_window_title: str | None = self.APP_TITLE
 
         self._settings_store = (
             AppSettingsStore() if settings_store is None else settings_store
@@ -130,6 +135,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
         self._update_bottom_labels()
+        self._update_window_title()
 
         if 'refresh_toggle_button' in self._ui_elements:
             self._ui_elements.refresh_toggle_button.set_state(
@@ -221,6 +227,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
                 ht.select_item(self._state.current)
             if delta.live_added or delta.added or delta.removed or delta.current_changed:
                 self._update_bottom_labels()
+            self._update_window_title()
 
     def _setup_ui(self):
         self._root.grid_rowconfigure(0, weight=0)
@@ -743,8 +750,9 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
                                    current_item=current_item,
                                    reference=self._state.reference)
 
-        # Update label
+        # Update label & window title
         self._update_bottom_labels()
+        self._update_window_title()
 
         # Sync zoom controller with graph's X axis limits
         if 'xaxis_zoom' in self._ui_elements and self._graph.zoomable:
@@ -791,6 +799,25 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             self._ui_elements.integration_label.config(
                 text=f'{spectrum.time} ms' if spectrum and spectrum.time is not None else 'n/a'
             )
+
+    def _format_window_title(self) -> str:
+        """Build dynamic window title: '[<graph name> :: ]<graph type> :: tobes-ui'."""
+        spectrum = self._state.current_spectrum
+        graph_name = spectrum.graph_title() if spectrum is not None else None
+        graph_type_name = (
+            self.GRAPH_TYPE_NAMES.get(self._graph_type, str(self._graph_type))
+            if self._graph_type is not None
+            else None
+        )
+        parts = [p for p in (graph_name, graph_type_name, self.APP_TITLE) if p]
+        return ' :: '.join(parts)
+
+    def _update_window_title(self) -> None:
+        """Update root window title if the formatted title changed."""
+        title = self._format_window_title()
+        if title != getattr(self, '_last_window_title', None):
+            self._root.title(title)
+            self._last_window_title = title
 
     def _apply_capture_ctrl(self, data):
         """Applies capture control data to spectrometer"""
@@ -1020,6 +1047,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             xaz.disabled = not self._graph.zoomable
 
         self._redraw_graph('type switch')
+        self._update_window_title()
 
     def action_visibility_change(self, uids : list[int],
                                  mode : Literal['set', 'toggle', 'unset'] = 'toggle'):

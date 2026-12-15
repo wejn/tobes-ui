@@ -20,7 +20,7 @@ from tobes_ui.types import GraphType
 from tests.gui_helpers import make_headless_plot_gui
 from tests.test_graph_options import make_canvas, make_spectrum
 
-# pylint: disable=missing-function-docstring,missing-class-docstring,too-few-public-methods,protected-access
+# pylint: disable=missing-function-docstring,missing-class-docstring,too-few-public-methods,protected-access,too-many-lines
 
 
 class _ZoomRecorder:
@@ -919,3 +919,95 @@ def test_action_switch_graph_type_uses_explicit_ordered_enum_cycling(monkeypatch
         GraphType.CIE1976UCS,
         GraphType.LINE,
     ]
+
+
+def test_plot_gui_dynamic_window_title_updates_across_spectrum_rename_and_graph_type(
+    monkeypatch,
+):
+    from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
+
+    assert PlotGUI.APP_TITLE == 'tobes-ui'
+    canvas = make_canvas()
+    ht_stub = _HistoryTableStub()
+    gui = make_headless_plot_gui(
+        graph=GraphLine(canvas),
+        graph_type=GraphType.LINE,
+        history_size=5,
+        auto_capture=False,
+        ui_elements={'plot_canvas': canvas, 'history_table': ht_stub},
+    )
+
+    # Empty state: omits graph name, keeps <graph type> :: tobes-ui
+    gui._redraw_graph('initial empty')
+    assert gui._root.title_value == 'Line graph :: tobes-ui'
+
+    # Adding unnamed spectrum includes timestamp via spectrum.graph_title()
+    unnamed = replace(
+        make_spectrum({wl: 100.0 for wl in range(380, 781, 5)}, name='tmp'),
+        name=None,
+    )
+    delta_add = gui._state.add_loaded(None, unnamed, dirty=False)
+    gui._apply_state_change(delta_add, 'add unnamed')
+    assert gui._root.title_value == f'{unnamed.graph_title()} :: Line graph :: tobes-ui'
+
+    # Selecting/adding named spectrum updates <graph name>
+    lamp = make_spectrum(
+        {wl: 120.0 + (wl - 380) * 0.5 for wl in range(380, 781, 5)},
+        name='Desk LED',
+    )
+    delta_lamp = gui._state.add_loaded(None, lamp, dirty=True)
+    gui._apply_state_change(delta_lamp, 'add lamp')
+    assert gui._root.title_value == f'{lamp.graph_title()} :: Line graph :: tobes-ui'
+
+    # Switching graph types updates <graph type>
+    gui.action_set_graph_type(GraphType.SPECTRUM)
+    assert gui._root.title_value == f'{lamp.graph_title()} :: Spectrum :: tobes-ui'
+    gui.action_switch_graph_type(prev=False)
+    assert gui._root.title_value == f'{lamp.graph_title()} :: CIE1931 :: tobes-ui'
+    gui.action_set_graph_type(GraphType.OVERLAY)
+    assert gui._root.title_value == f'{lamp.graph_title()} :: Overlay :: tobes-ui'
+
+    # Renaming current spectrum updates window title immediately (including without graph)
+    cur_uid = gui._state.current.uid
+    gui._apply_state_change(gui._state.rename(cur_uid, 'Sunlit'), 'rename')
+    renamed = gui._state.current_spectrum
+    assert renamed.name == 'Sunlit'
+    assert gui._root.title_value == f'{renamed.graph_title()} :: Overlay :: tobes-ui'
+
+    monkeypatch.setattr(gui, '_graph', None)
+    gui._apply_state_change(gui._state.rename(cur_uid, 'NoGraphName'), 'rename no graph')
+    renamed_no_graph = gui._state.current_spectrum
+    assert gui._root.title_value == (
+        f'{renamed_no_graph.graph_title()} :: Overlay :: tobes-ui'
+    )
+
+    # Deleting all spectra drops <graph name> cleanly
+    gui._apply_state_change(gui._state.delete('all'), 'clear all')
+    assert gui._root.title_value == 'Overlay :: tobes-ui'
+
+
+def test_wavelength_calibration_gui_sets_window_title_suffix(monkeypatch):
+    from tobes_ui.wavelength_calibration import (  # pylint: disable=import-outside-toplevel
+        WavelengthCalibrationGUI,
+    )
+    from tests.gui_helpers import HeadlessRoot  # pylint: disable=import-outside-toplevel
+
+    assert WavelengthCalibrationGUI.WINDOW_TITLE == 'Wavelength Calibration :: tobes-ui'
+
+    root = HeadlessRoot()
+    prop_calls = []
+
+    class _WLCStubSpectrometer:
+        def supports_wavelength_calibration(self):
+            return True
+
+        def read_wavelength_calibration(self):
+            return [380.0, 1.0, 0.0, 0.0]
+
+        def property_set(self, key, value):
+            prop_calls.append((key, value))
+
+    monkeypatch.setattr(WavelengthCalibrationGUI, '_start', lambda _self: None)
+    WavelengthCalibrationGUI(root, _WLCStubSpectrometer())
+    assert root.title_value == 'Wavelength Calibration :: tobes-ui'
+    assert prop_calls == [('max_fps', 0)]

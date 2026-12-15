@@ -140,9 +140,10 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-acce
         gui,
         headless_root,
         spectrometer,
-        "Plot window",
+        PlotGUI.APP_TITLE,
         refresh_type=refresh_type,
     )
+    gui._last_window_title = PlotGUI.APP_TITLE
     if refresh_type is not None:
         gui._refresh_type = refresh_type
 

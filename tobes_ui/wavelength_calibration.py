@@ -41,6 +41,8 @@ from tobes_ui.wrap_frame import WrapFrame
 class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-methods
     """GUI for Ocean spectrometer wavelength calibration."""
 
+    WINDOW_TITLE = "Wavelength Calibration :: tobes-ui"
+
     def __init__(self, root, spectrometer):
         if not spectrometer.supports_wavelength_calibration():
             raise ValueError("Spectrometer doesn't support WL calibration.")
@@ -66,7 +68,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
 
         spectrometer.property_set('max_fps', 0)
 
-        super().__init__(root, spectrometer, "Wavelength Calibration")
+        super().__init__(root, spectrometer, self.WINDOW_TITLE)
         self._start()
 
     def _setup_ui(self):
