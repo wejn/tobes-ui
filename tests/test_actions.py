@@ -741,3 +741,122 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
         ('move', -1, None),
         ('graph', GraphType.TM30),
     ]
+
+
+def test_setup_icon_frame_replay_mode_omits_double_separator(monkeypatch):
+    _patch_headless_tk_buttons(monkeypatch)
+    _patch_headless_icon_dropdown(monkeypatch)
+
+    gridded = []
+    col_configs = []
+
+    class _FrameStub:
+        def __init__(self, parent, **_kw):
+            self._parent = parent
+
+        def grid(self, **kw):
+            gridded.append(('stretch', kw.get('column')))
+
+        def grid_columnconfigure(self, col, **kw):
+            col_configs.append((col, kw))
+
+        def winfo_toplevel(self):
+            return self._parent.winfo_toplevel()
+
+    class _SeparatorStub:
+        def __init__(self, _parent, **_kw):
+            pass
+
+        def grid(self, **kw):
+            gridded.append(('sep', kw.get('column')))
+
+    monkeypatch.setattr('tobes_ui.new_plot.tk.Frame', _FrameStub)
+    monkeypatch.setattr('tobes_ui.new_plot.Separator', _SeparatorStub)
+    monkeypatch.setattr(Button, 'grid', lambda _s, **kw: gridded.append(('button', kw['column'])))
+    monkeypatch.setattr(
+        ToggleButton, 'grid', lambda _s, **kw: gridded.append(('toggle', kw['column']))
+    )
+    monkeypatch.setattr(
+        GraphTypeDropdown, 'grid', lambda _s, **kw: gridded.append(('dropdown', kw['column']))
+    )
+
+    gui = _make_action_probe_gui(refresh_type=RefreshType.DISABLED)
+    gui._setup_icon_frame(parent=gui._root)
+
+    assert gridded == [
+        ('button', 0),
+        ('button', 1),
+        ('button', 2),
+        ('sep', 3),
+        ('toggle', 4),
+        ('sep', 5),
+        ('dropdown', 6),
+        ('toggle', 7),
+        ('stretch', 8),
+        ('button', 9),
+        ('button', 10),
+    ]
+    assert col_configs == [(8, {'weight': 1})]
+
+
+def test_create_button_groups_skips_empty_groups_at_all_positions(monkeypatch):
+    gui = _make_action_probe_gui(refresh_type=RefreshType.DISABLED)
+
+    def _run_case(groups, *, stretch_sep_last=True):
+        gridded = []
+        stretch_cols = []
+
+        class _FrameStub:
+            def __init__(self, _parent=None, **_kw):
+                pass
+
+            def grid(self, **kw):
+                gridded.append(('stretch', kw['column']))
+
+            def grid_columnconfigure(self, col, **kw):
+                if kw.get('weight') == 1:
+                    stretch_cols.append(col)
+
+        class _SeparatorStub:
+            def __init__(self, _parent, **_kw):
+                pass
+
+            def grid(self, **kw):
+                gridded.append(('sep', kw['column']))
+
+        class _ItemStub:
+            def __init__(self, name):
+                self._name = name
+
+            def grid(self, **kw):
+                gridded.append((self._name, kw['column']))
+
+        monkeypatch.setattr('tobes_ui.new_plot.tk.Frame', _FrameStub)
+        monkeypatch.setattr('tobes_ui.new_plot.Separator', _SeparatorStub)
+
+        def _make_tool(name):
+            return (name, lambda _parent, n=name: _ItemStub(n))
+
+        tool_groups = [[_make_tool(name) for name in group] for group in groups]
+        gui._create_button_groups(
+            _FrameStub(), tool_groups, stretch_sep_last=stretch_sep_last
+        )
+        return gridded, stretch_cols
+
+    assert _run_case([[], ['a'], ['b']], stretch_sep_last=False) == (
+        [('a', 0), ('sep', 1), ('b', 2)],
+        [],
+    )
+    assert _run_case([['a'], [], [], ['b'], ['c']], stretch_sep_last=True) == (
+        [('a', 0), ('sep', 1), ('b', 2), ('stretch', 3), ('c', 4)],
+        [3],
+    )
+    assert _run_case([['a'], ['b'], []], stretch_sep_last=True) == (
+        [('a', 0), ('stretch', 1), ('b', 2)],
+        [1],
+    )
+    assert _run_case([[], ['a'], []], stretch_sep_last=True) == (
+        [('a', 0)],
+        [],
+    )
+    assert _run_case([[], []], stretch_sep_last=True) == ([], [])

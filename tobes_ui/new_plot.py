@@ -302,10 +302,11 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
     def _create_button_groups(self, frame, tool_groups, stretch_sep_last=True):
         """Creates button groups within a given frame."""
         col = 0
+        non_empty_groups = [group for group in tool_groups if group]
 
-        for gi, group in enumerate(tool_groups):
+        for gi, group in enumerate(non_empty_groups):
             if gi != 0:
-                if stretch_sep_last and gi == len(tool_groups) - 1:
+                if stretch_sep_last and gi == len(non_empty_groups) - 1:
                     stretch_sep = tk.Frame(frame)
                     stretch_sep.grid(row=0, column=col, sticky='nsew')
                     frame.grid_columnconfigure(col, weight=1)
