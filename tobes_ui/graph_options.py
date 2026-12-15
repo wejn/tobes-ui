@@ -8,6 +8,9 @@ from tkinter import ttk
 from typing import Any, Literal
 
 
+from tobes_ui.wrap_frame import WrapFrame
+
+
 @dataclass(frozen=True)
 class OptionSpec:  # pylint: disable=too-many-instance-attributes
     """Declarative specification for a single graph option control panel."""
@@ -90,7 +93,7 @@ class GraphOptionsStore:
 
 
 class GraphOptionsPanel:  # pylint: disable=too-few-public-methods
-    """Composition wrapper rendering a row of option control panels from specs."""
+    """Composition wrapper rendering wrapping option control panels from specs."""
 
     def __init__(  # pylint: disable=too-many-arguments
         self,
@@ -101,21 +104,26 @@ class GraphOptionsPanel:  # pylint: disable=too-few-public-methods
         *,
         lim_fetchers: Mapping[str, Callable[[], Any]] | None = None,
         empty_text: str = "No options for this graph.",
+        on_height_change: Callable[[int], None] | None = None,
     ) -> None:
-        self._frame = tk.Frame(parent)
-        self._frame.grid(row=0, column=0, sticky='nsew')
         self._on_change = on_change
         self._controls: dict[str, Any] = {}
 
         fetchers = lim_fetchers or {}
         if not specs:
+            self._frame: Any = tk.Frame(parent)
+            self._frame.grid(row=0, column=0, sticky='nsew')
             self._frame.grid_columnconfigure(0, weight=1)
             self._frame.grid_rowconfigure(0, weight=1)
             ttk.Label(self._frame, text=empty_text).grid(
                 row=0, column=0, sticky='ew', padx=2
             )
         else:
-            for col, spec in enumerate(specs):
+            self._frame = WrapFrame(
+                parent, padx=5, pady=5, on_height_change=on_height_change
+            )
+            self._frame.grid(row=0, column=0, sticky='nsew')
+            for spec in specs:
                 ctrl_kwargs = dict(spec.kwargs)
                 if spec.lim_fetcher is not None and spec.lim_fetcher in fetchers:
                     ctrl_kwargs['lim_fetcher'] = fetchers[spec.lim_fetcher]
@@ -129,8 +137,8 @@ class GraphOptionsPanel:  # pylint: disable=too-few-public-methods
                     on_change=self._make_handler(spec.key),
                     **ctrl_kwargs,
                 )
-                control.grid(row=0, column=col)
                 self._controls[spec.key] = control
+            self._frame.add_many(self._controls.values())
 
     def _make_handler(self, key: str) -> Callable[[dict[str, Any]], None]:
         def _handle(value: dict[str, Any]) -> None:

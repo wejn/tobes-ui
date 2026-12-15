@@ -32,6 +32,7 @@ from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import Spectrometer
 from tobes_ui.strong_lines_container import StrongLinesContainer
 from tobes_ui.types import RefreshType
+from tobes_ui.wrap_frame import WrapFrame
 
 
 class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-methods
@@ -536,7 +537,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
     def _setup_right_frame(self, parent):
         right_frame = ttk.Frame(parent)
 
-        controls_frame = ttk.Frame(right_frame)
+        controls_frame = WrapFrame(right_frame, padx=5, pady=5)
         controls_frame.grid(row=0, column=0, sticky='nsew', padx=5, pady=5)
 
         initial_ic, disabled_minmax = self._initial_integration_config()
@@ -555,39 +556,12 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
                                                   on_change=self._apply_smoothing_ctrl),
         }
 
-        col = 0
-        for _name, control in controls.items():
-            control.grid(column=col, row=0, sticky="news", padx=5, pady=5)
-            control.grid_columnconfigure(col, weight=1)
-            col += 1
-
         self._ui_elements.update(controls)
+        controls_frame.add_many(controls.values())
 
         self._apply_x_axis_ctrl(controls['x_axis_control'].controls_state)
         self._apply_peak_detect_ctrl(controls['peak_detection_control'].controls_state)
         self._apply_refmatch_ctrl(controls['reference_match_control'].controls_state)
-
-        def _cf_on_resize(event):
-            row = 0
-            col = 0
-
-            width = 0
-
-            # TODO: issue with this is that when you start new row, the width can stretch
-            # (because when the cell on the next row is wider, it ends up stretching the
-            # cell in all rows -- preceding and following)
-
-            for _name, control in controls.items():
-                if width + control.winfo_reqwidth() + 10 > event.width:
-                    row += 1
-                    col = 0
-                    width = 0
-                control.grid(column=col, row=row, sticky="news", padx=5, pady=5)
-                control.grid_columnconfigure(col, weight=1)
-                col += 1
-                width += control.winfo_reqwidth() + 10
-
-        controls_frame.bind('<Configure>', _cf_on_resize)
 
         self._ui_elements.plot = self._setup_plot(right_frame)
         self._ui_elements.plot.grid(row=1, column=0, sticky='nsew')

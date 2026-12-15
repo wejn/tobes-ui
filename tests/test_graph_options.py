@@ -257,6 +257,7 @@ def test_store_changed_flag_accuracy_and_deep_copy_isolation():
 
 def test_options_panel_suppresses_startup_emit_and_forwards_changes(monkeypatch):
     frames_created = []
+    wrap_frames_created = []
 
     class _FakeFrame:
         def __init__(self, parent):
@@ -277,6 +278,18 @@ def test_options_panel_suppresses_startup_emit_and_forwards_changes(monkeypatch)
         def destroy(self):
             self.destroyed = True
 
+    class _FakeWrapFrame(_FakeFrame):
+        def __init__(self, parent, *, padx=5, pady=5, on_height_change=None):
+            super().__init__(parent)
+            self.padx = padx
+            self.pady = pady
+            self.on_height_change = on_height_change
+            self.added = []
+            wrap_frames_created.append(self)
+
+        def add_many(self, widgets):
+            self.added.extend(widgets)
+
     labels_created = []
 
     class _FakeLabel:
@@ -289,9 +302,11 @@ def test_options_panel_suppresses_startup_emit_and_forwards_changes(monkeypatch)
             pass
 
     monkeypatch.setattr('tobes_ui.graph_options.tk.Frame', _FakeFrame)
+    monkeypatch.setattr('tobes_ui.graph_options.WrapFrame', _FakeWrapFrame)
     monkeypatch.setattr('tobes_ui.graph_options.ttk.Label', _FakeLabel)
 
     events = []
+    height_cb = lambda _h: None  # pylint: disable=unnecessary-lambda-assignment
     xlim_fn = lambda: (380, 780)  # pylint: disable=unnecessary-lambda-assignment
     spec = OptionSpec(
         key='x_axis',
@@ -307,27 +322,31 @@ def test_options_panel_suppresses_startup_emit_and_forwards_changes(monkeypatch)
         initial_options={'x_axis': {'mode': 'auto'}},
         on_change=lambda k, v: events.append((k, v)),
         lim_fetchers={'xlim': xlim_fn},
+        on_height_change=height_cb,
     )
 
     # Construction must not emit spurious startup events
     assert not events
     assert not labels_created
 
-    # Control received title, kwargs, lim_fetcher, and was gridded in row 0 col 0
+    # Control received title, kwargs, lim_fetcher, and was registered in WrapFrame
     ctrl = panel._controls['x_axis']  # pylint: disable=protected-access
     assert ctrl.text == 'X-Axis'
     assert ctrl.kwargs == {'allow_float': False, 'lim_fetcher': xlim_fn}
-    assert ctrl.grid_calls == [{'row': 0, 'column': 0}]
+    assert not ctrl.grid_calls
+    assert len(wrap_frames_created) == 1
+    assert wrap_frames_created[0].added == [ctrl]
+    assert wrap_frames_created[0].on_height_change is height_cb
 
     # Post-init user edit is forwarded
     ctrl.on_change({'mode': 'global'})
     assert events == [('x_axis', {'mode': 'global'})]
 
-    # Destroy cleans up underlying frame
+    # Destroy cleans up underlying WrapFrame
     panel.destroy()
-    assert frames_created[0].destroyed is True
+    assert wrap_frames_created[0].destroyed is True
 
-    # Empty specs shows empty_text label
+    # Empty specs shows empty_text label inside a regular Frame
     empty_panel = GraphOptionsPanel(
         parent=object(),
         specs=(),
@@ -338,7 +357,7 @@ def test_options_panel_suppresses_startup_emit_and_forwards_changes(monkeypatch)
     assert len(labels_created) == 1
     assert labels_created[0].text == 'Nothing here.'
     empty_panel.destroy()
-    assert frames_created[1].destroyed is True
+    assert frames_created[-1].destroyed is True
 
 
 # ---- XYGraph / GraphLine tests ----------------------------------------------

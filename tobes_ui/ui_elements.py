@@ -193,12 +193,28 @@ class CollapsiblePanedWindow(tk.PanedWindow):
 
         return panel
 
-    def _set_minsize(self, panel):
-        self.update_idletasks()
-        if self["orient"] == "horizontal":
-            self.paneconfigure(panel, minsize=panel.winfo_reqwidth())
-        else:
-            self.paneconfigure(panel, minsize=panel.winfo_reqheight())
+    def update_collapsible_size(self, panel):
+        """Refresh minsize and sash position for the active collapsible panel."""
+        if panel is None or panel != self._collapsible_panel:
+            return
+        self.after_idle(lambda p=panel: self._set_minsize(p, move_sash=True))
+
+    def _set_minsize(self, panel, *, move_sash=False):
+        if move_sash:
+            if panel != self._collapsible_panel:
+                return
+        elif panel not in (self._collapsible_panel, self._main_panel):
+            return
+        try:
+            self.update_idletasks()
+            horizontal = self["orient"] == "horizontal"
+            size = panel.winfo_reqwidth() if horizontal else panel.winfo_reqheight()
+            self.paneconfigure(panel, minsize=size)
+            if move_sash and self._main_panel:
+                x, y = self.sash_coord(0)
+                self.sash_place(0, size if horizontal else x, y if horizontal else size)
+        except tk.TclError:
+            pass
 
     def set_main(self, panel):
         """Sets main panel. Replaces old if any."""

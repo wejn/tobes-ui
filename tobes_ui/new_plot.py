@@ -54,6 +54,7 @@ from tobes_ui.ui_elements import (
         Separator,
         SnapshotButton,
 )
+from tobes_ui.wrap_frame import WrapFrame
 
 
 class PlotGUI(CommonGUI):
@@ -363,14 +364,14 @@ class PlotGUI(CommonGUI):
         cof_outer = tk.Frame(parent)
         # do NOT call grid(), this is managed by CollapsiblePanedWindow
         cof_outer.grid_columnconfigure(0, weight=1)
+        cof_outer.grid_rowconfigure(1, weight=1)
 
         vsep = Separator(cof_outer, orient="horizontal")
         vsep.grid(row=0, column=0, sticky='ew')
 
-        cof = tk.Frame(cof_outer)
-        cof.grid(row=1, column=0, sticky='nsew', padx=5, pady=5)
-
         if self._refresh_type == RefreshType.DISABLED:
+            cof = tk.Frame(cof_outer)
+            cof.grid(row=1, column=0, sticky='nsew', padx=5, pady=5)
             cof.grid_columnconfigure(0, weight=1)
             cof.grid_rowconfigure(1, weight=1)
 
@@ -380,6 +381,13 @@ class PlotGUI(CommonGUI):
                           anchor='center')
             l.grid(row=0, column=0, sticky='nsew')
             return cof_outer
+
+        def _on_height_change(_height: int) -> None:
+            if hasattr(parent, 'update_collapsible_size'):
+                parent.update_collapsible_size(cof_outer)
+
+        cof = WrapFrame(cof_outer, padx=5, pady=5, on_height_change=_on_height_change)
+        cof.grid(row=1, column=0, sticky='nsew', padx=5, pady=5)
 
         sm = self._spectrometer
         initial_ic, disabled_minmax = self._initial_integration_config()
@@ -407,40 +415,8 @@ class PlotGUI(CommonGUI):
                                                   on_change=self._apply_capture_ctrl),
             })
 
-        col = 0
-        for _name, control in controls.items():
-            control.grid(column=col, row=0, sticky="news", padx=5, pady=5)
-            control.grid_columnconfigure(col, weight=1)
-            col += 1
-
         self._ui_elements.update(controls)
-
-        def _cf_on_resize(event):
-            row = 0
-            col = 0
-
-            width = 0
-
-            # TODO: issue with this is that when you start new row, the width can stretch
-            # (because when the cell on the next row is wider, it ends up stretching the
-            # cell in all rows -- preceding and following)
-
-            for _name, control in controls.items():
-                if width + control.winfo_reqwidth() + 10 > event.width:
-                    row += 1
-                    col = 0
-                    width = 0
-                control.grid(column=col, row=row, sticky="news", padx=5, pady=5)
-                control.grid_columnconfigure(col, weight=1)
-                col += 1
-                width += control.winfo_reqwidth() + 10
-
-            # FIXME: changing height doesn't change the sash position (and should)
-
-
-        cof.bind('<Configure>', _cf_on_resize)
-
-        # FIXME
+        cof.add_many(controls.values())
 
         return cof_outer
 
@@ -742,6 +718,13 @@ class PlotGUI(CommonGUI):
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
 
+    def _on_graph_options_height_change(self, _height: int = 0):
+        """Update collapsible pane size when graph options height changes."""
+        paned = self._ui_elements.get('plot_and_opt_frame')
+        panel = self._ui_elements.get('graph_options_frame')
+        if paned is not None and panel is not None and hasattr(paned, 'update_collapsible_size'):
+            paned.update_collapsible_size(panel)
+
     def action_set_graph_type(self, value : GraphType):
         """Set graph type"""
         LOGGER.debug("%s", value)
@@ -774,7 +757,9 @@ class PlotGUI(CommonGUI):
                     specs=graph_cls.OPTION_PANELS,
                     initial_options=initial_opts,
                     on_change=self._on_graph_option_change,
-                    lim_fetchers=self._graph_lim_fetchers)
+                    lim_fetchers=self._graph_lim_fetchers,
+                    on_height_change=self._on_graph_options_height_change)
+            self._on_graph_options_height_change()
         self._graph_type = value
         if xaz is not None:
             xaz.disabled = not self._graph.zoomable

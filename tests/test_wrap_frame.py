@@ -1,0 +1,363 @@
+"""Headless unit tests for compute_wrap_layout, WrapFrame, and CollapsiblePanedWindow sizing."""
+
+import tkinter as tk
+from types import SimpleNamespace
+
+from tobes_ui.graph_options import GraphOptionsPanel, OptionSpec
+from tobes_ui.ui_elements import CollapsiblePanedWindow
+from tobes_ui.wrap_frame import WrapFrame, compute_wrap_layout
+
+# pylint: disable=missing-function-docstring,missing-class-docstring,too-few-public-methods,protected-access
+
+
+class _StubWidget:
+    """Minimal headless Tk widget stub recording place/place_forget calls."""
+
+    def __init__(self, reqwidth: int, reqheight: int):
+        self.reqwidth = reqwidth
+        self.reqheight = reqheight
+        self.place_calls: list[dict[str, int]] = []
+        self.forgot_count = 0
+
+    def winfo_reqwidth(self) -> int:
+        return self.reqwidth
+
+    def winfo_reqheight(self) -> int:
+        return self.reqheight
+
+    def place(self, **kwargs) -> None:
+        self.place_calls.append(dict(kwargs))
+
+    def place_forget(self) -> None:
+        self.forgot_count += 1
+
+
+def _make_headless_wrap_frame(
+    monkeypatch,
+    *,
+    padx: int = 5,
+    pady: int = 5,
+    on_height_change=None,
+    initial_width: int = 1,
+):
+    """Build a WrapFrame instance without a Tk display by stubbing tk.Frame methods."""
+    bindings: dict[str, object] = {}
+    config_calls: list[dict[str, object]] = []
+    width_box = {'width': initial_width}
+
+    def _fake_frame_init(self, parent, **_kwargs):
+        self.parent = parent
+
+    monkeypatch.setattr(tk.Frame, '__init__', _fake_frame_init)
+    monkeypatch.setattr(
+        WrapFrame, 'bind', lambda self, seq, cb: bindings.__setitem__(seq, cb)
+    )
+    monkeypatch.setattr(WrapFrame, 'winfo_width', lambda self: width_box['width'])
+    monkeypatch.setattr(
+        WrapFrame, 'configure', lambda self, **kw: config_calls.append(dict(kw))
+    )
+
+    frame = WrapFrame(
+        parent=object(),
+        padx=padx,
+        pady=pady,
+        on_height_change=on_height_change,
+    )
+    return frame, bindings, config_calls, width_box
+
+
+# ---- compute_wrap_layout tests ---------------------------------------------
+
+
+def test_compute_wrap_layout_empty():
+    placements, total_height = compute_wrap_layout([], available_width=500, padx=5, pady=5)
+    assert not placements
+    assert total_height == 0
+
+
+def test_compute_wrap_layout_single_row_with_varying_heights():
+    placements, total_height = compute_wrap_layout(
+        [(100, 40), (120, 60), (80, 50)],
+        available_width=400,
+        padx=5,
+        pady=6,
+    )
+    # All three fit: 5 + 100 + 5 + 120 + 5 + 80 + 5 = 320 <= 400
+    # Every item in row 0 receives the row's max height (60) and keeps its own width.
+    assert placements == [
+        (5, 6, 100, 60),
+        (110, 6, 120, 60),
+        (235, 6, 80, 60),
+    ]
+    assert total_height == 6 + 60 + 6
+
+
+def test_compute_wrap_layout_exact_fit_and_wrap_boundary():
+    # Two 100px widgets with padx=5 need 5 + 100 + 5 + 100 + 5 = 215px
+    fit_placements, fit_height = compute_wrap_layout(
+        [(100, 40), (100, 50)], available_width=215, padx=5, pady=5
+    )
+    assert fit_placements == [(5, 5, 100, 50), (110, 5, 100, 50)]
+    assert fit_height == 60
+
+    # 1px narrower forces a wrap onto row 1
+    wrap_placements, wrap_height = compute_wrap_layout(
+        [(100, 40), (100, 50)], available_width=214, padx=5, pady=5
+    )
+    assert wrap_placements == [(5, 5, 100, 40), (5, 50, 100, 50)]
+    assert wrap_height == 105
+
+
+def test_compute_wrap_layout_multi_row_independent_widths():
+    # Wider item on row 1 must NOT widen narrow items on row 0
+    placements, total_height = compute_wrap_layout(
+        [(80, 30), (90, 40), (200, 55), (70, 25)],
+        available_width=220,
+        padx=5,
+        pady=5,
+    )
+    # Row 0: 80 + 90 -> 5 + 80 + 5 + 90 + 5 = 185 <= 220 (row_h=40)
+    # Row 1: 200 -> 5 + 200 + 5 = 210 <= 220 (row_h=55)
+    # Row 2: 70 -> 5 + 70 + 5 = 80 <= 220 (row_h=25)
+    assert placements == [
+        (5, 5, 80, 40),
+        (90, 5, 90, 40),
+        (5, 50, 200, 55),
+        (5, 110, 70, 25),
+    ]
+    assert total_height == 140
+
+
+def test_compute_wrap_layout_oversized_first_and_middle_items():
+    # Oversized first item stays on row 0 (no empty row 0)
+    placements, total_height = compute_wrap_layout(
+        [(500, 40), (100, 30)], available_width=200, padx=5, pady=5
+    )
+    assert placements == [
+        (5, 5, 500, 40),
+        (5, 50, 100, 30),
+    ]
+    assert total_height == 85
+
+    # Oversized middle item wraps to its own row and next item wraps below it
+    placements2, total_height2 = compute_wrap_layout(
+        [(80, 20), (350, 45), (60, 25)], available_width=200, padx=5, pady=5
+    )
+    assert placements2 == [
+        (5, 5, 80, 20),
+        (5, 30, 350, 45),
+        (5, 80, 60, 25),
+    ]
+    assert total_height2 == 110
+
+
+def test_compute_wrap_layout_zero_or_negative_width_and_padding():
+    placements, total_height = compute_wrap_layout(
+        [(100, 30), (120, 40)], available_width=0, padx=-3, pady=-2
+    )
+    assert placements == [(0, 0, 100, 30), (0, 30, 120, 40)]
+    assert total_height == 70
+
+
+# ---- WrapFrame tests --------------------------------------------------------
+
+
+def test_wrap_frame_initial_unmapped_layout_and_resize_reflow(monkeypatch):
+    heights: list[int] = []
+    frame, bindings, config_calls, _width_box = _make_headless_wrap_frame(
+        monkeypatch, padx=5, pady=5, on_height_change=heights.append, initial_width=1
+    )
+    assert '<Configure>' in bindings
+
+    w1 = _StubWidget(100, 40)
+    w2 = _StubWidget(120, 60)
+    w3 = _StubWidget(90, 50)
+    frame.add_many([w1, w2, w3])
+
+    assert tuple(frame._items) == (w1, w2, w3)
+    # Before mapping (winfo_width == 1), laid out on a single row (height 5 + 60 + 5 = 70)
+    assert w1.place_calls[-1] == {'x': 5, 'y': 5, 'width': 100, 'height': 60}
+    assert w2.place_calls[-1] == {'x': 110, 'y': 5, 'width': 120, 'height': 60}
+    assert w3.place_calls[-1] == {'x': 235, 'y': 5, 'width': 90, 'height': 60}
+    assert config_calls == [{'height': 70}]
+    assert heights == [70]
+
+    # Configure with width <= 1 is ignored
+    on_configure = bindings['<Configure>']
+    on_configure(SimpleNamespace(width=1, height=70))
+    assert len(w1.place_calls) == 1
+
+    # Configure wide enough for 1 row: places at same height -> no height change callback
+    on_configure(SimpleNamespace(width=400, height=70))
+    assert len(w1.place_calls) == 2
+    assert config_calls == [{'height': 70}]
+    assert heights == [70]
+
+    # Repeated Configure with identical width is cached no-op (prevents resize loop)
+    assert frame.reflow(400) is False
+    on_configure(SimpleNamespace(width=400, height=70))
+    assert len(w1.place_calls) == 2
+
+    # Narrower width forces wrap to 2 rows -> updates height and fires callback
+    on_configure(SimpleNamespace(width=240, height=70))
+    assert w1.place_calls[-1] == {'x': 5, 'y': 5, 'width': 100, 'height': 60}
+    assert w2.place_calls[-1] == {'x': 110, 'y': 5, 'width': 120, 'height': 60}
+    assert w3.place_calls[-1] == {'x': 5, 'y': 70, 'width': 90, 'height': 50}
+    assert config_calls == [{'height': 70}, {'height': 125}]
+    assert heights == [70, 125]
+
+    # Subsequent Configure with same width (after height update) is cached no-op
+    on_configure(SimpleNamespace(width=240, height=125))
+    assert len(w3.place_calls) == 3
+    assert heights == [70, 125]
+
+    # Widening back to 1 row shrinks height cleanly
+    on_configure(SimpleNamespace(width=400, height=125))
+    assert config_calls[-1] == {'height': 70}
+    assert heights == [70, 125, 70]
+
+
+def test_wrap_frame_deduplicates_add_many_and_child_resize(monkeypatch):
+    heights: list[int] = []
+    frame, _bindings, _config_calls, _width_box = _make_headless_wrap_frame(
+        monkeypatch, padx=5, pady=5, on_height_change=heights.append, initial_width=250
+    )
+
+    w1 = _StubWidget(100, 40)
+    w2 = _StubWidget(100, 50)
+    frame.add_many([w1, w1, w2])
+    frame.add_many([w1])
+    assert tuple(frame._items) == (w1, w2)
+    assert heights == [60]
+
+    # Changing a child's requested width invalidates cache on next reflow()
+    w2.reqwidth = 160
+    assert frame.reflow() is True
+    assert w2.place_calls[-1] == {'x': 5, 'y': 50, 'width': 160, 'height': 50}
+    assert heights == [60, 105]
+
+
+# ---- CollapsiblePanedWindow.update_collapsible_size tests -------------------
+
+
+def test_collapsible_paned_window_update_collapsible_size():
+    orient = {'value': 'vertical'}
+
+    class _HeadlessPaned(CollapsiblePanedWindow):  # pylint: disable=too-many-ancestors,too-many-instance-attributes
+        def __getitem__(self, key):
+            assert key == 'orient'
+            return orient['value']
+
+    pw = _HeadlessPaned.__new__(_HeadlessPaned)
+    pw._collapsible_panel = None
+    pw._main_panel = None
+    pw._last_pos = {}
+
+    paneconfigs: list[tuple[object, dict[str, int]]] = []
+    sash_places: list[tuple[int, int, int]] = []
+    idle_cbs: list[object] = []
+
+    pw.after_idle = idle_cbs.append
+    pw.update_idletasks = lambda: None
+    pw.paneconfigure = lambda panel, **kw: paneconfigs.append((panel, dict(kw)))
+    pw.sash_coord = lambda _idx: (12, 80)
+    pw.sash_place = lambda idx, x, y: sash_places.append((idx, x, y))
+
+    panel = SimpleNamespace(winfo_reqwidth=lambda: 220, winfo_reqheight=lambda: 145)
+    other = SimpleNamespace(winfo_reqwidth=lambda: 100, winfo_reqheight=lambda: 50)
+    main = SimpleNamespace()
+
+    # Inactive panel -> no-op
+    pw.update_collapsible_size(panel)
+    assert not idle_cbs
+
+    # Active vertical panel -> updates minsize and vertical sash y
+    pw._collapsible_panel = panel
+    pw._main_panel = main
+    pw.update_collapsible_size(panel)
+    assert len(idle_cbs) == 1
+    idle_cbs.pop()()
+    assert paneconfigs == [(panel, {'minsize': 145})]
+    assert sash_places == [(0, 12, 145)]
+
+    # Panel collapsed before idle callback runs -> ignored
+    pw.update_collapsible_size(panel)
+    pw._collapsible_panel = other
+    idle_cbs.pop()()
+    assert len(paneconfigs) == 1
+
+    # Horizontal orientation updates reqwidth and sash x
+    orient['value'] = 'horizontal'
+    pw._collapsible_panel = panel
+    pw.update_collapsible_size(panel)
+    idle_cbs.pop()()
+    assert paneconfigs[-1] == (panel, {'minsize': 220})
+    assert sash_places[-1] == (0, 220, 80)
+
+    # TclError during destroyed-widget idle callback is swallowed cleanly
+    def _boom():
+        raise tk.TclError('widget destroyed')
+
+    pw.update_idletasks = _boom
+    pw.update_collapsible_size(panel)
+    idle_cbs.pop()()
+
+
+def test_graph_options_panel_wraps_controls_via_wrap_frame(monkeypatch):
+    bindings: dict[str, object] = {}
+    config_calls: list[dict[str, object]] = []
+    heights: list[int] = []
+
+    def _fake_frame_init(self, parent, **_kwargs):
+        self.parent = parent
+
+    monkeypatch.setattr(tk.Frame, '__init__', _fake_frame_init)
+    monkeypatch.setattr(WrapFrame, 'grid', lambda self, **_kw: None)
+    monkeypatch.setattr(
+        WrapFrame, 'bind', lambda self, seq, cb: bindings.__setitem__(seq, cb)
+    )
+    monkeypatch.setattr(WrapFrame, 'winfo_width', lambda self: 1)
+    monkeypatch.setattr(
+        WrapFrame, 'configure', lambda self, **kw: config_calls.append(dict(kw))
+    )
+
+    class _SizedControl(_StubWidget):
+        default_data = {'v': 1}
+
+        def __init__(self, parent, **kwargs):
+            super().__init__(kwargs.pop('req_w', 120), kwargs.pop('req_h', 40))
+            self.parent = parent
+            self.kwargs = kwargs
+
+    specs = (
+        OptionSpec(
+            key='a', control_cls=_SizedControl, title='A', kwargs={'req_w': 150, 'req_h': 40}
+        ),
+        OptionSpec(
+            key='b', control_cls=_SizedControl, title='B', kwargs={'req_w': 160, 'req_h': 50}
+        ),
+        OptionSpec(
+            key='c', control_cls=_SizedControl, title='C', kwargs={'req_w': 140, 'req_h': 45}
+        ),
+    )
+
+    panel = GraphOptionsPanel(
+        parent=object(),
+        specs=specs,
+        initial_options={},
+        on_change=None,
+        on_height_change=heights.append,
+    )
+
+    assert isinstance(panel._frame, WrapFrame)
+    assert len(panel._frame._items) == 3
+    # Initially 1 row (height 5 + 50 + 5 = 60)
+    assert heights == [60]
+
+    # Narrow container wraps 'c' onto row 1 (150 + 160 + 15 = 325 <= 350; + 140 + 5 = 470 > 350)
+    bindings['<Configure>'](SimpleNamespace(width=350, height=60))
+    assert panel._controls['a'].place_calls[-1] == {'x': 5, 'y': 5, 'width': 150, 'height': 50}
+    assert panel._controls['b'].place_calls[-1] == {'x': 160, 'y': 5, 'width': 160, 'height': 50}
+    assert panel._controls['c'].place_calls[-1] == {'x': 5, 'y': 60, 'width': 140, 'height': 45}
+    assert heights == [60, 110]
+    assert config_calls[-1] == {'height': 110}
