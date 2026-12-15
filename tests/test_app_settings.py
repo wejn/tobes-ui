@@ -1,0 +1,152 @@
+"""Unit tests for AppSettings, AppSettingsStore, PlotState.history_size, and SpectrumIO.dpi."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from tobes_ui.app_settings import (
+    AppSettings,
+    AppSettingsStore,
+    DEFAULT_AUTO_CAPTURE,
+    DEFAULT_EXPORT_DPI,
+    DEFAULT_FILE_TEMPLATE,
+    DEFAULT_HISTORY_SIZE,
+    MAX_EXPORT_DPI,
+    MAX_HISTORY_SIZE,
+    MIN_EXPORT_DPI,
+    MIN_HISTORY_SIZE,
+    SCHEMA_VERSION,
+    default_settings_path,
+    validate_file_template,
+)
+from tobes_ui.captured_spectrum import CapturedSpectrum
+from tobes_ui.plot_state import PlotState
+from tobes_ui.spectrum_io import SpectrumIO
+
+from tests.test_graph_options import make_spectrum
+
+# pylint: disable=missing-function-docstring,too-few-public-methods
+
+
+def test_app_settings_defaults_validation_and_template_checks():
+    defaults = AppSettings()
+    assert defaults.history_size == DEFAULT_HISTORY_SIZE
+    assert defaults.file_template == DEFAULT_FILE_TEMPLATE
+    assert defaults.export_dpi == DEFAULT_EXPORT_DPI
+    assert defaults.auto_capture is DEFAULT_AUTO_CAPTURE
+
+    custom = AppSettings(
+        history_size=120,
+        file_template='{name}-{timestamp}',
+        export_dpi=150,
+        auto_capture=False,
+    )
+    assert AppSettings.from_dict(custom.to_dict()) == custom
+    assert custom.to_dict()['version'] == SCHEMA_VERSION
+
+    for bad_size in (0, -5, MAX_HISTORY_SIZE + 1, True, '10'):
+        with pytest.raises(ValueError, match='History size'):
+            AppSettings(history_size=bad_size)
+
+    for bad_dpi in (MIN_EXPORT_DPI - 1, MAX_EXPORT_DPI + 1, False, 150.5):
+        with pytest.raises(ValueError, match='Export DPI'):
+            AppSettings(export_dpi=bad_dpi)
+
+    for bad_tpl in ('', '   ', '{unknown}', '{unclosed', '{0}'):
+        with pytest.raises(ValueError, match='template'):
+            validate_file_template(bad_tpl)
+        with pytest.raises(ValueError, match='template'):
+            AppSettings(file_template=bad_tpl)
+
+    with pytest.raises(ValueError, match='Auto capture'):
+        AppSettings(auto_capture='yes')  # type: ignore[arg-type]
+
+
+def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
+    parsed = AppSettings.from_dict({
+        'version': 999,
+        'extra_future_key': 'keep-calm',
+        'history_size': 0,  # invalid -> fallback
+        'file_template': '{name}-{graph_type}',  # valid -> keep
+        'export_dpi': 600,  # valid -> keep
+        'auto_capture': 'nope',  # invalid -> fallback
+    })
+    assert parsed == AppSettings(
+        history_size=DEFAULT_HISTORY_SIZE,
+        file_template='{name}-{graph_type}',
+        export_dpi=600,
+        auto_capture=DEFAULT_AUTO_CAPTURE,
+    )
+
+
+def test_app_settings_store_round_trip_corrupt_recovery_and_paths(tmp_path, monkeypatch):
+    cfg_path = tmp_path / 'nested' / 'dir' / 'settings.json'
+    store = AppSettingsStore(cfg_path)
+    assert store.path == cfg_path
+    assert store.load() == AppSettings()
+
+    saved = AppSettings(
+        history_size=25,
+        file_template='{name}-{timestamp_full}{graph_type}',
+        export_dpi=600,
+        auto_capture=False,
+    )
+    store.save(saved)
+    assert cfg_path.exists()
+    assert not list(cfg_path.parent.glob('*.tmp'))
+    assert json.loads(cfg_path.read_text(encoding='utf-8'))['version'] == SCHEMA_VERSION
+    assert store.load() == saved
+
+    # Corrupt JSON recovers cleanly to defaults
+    cfg_path.write_text('{bad json', encoding='utf-8')
+    assert store.load() == AppSettings()
+
+    # Non-dict JSON recovers cleanly to defaults
+    cfg_path.write_text('[1, 2, 3]', encoding='utf-8')
+    assert store.load() == AppSettings()
+
+    # Platform path checks
+    monkeypatch.setattr('tobes_ui.app_settings.sys.platform', 'linux')
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'xdg'))
+    assert default_settings_path() == tmp_path / 'xdg' / 'tobes-ui' / 'settings.json'
+
+    monkeypatch.setattr('tobes_ui.app_settings.sys.platform', 'win32')
+    monkeypatch.setenv('APPDATA', str(tmp_path / 'appdata'))
+    assert default_settings_path() == tmp_path / 'appdata' / 'tobes-ui' / 'settings.json'
+
+    monkeypatch.setattr('tobes_ui.app_settings.sys.platform', 'darwin')
+    monkeypatch.setattr(Path, 'home', classmethod(lambda _cls: tmp_path / 'mac_home'))
+    assert (
+        default_settings_path()
+        == tmp_path / 'mac_home' / 'Library' / 'Application Support' / 'tobes-ui' / 'settings.json'
+    )
+
+
+def test_plot_state_history_size_and_spectrum_io_dpi(tmp_path):
+    state = PlotState(history_size=5)
+    assert state.history_size == 5
+    state.set_history_size(MIN_HISTORY_SIZE + 2)
+    assert state.history_size == 3
+
+    io = SpectrumIO(
+        file_template=str(tmp_path / '{name}'),
+        ask_save_path=lambda **_kw: str(tmp_path / 'out.png'),
+    )
+    assert io.dpi == 300
+    for bad in (0, -10, True, 120.5):
+        with pytest.raises(ValueError, match='dpi'):
+            io.dpi = bad  # type: ignore[assignment]
+
+    io.dpi = 600
+    assert io.dpi == 600
+
+    calls = []
+    fake_fig = SimpleNamespace(
+        savefig=lambda filename, **kw: calls.append((filename, kw.get('dpi')))
+    )
+    item = CapturedSpectrum(spectrum=make_spectrum({500: 10.0}, name='s'), visible=True)
+    status = io.save_plot(fake_fig, item)
+    assert status == f'Saved as {tmp_path / "out.png"}'
+    assert calls == [(str(tmp_path / 'out.png'), 600)]

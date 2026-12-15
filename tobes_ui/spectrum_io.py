@@ -46,6 +46,17 @@ class SpectrumIO:
         self._loader = loader
         self._dpi = dpi
 
+    @property
+    def dpi(self) -> int:
+        """Export DPI used when saving plot figures."""
+        return self._dpi
+
+    @dpi.setter
+    def dpi(self, value: int) -> None:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f'dpi must be a positive integer, got {value!r}')
+        self._dpi = value
+
     def _open_dialog(self, **kwargs: Any) -> Sequence[str]:
         fn = filedialog.askopenfilenames if self._ask_open_paths is None else self._ask_open_paths
         return fn(**kwargs)

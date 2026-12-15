@@ -69,6 +69,11 @@ class PlotState:  # pylint: disable=too-many-public-methods
         return self._history
 
     @property
+    def history_size(self) -> int:
+        """Configured maximum number of unlocked entries retained in history."""
+        return self._history.max_size
+
+    @property
     def live_item(self) -> LiveCapturedSpectrum:
         """Live capture wrapper entry."""
         return self._live_item
