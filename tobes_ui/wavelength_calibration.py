@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Calibration for Ocean Optics spectrometer"""
 
+# pylint: disable=fixme,too-many-instance-attributes,too-many-locals,too-many-branches,too-many-statements
+
 from dataclasses import replace
 import pprint # pylint: disable=unused-import
 import sys
@@ -63,6 +65,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         spectrometer.property_set('max_fps', 0)
 
         super().__init__(root, spectrometer, "Wavelength Calibration")
+        self._start()
 
     def _setup_ui(self):
         self._root.grid_rowconfigure(0, weight=1)
@@ -364,7 +367,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
 
     def _capture_action(self):
         """Capture button action handler"""
-        match self._refresh_type:
+        match self.refresh_type:
             case RefreshType.CONTINUOUS:
                 # Stop capture
                 LOGGER.debug("Stopping capture...")
@@ -380,8 +383,8 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
 
             case _:
                 # Ignore
-                LOGGER.debug("unhandled state: %s", self._refresh_type)
-                self._update_status(f'unhandled capture state: {self._refresh_type}')
+                LOGGER.debug("unhandled state: %s", self.refresh_type)
+                self._update_status(f'unhandled capture state: {self.refresh_type}')
 
     def _process_spectrum(self, spectrum, usable):
         """Processes captured spectrum"""
@@ -435,7 +438,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
                 references = True  # redraw references on xlimit change
 
         if (self._spectrum
-            and (((spectrum or references) and self._refresh_type != RefreshType.CONTINUOUS)
+            and (((spectrum or references) and self.refresh_type != RefreshType.CONTINUOUS)
                  or peaks)):
             # Update peaks (because they depend on spectrum and refs)
             constants = self._spectrometer.constants()
@@ -525,7 +528,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
 
         self._peak_detector = peak_detector
 
-        if self._refresh_type == RefreshType.NONE:
+        if self.refresh_type == RefreshType.NONE:
             self._detect_peaks()
 
     def _apply_refmatch_ctrl(self, data):
@@ -585,7 +588,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         super()._apply_sampling_ctrl(data)
 
         self._update_plot(spectrum=True)
-        if self._refresh_type == RefreshType.NONE:
+        if self.refresh_type == RefreshType.NONE:
             self._detect_peaks()
 
     def _apply_smoothing_ctrl(self, data):
@@ -594,7 +597,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         super()._apply_smoothing_ctrl(data)
 
         self._update_plot(spectrum=True)
-        if self._refresh_type == RefreshType.NONE:
+        if self.refresh_type == RefreshType.NONE:
             self._detect_peaks()
 
     def _apply_x_axis_ctrl(self, data):
@@ -809,7 +812,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         return [nearest, idx[nearest]]
 
     def _on_motion(self, event):
-        if self._refresh_type != RefreshType.NONE or self._spectrum is None:
+        if self.refresh_type != RefreshType.NONE or self._spectrum is None:
             return
         if 'pixel_annotation' not in self._ui_elements:
             return

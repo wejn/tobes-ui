@@ -1,12 +1,10 @@
 """Common GUI class, taking away commonalities."""
 
 from abc import ABC, abstractmethod
-import queue
+from collections import deque
 import pprint # pylint: disable=unused-import
 import threading
-import time
-import tkinter as tk
-from tkinter import ttk
+from tkinter import font as tkfont, ttk
 
 import matplotlib.pyplot as plt
 
@@ -21,10 +19,18 @@ from tobes_ui.spectrometer import CaptureError, ExposureMode
 from tobes_ui.types import RefreshType
 
 
-class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
+class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instance-attributes
     """Common GUI window with a spectrometer instance."""
 
-    def __init__(self, root, spectrometer, title="Untitled UI window"):
+    def __init__(
+        self,
+        root,
+        spectrometer,
+        title="Untitled UI window",
+        *,
+        refresh_type: RefreshType | None = None,
+        shutdown_timeout: float = 2.0,
+    ):
         self._root = root
         self._root.title(title)
         self._root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -32,37 +38,70 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
         self._root.minsize(1200, 800)
 
         self._spectrometer = spectrometer
-        self._refresh_type = RefreshType.NONE if spectrometer else RefreshType.DISABLED
+        if spectrometer is None:
+            initial_rt = RefreshType.DISABLED
+        elif refresh_type is None:
+            initial_rt = RefreshType.NONE
+        else:
+            initial_rt = refresh_type
+        self._refresh_type = initial_rt
+        self._refresh_cond = threading.Condition()
+        self._pending_properties: dict = {}
+        self._property_names: frozenset[str] | None = None
 
         self._spectrum_agg = SpectrumAggregator(1)
         self._spectrum_sm = SpectrumSmoother(0, "boxcar")
         self._spectrum_agg_sm = SpectrumAggregatorSmoother(self._spectrum_agg, self._spectrum_sm)
         self._spectrum = None  # Spectrum captured by spectrometer (last)
 
-        self._event_queue = queue.Queue()  # TK events submitted from non-main thread
-        self._worker_thread = threading.Thread(target=self._data_refresh_loop, daemon=True)
-        self._worker_thread.start()
+        self._event_lock = threading.Lock()
+        self._events: deque = deque()  # TK events & coalesced spectrum frames from worker thread
+        self._worker_thread = None
+        self._after_id = None
+        self._closed = False
+        self._shutdown_timeout = shutdown_timeout
 
         self._ui_elements = AttrDict()  # all the different UI elements we need access to
 
+    def _build_ui(self):
+        """Run UI pre-setup and setup hooks."""
         self._pre_setup_ui()
-
         self._setup_ui()
-
-        # Kick off event Q processing...
-        self._root.after(0, self._process_event_queue)
-
         self._update_status('Ready.')
 
+    def _start_loop(self):
+        """Start the background acquisition thread (if enabled) and event queue loop."""
+        if self._closed:
+            return
+
+        self._get_property_names()
+
+        with self._refresh_cond:
+            if (
+                self._worker_thread is None
+                and self._spectrometer is not None
+                and self._refresh_type != RefreshType.DISABLED
+            ):
+                self._worker_thread = threading.Thread(
+                    target=self._data_refresh_loop, daemon=True
+                )
+                self._worker_thread.start()
+
+        # Kick off event Q processing...
+        if self._after_id is None and not self._closed:
+            self._after_id = self._root.after(0, self._process_event_queue)
+
+    def _start(self):
+        """Convenience lifecycle hook: build UI, then start worker and event loops."""
+        self._build_ui()
+        self._start_loop()
 
     def _pre_setup_ui(self):
         """Method that runs prior UI setup, to setup styles, etc.
 
         Feel free to override, but consider calling super() if you do.
         """
-
-        # tweak rowheight of Treeviews
-        font = tk.font.nametofont('TkDefaultFont')
+        font = tkfont.nametofont('TkDefaultFont')
         metrics = font.metrics()
         if 'linespace' in metrics:
             style = ttk.Style(self._root)
@@ -71,7 +110,6 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
     @abstractmethod
     def _setup_ui(self):
         """Setup UI, inserting elements into self._ui_elements as needed."""
-        # Use self._root, insert addressable elements into self._ui_elements
 
     def _process_spectrum(self, spectrum, usable):
         """Processes captured spectrum, runs in main thread.
@@ -87,92 +125,227 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
     @abstractmethod
     def _on_capture_stop(self):
         """Event that runs when capture is stopped in refresh loop."""
-        # Useful if you only want to post-process something when the spectra
-        # stops changing.
 
     @property
     def refresh_type(self) -> RefreshType:
         """Current refresh type."""
-        return self._refresh_type
+        with self._refresh_cond:
+            return self._refresh_type
+
+    def _stop_spectrometer_stream(self, spectrometer=None):
+        """Invoke optional spectrometer.stop_stream() hook safely."""
+        target = self._spectrometer if spectrometer is None else spectrometer
+        stop_stream = getattr(target, 'stop_stream', None)
+        if callable(stop_stream):
+            try:
+                stop_stream()
+            except Exception:  # pylint: disable=broad-exception-caught
+                LOGGER.debug("Spectrometer stop_stream failed", exc_info=True)
+
+    def _get_property_names(self) -> frozenset[str]:
+        """Return cached spectrometer property names without racing stream_data."""
+        if self._property_names is None:
+            if self._spectrometer is None or not hasattr(self._spectrometer, 'properties'):
+                return frozenset()
+            self._property_names = frozenset(self._spectrometer.properties())
+        return self._property_names
+
+    def _set_spectrometer_properties(self, updates: dict):
+        """Queue spectrometer property updates to apply safely on the worker thread.
+
+        If the worker thread is not running (e.g. pre-start or headless unit tests),
+        updates are applied directly unless shutdown has begun.
+        """
+        if not updates or self._spectrometer is None or self._closed:
+            return
+
+        with self._refresh_cond:
+            worker = self._worker_thread
+            if worker is not None and worker.is_alive():
+                self._pending_properties.update(updates)
+                self._refresh_cond.notify_all()
+                return
+
+        self._spectrometer.properties_set_many(dict(updates))
+
+    def _apply_pending_properties(self):
+        """Pop and apply queued spectrometer property updates on the worker thread."""
+        with self._refresh_cond:
+            if not self._pending_properties:
+                return
+            pending = self._pending_properties
+            self._pending_properties = {}
+
+        spectrometer = self._spectrometer
+        if spectrometer is None:
+            return
+
+        try:
+            spectrometer.properties_set_many(pending)
+        except Exception as ex:  # pylint: disable=broad-exception-caught
+            LOGGER.debug("Failed to apply spectrometer properties %s", pending, exc_info=True)
+            self._push_event(
+                lambda ex=ex: self._update_status(f'Property update error: {ex}')
+            )
+
+    def _pop_next_event(self, *, allow_spectrum: bool):
+        with self._event_lock:
+            if not self._events:
+                return None
+            if self._events[0][0] == 'spectrum' and not allow_spectrum:
+                return None
+            return self._events.popleft()
 
     def _process_event_queue(self):
-        while not self._event_queue.empty():
-            event = self._event_queue.get_nowait()
-            event()
-        if self._refresh_type in [RefreshType.ONESHOT, RefreshType.CONTINUOUS]:
-            # Make queue processing more snappy when capturing...
-            self._root.after(20, self._process_event_queue)
-        else:
-            self._root.after(100, self._process_event_queue)
+        self._after_id = None
+        if self._closed:
+            return
+
+        spectrum_processed = False
+        while not self._closed:
+            item = self._pop_next_event(allow_spectrum=not spectrum_processed)
+            if item is None:
+                break
+            if item[0] == 'spectrum':
+                _, value, usable = item
+                self._process_spectrum(value, usable)
+                spectrum_processed = True
+            else:
+                item[1]()
+
+        if self._closed:
+            return
+
+        with self._event_lock:
+            has_more = bool(self._events)
+        delay = (
+            20 if has_more or self.refresh_type in (RefreshType.ONESHOT, RefreshType.CONTINUOUS)
+            else 100
+        )
+        self._after_id = self._root.after(delay, self._process_event_queue)
 
     def _push_event(self, event):
-        if callable(event):
-            self._event_queue.put(event)
-        else:
+        if not callable(event):
             raise ValueError(f"Event {event} is not callable")
+        with self._event_lock:
+            self._events.append(('control', event))
+
+    def _push_spectrum(self, value, usable):
+        """Enqueue a spectrum frame, coalescing consecutive pending frames."""
+        with self._event_lock:
+            if self._events and self._events[-1][0] == 'spectrum':
+                self._events[-1] = ('spectrum', value, usable)
+                return
+            self._events.append(('spectrum', value, usable))
 
     def _set_refresh_type(self, rt):
-        if rt == self._refresh_type:
-            LOGGER.debug("already at %s", rt)
-            return
-
-        if self._refresh_type == RefreshType.DISABLED:
-            LOGGER.debug("disabled→%s is not happening", rt)
-            return
+        with self._refresh_cond:
+            old_rt = self._refresh_type
+            if rt == old_rt:
+                LOGGER.debug("already at %s", rt)
+                return
+            if old_rt == RefreshType.DISABLED:
+                LOGGER.debug("disabled→%s is not happening", rt)
+                return
 
         match rt:
             case RefreshType.CONTINUOUS:
                 self._spectrum_agg_sm.clear()
                 self._update_status('Starting capture...')
-
             case RefreshType.NONE:
                 self._update_status('Stopping capture...')
-
             case RefreshType.ONESHOT:
-                if self._refresh_type == RefreshType.CONTINUOUS:
+                if old_rt == RefreshType.CONTINUOUS:
                     self._update_status('Switching to single capture...')
                 else:
                     self._spectrum_agg_sm.clear()
                     self._update_status('Starting single capture...')
-
             case RefreshType.DISABLED:
                 self._update_status('Disabling capture...')
-
             case _:
-                pass # Ignore
+                pass
 
-        self._refresh_type = rt
+        with self._refresh_cond:
+            if self._refresh_type == RefreshType.DISABLED:
+                return
+            self._refresh_type = rt
+            self._refresh_cond.notify_all()
+
+        if rt in (RefreshType.NONE, RefreshType.DISABLED):
+            self._stop_spectrometer_stream()
 
     def _data_refresh_loop(self):
         # WARNING: Does NOT run in main thread; do not run any Tkinter code here!
         while True:
-            match self._refresh_type:
-                case RefreshType.DISABLED:
-                    return
+            with self._refresh_cond:
+                while (
+                    self._refresh_type == RefreshType.NONE
+                    and not self._pending_properties
+                ):
+                    self._refresh_cond.wait()
+                rt = self._refresh_type
 
-                case RefreshType.NONE:
-                    time.sleep(0.1)
+            if rt == RefreshType.DISABLED:
+                return
 
-                case RefreshType.ONESHOT | RefreshType.CONTINUOUS:
-                    def handle_spectrum(value, usable):
-                        #LOGGER.debug("Got spectrum data with %s status and %.2f integration",
-                        #             value.status, value.time)
-                        self._push_event(lambda: self._process_spectrum(value, usable))
-                        if usable and self._refresh_type == RefreshType.ONESHOT:
-                            self._refresh_type = RefreshType.NONE
+            self._apply_pending_properties()
+
+            with self._refresh_cond:
+                rt = self._refresh_type
+            if rt == RefreshType.DISABLED:
+                return
+            if rt == RefreshType.NONE:
+                continue
+
+            # rt is ONESHOT or CONTINUOUS
+            stop_notified = False
+
+            def notify_stop():
+                nonlocal stop_notified
+                if not stop_notified:
+                    stop_notified = True
+                    self._push_event(lambda: self._update_status('Capture stopped.'))
+                    self._push_event(self._on_capture_stop)
+
+            def handle_spectrum(value, usable):
+                with self._refresh_cond:
+                    if self._refresh_type not in (RefreshType.ONESHOT, RefreshType.CONTINUOUS):
                         if self._refresh_type == RefreshType.NONE:
-                            self._push_event(lambda: self._update_status('Capture stopped.'))
-                            self._push_event(self._on_capture_stop)
-                        return self._refresh_type not in [RefreshType.NONE, RefreshType.DISABLED]
-                    self._push_event(lambda: self._update_status('Capture running...'))
-                    try:
-                        self._spectrometer.stream_data(handle_spectrum)
-                    except CaptureError as ex:
-                        LOGGER.debug("exception", exc_info=True)
-                        self._push_event(self._on_capture_stop)
-                        self._push_event(lambda ex=ex: self._update_status(f'Capture error: {ex}'))
-                        if self._refresh_type != RefreshType.DISABLED:
-                            self._refresh_type = RefreshType.NONE
+                            notify_stop()
+                        return False
+                    oneshot_completed = usable and self._refresh_type == RefreshType.ONESHOT
+                    if oneshot_completed:
+                        self._refresh_type = RefreshType.NONE
+                        self._refresh_cond.notify_all()
+
+                if oneshot_completed:
+                    self._push_event(lambda v=value, u=usable: self._process_spectrum(v, u))
+                    notify_stop()
+                    return False
+
+                self._push_spectrum(value, usable)
+                self._apply_pending_properties()
+                with self._refresh_cond:
+                    if self._refresh_type == RefreshType.NONE:
+                        notify_stop()
+                        return False
+                    return self._refresh_type != RefreshType.DISABLED
+
+            self._push_event(lambda: self._update_status('Capture running...'))
+            try:
+                self._spectrometer.stream_data(handle_spectrum)
+            except CaptureError as ex:
+                LOGGER.debug("exception", exc_info=True)
+                self._push_event(self._on_capture_stop)
+                self._push_event(lambda ex=ex: self._update_status(f'Capture error: {ex}'))
+                with self._refresh_cond:
+                    if self._refresh_type != RefreshType.DISABLED:
+                        self._refresh_type = RefreshType.NONE
+                        self._refresh_cond.notify_all()
+                continue
+
+            if self.refresh_type == RefreshType.NONE:
+                notify_stop()
 
     def _update_status(self, message):
         LOGGER.debug(message)
@@ -181,17 +354,52 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
         else:
             print('Status:', message)
 
+    def close(self):
+        """Public idempotent shutdown entry point."""
+        self._on_close()
+
     def _on_close(self):
+        if self._closed:
+            return
+        self._closed = True
+
+        if self._after_id is not None:
+            after_id = self._after_id
+            self._after_id = None
+            try:
+                self._root.after_cancel(after_id)
+            except Exception:  # pylint: disable=broad-exception-caught
+                LOGGER.debug("after_cancel(%s) failed", after_id, exc_info=True)
+
         self._update_status('Terminating capture...')
-        self._refresh_type = RefreshType.DISABLED
-        if self._worker_thread:
-            self._worker_thread.join()
+        with self._refresh_cond:
+            self._refresh_type = RefreshType.DISABLED
+            self._pending_properties.clear()
+            self._refresh_cond.notify_all()
+            worker = self._worker_thread
             self._worker_thread = None
 
+        spectrometer = self._spectrometer
+        self._stop_spectrometer_stream(spectrometer)
+
+        worker_stopped = True
+        if worker is not None:
+            worker.join(timeout=self._shutdown_timeout)
+            if worker.is_alive():
+                worker_stopped = False
+                LOGGER.warning(
+                    "Worker thread did not terminate within %.2fs; "
+                    "skipping spectrometer cleanup",
+                    self._shutdown_timeout,
+                )
+
         self._update_status('Terminating spectrometer...')
-        if self._spectrometer:
-            self._spectrometer.cleanup()
-            self._spectrometer = None
+        self._spectrometer = None
+        if spectrometer is not None and worker_stopped:
+            try:
+                spectrometer.cleanup()
+            except Exception:  # pylint: disable=broad-exception-caught
+                LOGGER.debug("Spectrometer cleanup failed", exc_info=True)
 
         self._update_status('Bye!')
 
@@ -204,7 +412,6 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
 
         self._root.destroy()
 
-
     def _initial_integration_config(self) -> tuple[dict, bool]:
         """Build initial IntegrationControl data and disabled_minmax flag from spectrometer."""
         sm = self._spectrometer
@@ -214,9 +421,7 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
                 'value': sm.property_get('exposure_time') / 1000,
             }
         else:
-            initial_ic = {
-                'mode': 'auto',
-            }
+            initial_ic = {'mode': 'auto'}
         smp = sm.properties()
         disabled_minmax = True
         if 'auto_max_exposure_time' in smp and 'auto_min_exposure_time' in smp:
@@ -232,34 +437,34 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods
         return initial_ic, disabled_minmax
 
     def _apply_integration_ctrl(self, data):
-        """Applies integration control data to spectrometer"""
+        """Applies integration control data to spectrometer."""
         LOGGER.debug(data)
         if self._spectrometer is None:
             return
-        props = self._spectrometer.properties()
+        prop_names = self._get_property_names()
         updates = {}
         match data['mode']:
             case 'auto':
-                if 'auto_min_exposure_time' in props:
-                    updates['auto_min_exposure_time'] = data['min'] * 1000 # input in ms, set in µs
-                if 'auto_max_exposure_time' in props:
-                    updates['auto_max_exposure_time'] = data['max'] * 1000 # input in ms, set in µs
+                if 'auto_min_exposure_time' in prop_names:
+                    updates['auto_min_exposure_time'] = data['min'] * 1000  # ms -> µs
+                if 'auto_max_exposure_time' in prop_names:
+                    updates['auto_max_exposure_time'] = data['max'] * 1000  # ms -> µs
                 updates['exposure_mode'] = ExposureMode.AUTOMATIC
             case 'manual':
                 updates['exposure_mode'] = ExposureMode.MANUAL
-                updates['exposure_time'] = data['value'] * 1000 # input in ms, set in µs
+                updates['exposure_time'] = data['value'] * 1000  # ms -> µs
 
-        self._spectrometer.properties_set_many(updates)
+        self._set_spectrometer_properties(updates)
 
     def _apply_sampling_ctrl(self, data):
-        """Applies Sampling Control data"""
+        """Applies Sampling Control data."""
         LOGGER.debug(data)
         self._spectrum_agg.func = data['mode'] or 'avg'
         self._spectrum_agg.window_size = data['samples'] or 1
         self._spectrum = self._spectrum_agg_sm.last()
 
     def _apply_smoothing_ctrl(self, data):
-        """Applies Smoothing Control data"""
+        """Applies Smoothing Control data."""
         LOGGER.debug(data)
         self._spectrum_sm.func = data['mode'] or 'boxcar'
         self._spectrum_sm.window_size = data['width'] or 0

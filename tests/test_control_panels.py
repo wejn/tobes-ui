@@ -282,9 +282,11 @@ def test_setup_capture_options_frame_does_not_overwrite_spectrometer_properties(
             self.set_many_calls.append(dict(updates))
             self._props.update(updates)
 
+    import threading  # pylint: disable=import-outside-toplevel
     gui = PlotGUI.__new__(PlotGUI)
     gui._spectrometer = _SpySM()
     gui._refresh_type = RefreshType.NONE
+    gui._refresh_cond = threading.Condition()
     gui._ui_elements = AttrDict()
 
     frame = gui._setup_capture_options_frame(tk_root)

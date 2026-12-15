@@ -57,7 +57,7 @@ from tobes_ui.ui_elements import (
 from tobes_ui.wrap_frame import WrapFrame
 
 
-class PlotGUI(CommonGUI):
+class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes
     """New plot GUI."""
 
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -73,18 +73,17 @@ class PlotGUI(CommonGUI):
         if not initial_data:
             initial_data = {}
 
-        super().__init__(root, spectrometer, "Plot window")
+        effective_refresh = refresh_type if spectrometer else RefreshType.DISABLED
+        initial_refresh = (
+            RefreshType.DISABLED
+            if effective_refresh == RefreshType.DISABLED
+            else RefreshType.NONE
+        )
+
+        super().__init__(root, spectrometer, "Plot window", refresh_type=initial_refresh)
 
         self._state = PlotState(history_size=history_size, auto_capture=True)
-        if 'auto_capture_button' in self._ui_elements:
-            self._ui_elements.auto_capture_button.set_state(
-                    self._state.auto_capture)
-        if 'snap_button' in self._ui_elements:
-            self._ui_elements.snap_button.disabled = self._state.auto_capture
-        if 'last_spectrum_button' in self._ui_elements:
-            self._ui_elements.last_spectrum_button.disabled = not self._state.has_live
-
-        self._graph_type : GraphType = None  # current GraphType in use
+        self._graph_type: GraphType | None = None  # current GraphType in use
         self._graph = None  # current tobes_ui.graphs.Graph in use
         self._graph_options = None  # current tobes_ui.graph_options.GraphOptionsPanel in use
         self._graph_options_store = GraphOptionsStore()
@@ -94,6 +93,17 @@ class PlotGUI(CommonGUI):
         }
         self._file_template = file_template
         self._io = SpectrumIO(file_template=file_template)
+        self._capture_flags: dict[str, bool] = {}
+
+        self._build_ui()
+
+        if 'auto_capture_button' in self._ui_elements:
+            self._ui_elements.auto_capture_button.set_state(
+                    self._state.auto_capture)
+        if 'snap_button' in self._ui_elements:
+            self._ui_elements.snap_button.disabled = self._state.auto_capture
+        if 'last_spectrum_button' in self._ui_elements:
+            self._ui_elements.last_spectrum_button.disabled = not self._state.has_live
 
         if initial_data:
             delta = self._state.add_loaded_many(initial_data.items())
@@ -107,9 +117,10 @@ class PlotGUI(CommonGUI):
 
         if 'refresh_toggle_button' in self._ui_elements:
             self._ui_elements.refresh_toggle_button.set_state(
-                    refresh_type == RefreshType.CONTINUOUS)
-        self._set_refresh_type(
-                refresh_type if spectrometer else RefreshType.DISABLED)
+                    effective_refresh == RefreshType.CONTINUOUS)
+        self._set_refresh_type(effective_refresh)
+
+        self._start_loop()
 
     def _apply_state_change(self, delta: StateChange, descriptor: str = 'state change'):
         """Apply a PlotState delta to HistoryTreeview, controls, labels, and graph."""
@@ -369,14 +380,19 @@ class PlotGUI(CommonGUI):
         vsep = Separator(cof_outer, orient="horizontal")
         vsep.grid(row=0, column=0, sticky='ew')
 
-        if self._refresh_type == RefreshType.DISABLED:
+        if self.refresh_type == RefreshType.DISABLED:
             cof = tk.Frame(cof_outer)
             cof.grid(row=1, column=0, sticky='nsew', padx=5, pady=5)
             cof.grid_columnconfigure(0, weight=1)
             cof.grid_rowconfigure(1, weight=1)
 
+            msg = (
+                "No spectrometer, no options."
+                if self._spectrometer is None
+                else "Capture disabled, no options."
+            )
             l = ttk.Label(cof,
-                          text="No spectrometer, no options.",
+                          text=msg,
                           justify=tk.CENTER,
                           anchor='center')
             l.grid(row=0, column=0, sticky='nsew')
@@ -409,6 +425,7 @@ class PlotGUI(CommonGUI):
                     'correct_nonlinearity': sm.property_getdef('correct_nonlinearity', False),
                     'max_fps': sm.property_getdef('max_fps', 1000),
             }
+            self._capture_flags = {k: bool(v) for k, v in initial_cc.items() if k != 'max_fps'}
             controls.update({
                 'capture_control': CaptureControl(cof,
                                                   data=initial_cc,
@@ -550,15 +567,22 @@ class PlotGUI(CommonGUI):
     def _apply_capture_ctrl(self, data):
         """Applies capture control data to spectrometer"""
         LOGGER.debug(data)
-        props = self._spectrometer.properties()
-        updates = {}
+        if self._spectrometer is None:
+            return
+        prop_names = self._get_property_names()
+        updates = {k: v for k, v in data.items() if k in prop_names}
+        flags = getattr(self, '_capture_flags', None)
+        if flags is None:
+            flags = {}
+            self._capture_flags = flags
         trash_agg_sm = False
-        for k, v in data.items():
-            if k in props:
-                if props[k] != v and k != 'max_fps':
+        for key, val in updates.items():
+            if key != 'max_fps':
+                new_val = bool(val)
+                if flags.get(key, False) != new_val:
                     trash_agg_sm = True
-                updates[k] = v
-        self._spectrometer.properties_set_many(updates)
+                flags[key] = new_val
+        self._set_spectrometer_properties(updates)
         if trash_agg_sm:
             self._spectrum_agg_sm.clear()  # trash the aggregator / smoother
 
@@ -578,7 +602,7 @@ class PlotGUI(CommonGUI):
 
     def _on_capture_stop(self):
         """Event that runs when capture ist stopped in refresh loop."""
-        self.action_set_refresh(self._refresh_type)  # Make sure the UI is consistent.
+        self.action_set_refresh(self.refresh_type)  # Make sure the UI is consistent.
 
     def _xlim(self):
         """X axis limits on current graph (min, max)"""
