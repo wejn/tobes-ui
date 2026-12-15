@@ -628,20 +628,26 @@ class GraphTM3018(Graph):
 
             xy_point = XYZ_to_xy(sd_to_XYZ(spd))
             cct = colour.temperature.xy_to_CCT(xy_point, method='daylight')
-            spec = colour_fidelity_index_ANSIIESTM3018(spd)
+            spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
+            rf = spec_full.R_f
 
             self._axis.clear()
-            if cct < 1000 or cct > 10000 or spec < 50:
+            if (
+                not math.isfinite(cct)
+                or not math.isfinite(rf)
+                or cct < 1000
+                or cct > 10000
+                or rf < 50
+            ):
                 self._axis.axis('off')
                 self._axis.text(
                         0.5, 0.5,
-                        f'$R_f$={spec:.2f} (need $\\geq 50$), CCT={cct:.0f} (need 1-10K)',
+                        f'$R_f$={rf:.2f} (need $\\geq 50$), CCT={cct:.0f} (need 1-10K)',
                         ha='center', va='center', fontsize=16, color='red',
                         transform=self._axis.transAxes,
                         bbox={"facecolor": 'white', "alpha": 0.9, "pad": 20})
             else:
                 self._axis.set_title(spectrum.graph_title())
-                spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
                 plot_colour_vector_graphic(spec_full, **self._kwargs)
 
         self._axis.set_xlim(*self._xlim)
