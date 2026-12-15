@@ -201,7 +201,9 @@ def _make_history_gui(*, graph_options=None, showing_all=True, history_size=10):
     gui._spectrum_agg_sm = SpectrumAggregatorSmoother(
         SpectrumAggregator(1), SpectrumSmoother(0, 'boxcar')
     )
+    from tobes_ui.spectrum_io import SpectrumIO  # pylint: disable=import-outside-toplevel
     gui._state = PlotState(history_size=history_size)
+    gui._io = SpectrumIO()
     ht = _HistoryTableStub()
     xaz = _ZoomRecorder(showing_all=showing_all)
     gui._ui_elements = AttrDict(
@@ -222,11 +224,11 @@ def test_add_more_saved_files_redraws_graph_from_empty_history(monkeypatch):
     spec = make_spectrum({400: 50.0, 550: 300.0, 700: 120.0}, name='lamp')
 
     monkeypatch.setattr(
-        'tobes_ui.new_plot.filedialog.askopenfilenames',
+        'tobes_ui.spectrum_io.filedialog.askopenfilenames',
         lambda **_kw: ('/tmp/lamp.json',),
     )
     monkeypatch.setattr(
-        'tobes_ui.new_plot.Loader.load',
+        'tobes_ui.spectrum_io.Loader.load',
         lambda path: (spec, f'json:{path}'),
     )
 
@@ -267,10 +269,10 @@ def test_add_more_saved_files_multiple_redraws_once_and_updates_global_bounds(mo
     }
 
     monkeypatch.setattr(
-        'tobes_ui.new_plot.filedialog.askopenfilenames',
+        'tobes_ui.spectrum_io.filedialog.askopenfilenames',
         lambda **_kw: tuple(loaded.keys()),
     )
-    monkeypatch.setattr('tobes_ui.new_plot.Loader.load', lambda path: loaded[path])
+    monkeypatch.setattr('tobes_ui.spectrum_io.Loader.load', lambda path: loaded[path])
 
     gui.action_add_more_saved_files()
 
@@ -300,11 +302,11 @@ def test_add_more_saved_files_while_viewing_live_switches_and_keeps_live_visible
 
     saved_spec = make_spectrum({420: 90.0, 680: 180.0}, name='saved')
     monkeypatch.setattr(
-        'tobes_ui.new_plot.filedialog.askopenfilenames',
+        'tobes_ui.spectrum_io.filedialog.askopenfilenames',
         lambda **_kw: ('/tmp/saved.json',),
     )
     monkeypatch.setattr(
-        'tobes_ui.new_plot.Loader.load',
+        'tobes_ui.spectrum_io.Loader.load',
         lambda path: (saved_spec, f'json:{path}'),
     )
 
@@ -331,7 +333,7 @@ def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
     gui._ui_elements.status_label.text = 'Ready.'
 
     # 1. Cancelled dialog: complete no-op
-    monkeypatch.setattr('tobes_ui.new_plot.filedialog.askopenfilenames', lambda **_kw: ())
+    monkeypatch.setattr('tobes_ui.spectrum_io.filedialog.askopenfilenames', lambda **_kw: ())
     gui.action_add_more_saved_files()
     assert len(gui._state.history) == 1
     assert gui._state.current is gui._state.history[0]
@@ -345,10 +347,10 @@ def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
         raise ValueError('bad file')
 
     monkeypatch.setattr(
-        'tobes_ui.new_plot.filedialog.askopenfilenames',
+        'tobes_ui.spectrum_io.filedialog.askopenfilenames',
         lambda **_kw: ('/tmp/bad1.json', '/tmp/bad2.json'),
     )
-    monkeypatch.setattr('tobes_ui.new_plot.Loader.load', _always_fail)
+    monkeypatch.setattr('tobes_ui.spectrum_io.Loader.load', _always_fail)
     gui.action_add_more_saved_files()
     assert len(gui._state.history) == 1
     assert gui._state.current is gui._state.history[0]
@@ -370,10 +372,10 @@ def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
         return (good2, f'json:{path}')
 
     monkeypatch.setattr(
-        'tobes_ui.new_plot.filedialog.askopenfilenames',
+        'tobes_ui.spectrum_io.filedialog.askopenfilenames',
         lambda **_kw: ('/tmp/bad.json', '/tmp/good1.json', '/tmp/good2.json'),
     )
-    monkeypatch.setattr('tobes_ui.new_plot.Loader.load', _mixed_load)
+    monkeypatch.setattr('tobes_ui.spectrum_io.Loader.load', _mixed_load)
     gui.action_add_more_saved_files()
     assert len(gui._state.history) == 3
     assert gui._state.history.current_index == 2
@@ -394,11 +396,11 @@ def test_add_more_saved_files_stays_consistent_when_evicting_active_entry(monkey
 
     new_spec = make_spectrum({400: 80.0, 700: 320.0}, name='new')
     monkeypatch.setattr(
-        'tobes_ui.new_plot.filedialog.askopenfilenames',
+        'tobes_ui.spectrum_io.filedialog.askopenfilenames',
         lambda **_kw: ('/tmp/new.json',),
     )
     monkeypatch.setattr(
-        'tobes_ui.new_plot.Loader.load',
+        'tobes_ui.spectrum_io.Loader.load',
         lambda path: (new_spec, f'json:{path}'),
     )
 

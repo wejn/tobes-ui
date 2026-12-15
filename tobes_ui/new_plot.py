@@ -4,13 +4,10 @@
 # pylint: disable=fixme,too-many-lines
 
 from datetime import datetime
-import json
-from pathlib import Path
 import pprint # pylint: disable=unused-import
 import sys
-import time
 import tkinter as tk
-from tkinter import filedialog, simpledialog, ttk
+from tkinter import simpledialog, ttk
 from typing import Literal
 
 import matplotlib
@@ -22,16 +19,15 @@ from tobes_ui.controls.integration import IntegrationControl
 from tobes_ui.controls.sampling import SamplingControl
 from tobes_ui.controls.smoothing import SmoothingControl
 from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
-from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.common import Timer
 from tobes_ui.common_gui import CommonGUI
 from tobes_ui.graph_options import GraphOptionsPanel, GraphOptionsStore
 from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.history_treeview import HistoryTreeview
-from tobes_ui.loader import Loader
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.plot_state import PlotState, StateChange
 from tobes_ui.spectrometer import Spectrometer
+from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.tooltip import ToolTip
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
@@ -95,6 +91,8 @@ class PlotGUI(CommonGUI):
                 'xlim': self._xlim,
                 'ylim': self._ylim,
         }
+        self._file_template = file_template
+        self._io = SpectrumIO(file_template=file_template)
 
         if initial_data:
             delta = self._state.add_loaded_many(initial_data.items())
@@ -105,8 +103,6 @@ class PlotGUI(CommonGUI):
             self._ui_elements.graph_type_dropdown.set_active(graph_type)
         self.action_set_graph_type(graph_type)
         self._update_bottom_labels()
-
-        self._file_template = file_template
 
         if 'refresh_toggle_button' in self._ui_elements:
             self._ui_elements.refresh_toggle_button.set_state(
@@ -622,35 +618,13 @@ class PlotGUI(CommonGUI):
 
     def action_add_more_saved_files(self):
         """Add more saved files to the history."""
-
-        file_paths = filedialog.askopenfilenames(
-                title='Load more saved files',
-                filetypes=[
-                    ('JSON files', '*.json'),
-                    ('CSV files', '*.csv'),
-                    ('OHS files', '*.ohs'),
-                    ('All files', '*.*'),
-                ],
-        )
-
-        if not file_paths:
+        result = self._io.prompt_and_load_files()
+        if result is None:
             return
-
-        data = {}
-        invalid = 0
-        success = 0
-        for path in file_paths:
-            try:
-                spectrum, fn = Loader.load(path)
-                data[fn] = spectrum
-                success += 1
-            except (OSError, ValueError, json.decoder.JSONDecodeError) as exc:
-                LOGGER.debug("File '%s' couldn't be parsed, skipping: %s", path, exc)
-                invalid += 1
-
-        delta = self._state.add_loaded_many(data.items())
+        loaded, status = result
+        delta = self._state.add_loaded_many(loaded.items())
         self._apply_state_change(delta, 'add saved files')
-        self._update_status(f'File load: success={success}, invalid={invalid}')
+        self._update_status(status)
 
     def action_show_live_capture(self):
         """Show live capture"""
@@ -829,112 +803,20 @@ class PlotGUI(CommonGUI):
             return
         self._apply_state_change(delta, 'lock change')
 
-    def _path_from_template(self, filetype, item : CapturedSpectrum, with_graph_type = True):
-        snap_time = item.spectrum.ts if item is not None else time.time()
-        if not filetype.startswith('.'):
-            filetype = '.' + filetype
-        if self._file_template is None:
-            filename = f'spectrum-{time.time()}' + filetype
-        else:
-            if item is not None and item.spectrum.name is not None:
-                name = item.spectrum.name
-            else:
-                name = 'spectrum'
-            template_values = {
-                    'name': name,
-                    'graph_type': f'-{self._graph_type}' if with_graph_type else '',
-                    'timestamp': str(int(snap_time.timestamp())),
-                    'timestamp_full': str(snap_time.timestamp()),
-                    'timestamp_human': str(snap_time),
-            }
-            filename = self._file_template.format(**template_values) + filetype
-        return Path(filename)
-
-    def _save_single_item(self, uid: int) -> tuple[str, str | None]:
-        """Save one item by uid. Returns (outcome, saved_file_name)."""
-        item = self._state.get_item(uid)
-        if item is None or item.spectrum is None:
-            return ('invalid', None)
-        if not item.dirty:
-            return ('not_dirty', None)
-
-        file_name = item.file_name
-        if not file_name or not file_name.startswith('json:'):
-            if not file_name:
-                # No filename yet
-                path = self._path_from_template('json', item, with_graph_type=False)
-            else:
-                # Non-native file type -> add json
-                _type, file_id = file_name.split(':', 1)
-                path = Path(file_id + '.json')
-
-            name = f'"{item.spectrum.name}"' if item.spectrum.name else 'spectrum'
-            filename = filedialog.asksaveasfilename(
-                    title=f'Save {name} as...',
-                    defaultextension='.json',
-                    filetypes=[
-                        ('JSON files', '*.json'),
-                        ('All files', '*.*')
-                    ],
-                    initialfile=path.name,
-                    initialdir=path.parent,
-                    confirmoverwrite=True,  # FIXME: app-setting?
-            )
-            if not filename:
-                return ('no_filename', None)
-            file_name = 'json:' + filename
-
-        type_, file_id = file_name.split(':', 1)
-        if type_ != 'json':
-            LOGGER.debug('invalid filetype to save: %s (uid %s)', file_name, uid)
-            return ('invalid', None)
-
-        with open(file_id, 'w', encoding='utf-8') as file:
-            file.write(item.spectrum.to_json())
-        delta = self._state.mark_saved(uid, file_name=file_name)
-        self._apply_state_change(delta, 'save')
-        return ('saved', file_name)
-
     def action_save(self, uids : list[int] | Literal['current']):
         """Save given uids as raw tobes json"""
         uids = self._state.resolve_uids(uids, allow_current_live=True)
         LOGGER.debug("%s", uids)
-
         if not uids:
             self._update_status('Nothing to save.')
             return
 
-        counts = {'saved': 0, 'not_dirty': 0, 'no_filename': 0, 'invalid': 0}
-        last_saved_name = None
-        for uid in uids:
-            outcome, saved_name = self._save_single_item(uid)
-            counts[outcome] += 1
-            if saved_name is not None:
-                last_saved_name = saved_name
+        def _on_saved(uid: int, file_name: str) -> None:
+            delta = self._state.mark_saved(uid, file_name=file_name)
+            self._apply_state_change(delta, 'save')
 
-        if len(uids) == 1:
-            if counts['saved'] > 0:
-                self._update_status(f'Saved as: {last_saved_name}')
-            elif counts['invalid'] > 0:
-                self._update_status('Not saved: invalid item.')
-            elif counts['no_filename'] > 0:
-                self._update_status('Not saved.')
-            elif counts['not_dirty'] > 0:
-                self._update_status('Not saved: not dirty.')
-            else:
-                self._update_status('Not saved: dunno why.')
-            return
-
-        labels = (
-            ('saved', 'ok'),
-            ('not_dirty', 'not dirty'),
-            ('no_filename', 'no filename'),
-            ('invalid', 'invalid'),
-        )
-        reasons = [f'{label}={counts[key]}' for key, label in labels if counts[key] > 0]
-        self._update_status(
-            f'Multi-save {counts["saved"]}/{len(uids)}: {", ".join(reasons)}'
-        )
+        entries = [(uid, self._state.get_item(uid)) for uid in uids]
+        self._update_status(self._io.save_items(entries, on_saved=_on_saved))
 
     def action_plot_save(self):
         """Save current plot as png"""
@@ -946,31 +828,13 @@ class PlotGUI(CommonGUI):
             LOGGER.debug('no canvas')
             return
 
-        path = self._path_from_template('png', current_item)
-        if current_item.spectrum.name:
-            name = f'"{current_item.spectrum.name}"'
-        else:
-            name = 'plot'
-        filename = filedialog.asksaveasfilename(
-                title=f'Save {name} as...',
-                defaultextension='.png',
-                filetypes=[
-                    ('PNG Images', '*.png'),
-                    ('All files', '*.*')
-                    ],
-                initialfile=path.name,
-                initialdir=path.parent,
-                confirmoverwrite=True,  # FIXME: app-setting?
+        status = self._io.save_plot(
+            self._ui_elements.plot_canvas.figure,
+            current_item,
+            graph_type=self._graph_type,
         )
-
-        if not filename:
-            LOGGER.debug('no filename, skip')
-            return
-
-        canvas = self._ui_elements.plot_canvas
-        fig = canvas.figure
-        fig.savefig(filename, format='png', dpi=300)  # FIXME: app-setting?
-        self._update_status(f'Saved as {filename}')
+        if status is not None:
+            self._update_status(status)
 
     def action_rename(self, uids : list[int] | Literal['current']):
         """Rename given uids"""

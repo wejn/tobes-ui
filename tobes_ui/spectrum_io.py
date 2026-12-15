@@ -1,0 +1,249 @@
+"""Spectrum file loading, template path resolution, JSON export, and PNG plot saving."""
+
+from collections.abc import Callable, Iterable, Sequence
+from datetime import datetime
+import json
+from pathlib import Path
+from tkinter import filedialog
+from typing import Any
+
+from tobes_ui.captured_spectrum import CapturedSpectrum
+from tobes_ui.loader import Loader
+from tobes_ui.logger import LOGGER
+from tobes_ui.spectrometer import Spectrum
+
+OPEN_FILETYPES = [
+    ('JSON files', '*.json'),
+    ('CSV files', '*.csv'),
+    ('OHS files', '*.ohs'),
+    ('All files', '*.*'),
+]
+JSON_SAVE_FILETYPES = [
+    ('JSON files', '*.json'),
+    ('All files', '*.*'),
+]
+PNG_SAVE_FILETYPES = [
+    ('PNG Images', '*.png'),
+    ('All files', '*.*'),
+]
+
+
+class SpectrumIO:
+    """Testable coordinator for spectrum file I/O and plot export."""
+
+    def __init__(
+        self,
+        file_template: str | None = None,
+        *,
+        ask_open_paths: Callable[..., Sequence[str]] | None = None,
+        ask_save_path: Callable[..., str] | None = None,
+        loader: Callable[[str], tuple[Spectrum, str]] | None = None,
+        dpi: int = 300,
+    ) -> None:
+        self.file_template = file_template
+        self._ask_open_paths = ask_open_paths
+        self._ask_save_path = ask_save_path
+        self._loader = loader
+        self._dpi = dpi
+
+    def _open_dialog(self, **kwargs: Any) -> Sequence[str]:
+        fn = filedialog.askopenfilenames if self._ask_open_paths is None else self._ask_open_paths
+        return fn(**kwargs)
+
+    def _save_dialog(self, **kwargs: Any) -> str:
+        fn = filedialog.asksaveasfilename if self._ask_save_path is None else self._ask_save_path
+        return fn(**kwargs)
+
+    def path_from_template(
+        self,
+        filetype: str,
+        item: CapturedSpectrum | None,
+        *,
+        graph_type: Any = None,
+        with_graph_type: bool = True,
+        now: datetime | None = None,
+    ) -> Path:
+        """Resolve an output ``Path`` from ``file_template`` and spectrum metadata."""
+        current_time = datetime.now() if now is None else now
+        spectrum = item.spectrum if item is not None else None
+        snap_time = (
+            spectrum.ts if spectrum is not None and spectrum.ts is not None else current_time
+        )
+        if not filetype.startswith('.'):
+            filetype = '.' + filetype
+
+        if self.file_template is None:
+            return Path(f'spectrum-{current_time.timestamp()}{filetype}')
+
+        name = spectrum.name if spectrum is not None and spectrum.name is not None else 'spectrum'
+        template_values = {
+            'name': name,
+            'graph_type': f'-{graph_type}' if with_graph_type else '',
+            'timestamp': str(int(snap_time.timestamp())),
+            'timestamp_full': str(snap_time.timestamp()),
+            'timestamp_human': str(snap_time),
+        }
+        return Path(self.file_template.format(**template_values) + filetype)
+
+    def load_files(self, paths: Iterable[str]) -> tuple[dict[str, Spectrum], str]:
+        """Load spectrum files and return ``(loaded_dict, status_message)``."""
+        load_fn = Loader.load if self._loader is None else self._loader
+        loaded: dict[str, Spectrum] = {}
+        success = 0
+        invalid = 0
+
+        for path in paths:
+            try:
+                spectrum, canonical_name = load_fn(path)
+                loaded[canonical_name] = spectrum
+                success += 1
+            except (OSError, ValueError, json.decoder.JSONDecodeError) as exc:
+                LOGGER.debug("File '%s' couldn't be parsed, skipping: %s", path, exc)
+                invalid += 1
+
+        return loaded, f'File load: success={success}, invalid={invalid}'
+
+    def prompt_and_load_files(self) -> tuple[dict[str, Spectrum], str] | None:
+        """Open a file chooser and load selected files, or ``None`` if cancelled."""
+        file_paths = self._open_dialog(
+            title='Load more saved files',
+            filetypes=OPEN_FILETYPES,
+        )
+        if not file_paths:
+            return None
+        return self.load_files(file_paths)
+
+    def _save_one(
+        self,
+        item: CapturedSpectrum | None,
+        *,
+        now: datetime | None = None,
+    ) -> tuple[str, str | None, str | None]:
+        """Save one dirty item to JSON. Returns ``(outcome, file_name, error)``."""
+        if item is None or item.spectrum is None:
+            return 'invalid', None, None
+        if not item.dirty:
+            return 'not_dirty', None, None
+
+        file_name = item.file_name
+        if not file_name or not file_name.startswith('json:'):
+            if not file_name:
+                path = self.path_from_template('json', item, with_graph_type=False, now=now)
+            else:
+                file_id = file_name.split(':', 1)[1] if ':' in file_name else file_name
+                path = Path(file_id + '.json')
+
+            name = f'"{item.spectrum.name}"' if item.spectrum.name else 'spectrum'
+            filename = self._save_dialog(
+                title=f'Save {name} as...',
+                defaultextension='.json',
+                filetypes=JSON_SAVE_FILETYPES,
+                initialfile=path.name,
+                initialdir=path.parent,
+                confirmoverwrite=True,
+            )
+            if not filename:
+                return 'no_filename', None, None
+            file_name = 'json:' + filename
+
+        type_, file_id = file_name.split(':', 1)
+        if type_ != 'json':
+            LOGGER.debug('invalid filetype to save: %s', file_name)
+            return 'invalid', None, None
+
+        try:
+            with open(file_id, 'w', encoding='utf-8') as file:
+                file.write(item.spectrum.to_json())
+        except OSError as exc:
+            LOGGER.error("Failed to save spectrum to '%s': %s", file_id, exc)
+            return 'error', file_name, str(exc)
+
+        return 'saved', file_name, None
+
+    def save_items(
+        self,
+        entries: Sequence[tuple[int, CapturedSpectrum | None]],
+        *,
+        on_saved: Callable[[int, str], None] | None = None,
+        now: datetime | None = None,
+    ) -> str:
+        """Save ``(uid, item)`` entries to JSON and return a user-facing status string."""
+        if not entries:
+            return 'Nothing to save.'
+
+        counts = {'saved': 0, 'not_dirty': 0, 'no_filename': 0, 'invalid': 0, 'error': 0}
+        last_saved_name: str | None = None
+        last_error: str | None = None
+
+        for uid, item in entries:
+            outcome, file_name, error = self._save_one(item, now=now)
+            counts[outcome] += 1
+            if outcome == 'saved' and file_name is not None:
+                last_saved_name = file_name
+                if on_saved is not None:
+                    on_saved(uid, file_name)
+            elif outcome == 'error' and error is not None:
+                last_error = error
+
+        if len(entries) == 1:
+            single_messages = (
+                ('saved', f'Saved as: {last_saved_name}'),
+                ('error', f'Save failed: {last_error}'),
+                ('invalid', 'Not saved: invalid item.'),
+                ('no_filename', 'Not saved.'),
+                ('not_dirty', 'Not saved: not dirty.'),
+            )
+            return next(
+                (msg for key, msg in single_messages if counts[key] > 0),
+                'Not saved: dunno why.',
+            )
+
+        labels = (
+            ('saved', 'ok'),
+            ('not_dirty', 'not dirty'),
+            ('no_filename', 'no filename'),
+            ('invalid', 'invalid'),
+            ('error', 'error'),
+        )
+        reasons = [f'{label}={counts[key]}' for key, label in labels if counts[key] > 0]
+        return f'Multi-save {counts["saved"]}/{len(entries)}: {", ".join(reasons)}'
+
+    def save_plot(
+        self,
+        figure: Any,
+        item: CapturedSpectrum | None,
+        *,
+        graph_type: Any = None,
+        now: datetime | None = None,
+    ) -> str | None:
+        """Prompt for a PNG path and save ``figure``, returning status or ``None`` if silent."""
+        if item is None:
+            return 'Nothing to save (yet).'
+        if figure is None:
+            LOGGER.debug('no figure')
+            return None
+
+        path = self.path_from_template(
+            'png', item, graph_type=graph_type, with_graph_type=True, now=now
+        )
+        spectrum = item.spectrum
+        name = f'"{spectrum.name}"' if spectrum is not None and spectrum.name else 'plot'
+        filename = self._save_dialog(
+            title=f'Save {name} as...',
+            defaultextension='.png',
+            filetypes=PNG_SAVE_FILETYPES,
+            initialfile=path.name,
+            initialdir=path.parent,
+            confirmoverwrite=True,
+        )
+        if not filename:
+            LOGGER.debug('no filename, skip')
+            return None
+
+        try:
+            figure.savefig(filename, format='png', dpi=self._dpi)
+        except OSError as exc:
+            LOGGER.error("Failed to save plot to '%s': %s", filename, exc)
+            return f'Save plot failed: {exc}'
+
+        return f'Saved as {filename}'
