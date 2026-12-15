@@ -248,6 +248,12 @@ class PropertyContainer(metaclass=PropertyMeta):  # pylint: disable=no-member
             raise AttributeError(f"Unknown property '{name}'")
         return getattr(self, name)
 
+    def validate(self, name, value):
+        """Validate a value for a named property without mutating state."""
+        if name not in self._declared_properties:
+            raise AttributeError(f"Unknown property '{name}'")
+        return self._declared_properties[name].validate(value, instance=self)
+
     def set(self, name, value):
         """Set a property's value, validating it first."""
         if name not in self._declared_properties:
