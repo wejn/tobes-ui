@@ -619,14 +619,12 @@ def test_graph_line_class_attributes():
     }
     ovl = next(s for s in GraphLine.OPTION_PANELS if s.key == 'overlays')
     assert ovl.shared is True
-    assert ovl.managed_keys == frozenset(
-        {'spectrum_bands', 'photopic', 'scotopic', 'melanopic'}
-    )
+    assert ovl.managed_keys == frozenset({
+        'spectrum_bands', 'photopic', 'scotopic', 'melanopic', 'blackbody', 'blackbody_temp',
+    })
     assert GraphLine.default_options()['overlays'] == {
-        'spectrum_bands': False,
-        'photopic': False,
-        'scotopic': False,
-        'melanopic': False,
+        'spectrum_bands': False, 'photopic': False, 'scotopic': False,
+        'melanopic': False, 'blackbody': False, 'blackbody_temp': 5500,
     }
 
 

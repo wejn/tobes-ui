@@ -673,7 +673,11 @@ def test_overlays_control_toggles_and_show_bands_flag(tk_root):
         'photopic': False,
         'scotopic': True,
         'melanopic': False,
+        'blackbody': False,
+        'blackbody_temp': OverlaysControl.DEFAULT_BLACKBODY_TEMP,
     }
+    assert str(ctrl._blackbody_temp_spinbox.spinbox().cget('state')) == 'disabled'
+
     ctrl._vars['photopic'].set(True)
     ctrl._change_cb()
     assert events == [{
@@ -681,14 +685,38 @@ def test_overlays_control_toggles_and_show_bands_flag(tk_root):
         'photopic': True,
         'scotopic': True,
         'melanopic': False,
+        'blackbody': False,
+        'blackbody_temp': OverlaysControl.DEFAULT_BLACKBODY_TEMP,
     }]
+
+    ctrl._vars['blackbody'].set(True)
+    ctrl._on_mode_change()
+    assert str(ctrl._blackbody_temp_spinbox.spinbox().cget('state')) == 'normal'
+    assert events[-1]['blackbody'] is True
+
+    ctrl._blackbody_temp_spinbox.set(6500)
+    assert events[-1] == {
+        'spectrum_bands': True,
+        'photopic': True,
+        'scotopic': True,
+        'melanopic': False,
+        'blackbody': True,
+        'blackbody_temp': 6500,
+    }
     ctrl.destroy()
 
     no_bands_events = []
     ctrl_no_bands = OverlaysControl(
         tk_root,
         show_bands_toggle=False,
-        data={'spectrum_bands': True, 'photopic': True, 'scotopic': False, 'melanopic': False},
+        data={
+            'spectrum_bands': True,
+            'photopic': True,
+            'scotopic': False,
+            'melanopic': False,
+            'blackbody': False,
+            'blackbody_temp': 'bad',
+        },
         on_change=lambda data: no_bands_events.append(dict(data)),
     )
     assert not no_bands_events
@@ -697,6 +725,8 @@ def test_overlays_control_toggles_and_show_bands_flag(tk_root):
         'photopic': True,
         'scotopic': False,
         'melanopic': False,
+        'blackbody': False,
+        'blackbody_temp': OverlaysControl.DEFAULT_BLACKBODY_TEMP,
     }
     ctrl_no_bands._vars['melanopic'].set(True)
     ctrl_no_bands._change_cb()
@@ -704,5 +734,7 @@ def test_overlays_control_toggles_and_show_bands_flag(tk_root):
         'photopic': True,
         'scotopic': False,
         'melanopic': True,
+        'blackbody': False,
+        'blackbody_temp': OverlaysControl.DEFAULT_BLACKBODY_TEMP,
     }]
     ctrl_no_bands.destroy()

@@ -11,9 +11,11 @@ from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.graphs import GraphLine, GraphOverlay, GraphSpectrum, OptionApplyResult, XYGraph
 from tobes_ui.reference_overlays import (
+    DEFAULT_BLACKBODY_TEMP,
     PHOTOSENSITIVITY_STYLES,
     ReferenceOverlayLayer,
     SPECTRUM_COLOR_BANDS,
+    blackbody_curve,
     photosensitivity_curve,
 )
 from tobes_ui.types import GraphType
@@ -184,6 +186,8 @@ def test_graph_spectrum_opts_out_of_bands_and_store_preserves_band_setting():
         'photopic': True,
         'scotopic': False,
         'melanopic': False,
+        'blackbody': False,
+        'blackbody_temp': DEFAULT_BLACKBODY_TEMP,
     }
     store.set(
         GraphType.SPECTRUM,
@@ -195,6 +199,8 @@ def test_graph_spectrum_opts_out_of_bands_and_store_preserves_band_setting():
         'photopic': False,
         'scotopic': True,
         'melanopic': True,
+        'blackbody': False,
+        'blackbody_temp': DEFAULT_BLACKBODY_TEMP,
     }
 
 
@@ -226,3 +232,129 @@ def test_graph_overlay_legend_excludes_overlays_and_destroy_cleans_up():
     graph.destroy()
     assert len(graph._overlay_layer) == 0
     assert not canvas.axis.lines and not canvas.axis.patches
+
+
+def test_blackbody_curve_physics_normalization_and_validation():
+    wls_5500, vals_5500 = blackbody_curve(5500, 380.0, 780.0)
+    assert wls_5500[0] == pytest.approx(380.0)
+    assert wls_5500[-1] == pytest.approx(780.0)
+    assert float(vals_5500.max()) == pytest.approx(0.98)
+    assert float(vals_5500.min()) > 0.0
+    # Wien displacement peak at 5500 K is ~526.9 nm
+    peak_wl_5500 = float(wls_5500[int(vals_5500.argmax())])
+    assert 520.0 <= peak_wl_5500 <= 535.0
+
+    # 2700 K peaks in IR (> 750 nm) -> rises monotonically across 380..750 nm
+    _, vals_2700 = blackbody_curve(2700, 380.0, 750.0)
+    assert vals_2700[0] < vals_2700[-1]
+    assert vals_2700[-1] == pytest.approx(0.98)
+
+    # 10000 K peaks in UV (< 380 nm) -> falls monotonically across 380..750 nm
+    _, vals_10000 = blackbody_curve(10000, 380.0, 750.0)
+    assert vals_10000[0] == pytest.approx(0.98)
+    assert vals_10000[0] > vals_10000[-1]
+
+    # Extreme short/long ranges avoid overflow warnings in expm1
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        for temp in (500, 50000):
+            ewls, evals = blackbody_curve(temp, 0.0, 10000.0)
+            assert ewls[0] == pytest.approx(1.0)
+            assert float(evals.max()) == pytest.approx(0.98)
+
+    for bad in (0.0, -3000.0, float('nan'), float('inf')):
+        with pytest.raises(ValueError, match='Blackbody temperature'):
+            blackbody_curve(bad, 380.0, 780.0)
+
+
+def test_reference_overlay_layer_blackbody_reuses_artist_across_temp_and_xlim():
+    canvas = make_canvas()
+    ax = canvas.axis
+    layer = ReferenceOverlayLayer(ax)
+
+    assert layer.sync(blackbody=True, blackbody_temp=3000, xlim=(380.0, 750.0)) is True
+    assert list(layer.keys()) == [('curve', 'blackbody')]
+    artist = layer.get(('curve', 'blackbody')).artist
+    assert isinstance(artist, Line2D)
+    assert artist.get_transform() == ax.get_xaxis_transform()
+    assert artist.get_label() == '_nolegend_'
+    y_3000 = artist.get_ydata().copy()
+
+    # Redundant sync is a no-op
+    assert layer.sync(blackbody=True, blackbody_temp=3000, xlim=(380.0, 750.0)) is False
+    assert layer.get(('curve', 'blackbody')).artist is artist
+
+    # Changing temperature updates existing artist in place
+    assert layer.sync(blackbody=True, blackbody_temp=6500, xlim=(380.0, 750.0)) is True
+    assert layer.get(('curve', 'blackbody')).artist is artist
+    assert len(ax.lines) == 1
+    assert not (artist.get_ydata() == y_3000).all()
+
+    # Changing xlim updates X endpoints in place with exact same artist
+    assert layer.sync(blackbody=True, blackbody_temp=6500, xlim=(350.0, 1020.0)) is True
+    assert layer.get(('curve', 'blackbody')).artist is artist
+    assert artist.get_xdata()[0] == pytest.approx(350.0)
+    assert artist.get_xdata()[-1] == pytest.approx(1020.0)
+
+    # Disabling removes artist cleanly
+    assert layer.sync(blackbody=False, blackbody_temp=6500, xlim=(350.0, 1020.0)) is True
+    assert len(layer) == 0
+    assert not ax.lines
+
+
+def test_xy_graphs_blackbody_overlay_tracks_xlim_log_y_and_excludes_legend():
+    spec = make_spectrum({350: 10.0, 550: 400.0, 950: 50.0}, name='wide')
+
+    for graph_cls in (GraphLine, GraphSpectrum):
+        canvas = make_canvas()
+        agg = FigureCanvasAgg(canvas.figure)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            graph = graph_cls(
+                canvas,
+                spectrum=spec,
+                options={'overlays': {'blackbody': True, 'blackbody_temp': 3200}},
+            )
+            agg.draw()
+            bb_artist = graph._overlay_layer.get(('curve', 'blackbody')).artist
+            assert bb_artist.get_xdata()[0] == pytest.approx(350.0)
+            assert bb_artist.get_xdata()[-1] == pytest.approx(950.0)
+
+            # Switching X-Axis mode to vis updates blackbody curve endpoints in place
+            result = graph.apply_options('x_axis', {'mode': 'vis'})
+            assert result == OptionApplyResult(redraw=True, xlim_changed=True, reset_zoom=True)
+            agg.draw()
+            assert graph._overlay_layer.get(('curve', 'blackbody')).artist is bb_artist
+            assert bb_artist.get_xdata()[0] == pytest.approx(380.0)
+            assert bb_artist.get_xdata()[-1] == pytest.approx(750.0)
+
+            if graph.SUPPORTS_LOG_Y:
+                graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})
+                agg.draw()
+                assert graph._overlay_layer.get(('curve', 'blackbody')).artist is bb_artist
+
+            graph.destroy()
+            assert len(graph._overlay_layer) == 0
+
+    # GraphOverlay excludes blackbody from legend while rendering cleanly
+    canvas_ovl = make_canvas()
+    agg_ovl = FigureCanvasAgg(canvas_ovl.figure)
+    c1 = CapturedSpectrum(
+        spectrum=make_spectrum({380: 10.0, 550: 100.0, 750: 40.0}, name='one'),
+        visible=True,
+    )
+    c2 = CapturedSpectrum(
+        spectrum=make_spectrum({380: 20.0, 550: 200.0, 750: 60.0}, name='two'),
+        visible=True,
+    )
+    ovl = GraphOverlay(
+        canvas_ovl,
+        options={'overlays': {'blackbody': True, 'blackbody_temp': 5000}},
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        ovl.update(c1.spectrum, [c2], current_item=c1)
+        agg_ovl.draw()
+        assert ('curve', 'blackbody') in ovl._overlay_layer.keys()
+        assert [t.get_text() for t in ovl._legend.get_texts()] == ['one', 'two']
+    ovl.destroy()

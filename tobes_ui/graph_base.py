@@ -583,11 +583,13 @@ def build_display_option_spec(
 def build_overlays_option_spec(*, show_bands_toggle: bool = True) -> OptionSpec:
     """Build a shared OverlaysControl OptionSpec with scoped managed_keys."""
     kwargs: dict[str, bool] = {}
-    managed = {'photopic', 'scotopic', 'melanopic'}
+    managed = {'photopic', 'scotopic', 'melanopic', 'blackbody', 'blackbody_temp'}
     default = {
         'photopic': False,
         'scotopic': False,
         'melanopic': False,
+        'blackbody': False,
+        'blackbody_temp': OverlaysControl.DEFAULT_BLACKBODY_TEMP,
     }
     if show_bands_toggle:
         managed.add('spectrum_bands')
@@ -827,6 +829,7 @@ class XYGraph(Graph, ABC):
     def _apply_x_limit(self):
         """Apply current X limits to the matplotlib axis and refresh hover cursor."""
         self._axis.set_xlim(*self._xlim)
+        self._sync_reference_overlays()
         self._refresh_cursor()
 
     def _apply_y_limit(self):
@@ -852,6 +855,13 @@ class XYGraph(Graph, ABC):
     def _sync_reference_overlays(self) -> bool:
         """Synchronize artist-managed reference spectrum/photosensitivity overlays."""
         opts = self._options.get('overlays', {})
+        raw_temp = opts.get('blackbody_temp', OverlaysControl.DEFAULT_BLACKBODY_TEMP)
+        try:
+            blackbody_temp = float(raw_temp)
+        except (TypeError, ValueError):
+            blackbody_temp = float(OverlaysControl.DEFAULT_BLACKBODY_TEMP)
+        if not math.isfinite(blackbody_temp) or blackbody_temp <= 0.0:
+            blackbody_temp = float(OverlaysControl.DEFAULT_BLACKBODY_TEMP)
         return self._overlay_layer.sync(
             spectrum_bands=(
                 self.SUPPORTS_SPECTRUM_BANDS and bool(opts.get('spectrum_bands'))
@@ -859,6 +869,9 @@ class XYGraph(Graph, ABC):
             photopic=bool(opts.get('photopic')),
             scotopic=bool(opts.get('scotopic')),
             melanopic=bool(opts.get('melanopic')),
+            blackbody=bool(opts.get('blackbody')),
+            blackbody_temp=blackbody_temp,
+            xlim=self._xlim,
         )
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:

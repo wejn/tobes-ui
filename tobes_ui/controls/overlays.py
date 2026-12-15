@@ -1,21 +1,29 @@
 """Panel with reference spectrum bands and photosensitivity overlay toggles."""
 
+import math
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.controls.common import ControlPanel
+from tobes_ui.controls.common import ClampedSpinbox, ControlPanel
+from tobes_ui.reference_overlays import BLACKBODY_TEMP_LIMITS, DEFAULT_BLACKBODY_TEMP
 from tobes_ui.tooltip import ToolTip
 
 
 class OverlaysControl(ControlPanel):  # pylint: disable=too-many-ancestors
-    """Control for toggling visible spectrum color bands and observer curves."""
+    """Control for toggling visible spectrum color bands, observer curves, and blackbody."""
 
-    OVERLAY_KEYS = ('spectrum_bands', 'photopic', 'scotopic', 'melanopic')
+    DEFAULT_BLACKBODY_TEMP = DEFAULT_BLACKBODY_TEMP
+    BLACKBODY_TEMP_LIMITS = BLACKBODY_TEMP_LIMITS
+    BLACKBODY_TEMP_INCREMENT = 100
+
+    OVERLAY_KEYS = ('spectrum_bands', 'photopic', 'scotopic', 'melanopic', 'blackbody')
     DEFAULT_DATA = {
         'spectrum_bands': False,
         'photopic': False,
         'scotopic': False,
         'melanopic': False,
+        'blackbody': False,
+        'blackbody_temp': DEFAULT_BLACKBODY_TEMP,
     }
 
     _SPECS = (
@@ -29,8 +37,20 @@ class OverlaysControl(ControlPanel):  # pylint: disable=too-many-ancestors
         self._suppress_on_change = True
         self._show_bands = bool(kwargs.pop('show_bands_toggle', True))
         self._vars: dict[str, tk.BooleanVar] = {}
+        self._blackbody_temp_spinbox = None
         kwargs.setdefault('text', 'Overlays')
         super().__init__(parent, **kwargs)
+
+    @classmethod
+    def _parse_blackbody_temp(cls, raw_temp) -> int:
+        try:
+            fval = float(raw_temp)
+        except (TypeError, ValueError):
+            return cls.DEFAULT_BLACKBODY_TEMP
+        if not math.isfinite(fval):
+            return cls.DEFAULT_BLACKBODY_TEMP
+        lo, hi = cls.BLACKBODY_TEMP_LIMITS
+        return max(lo, min(hi, int(round(fval))))
 
     def _setup_gui(self):
         """Setup overlay toggle checkboxes in a compact 2-column grid."""
@@ -48,6 +68,45 @@ class OverlaysControl(ControlPanel):  # pylint: disable=too-many-ancestors
             row, col = divmod(idx, 2)
             cbox.grid(row=row, column=col, sticky='w', padx=5, pady=2)
 
+        bb_row = (len(specs) + 1) // 2
+        bb_frame = ttk.Frame(self)
+        bb_frame.grid(row=bb_row, column=0, columnspan=2, sticky='w', padx=5, pady=2)
+
+        bb_var = tk.BooleanVar(value=bool(self._data.get('blackbody', False)))
+        self._vars['blackbody'] = bb_var
+        bb_cbox = ttk.Checkbutton(
+            bb_frame, text='Blackbody at', variable=bb_var, command=self._on_mode_change
+        )
+        bb_cbox.grid(row=0, column=0, sticky='w')
+        ToolTip(bb_cbox, 'Overlay normalized Planckian blackbody radiator curve')
+
+        initial_temp = self._parse_blackbody_temp(
+            self._data.get('blackbody_temp', self.DEFAULT_BLACKBODY_TEMP)
+        )
+        self._blackbody_temp_spinbox = ClampedSpinbox(
+            bb_frame,
+            min_val=self.BLACKBODY_TEMP_LIMITS[0],
+            max_val=self.BLACKBODY_TEMP_LIMITS[1],
+            allow_float=False,
+            width=5,
+            increment=self.BLACKBODY_TEMP_INCREMENT,
+            initial=initial_temp,
+            on_change=self._change_cb,
+        )
+        self._blackbody_temp_spinbox.grid(row=0, column=1, sticky='w')
+        ToolTip(
+            self._blackbody_temp_spinbox,
+            'Blackbody temperature in Kelvin (500..50000 K)',
+        )
+        ttk.Label(bb_frame, text='K').grid(row=0, column=2, sticky='w', padx=(2, 0))
+
+    def _update_enabled_state(self):
+        enabled = bool(self._vars['blackbody'].get())
+        self._blackbody_temp_spinbox.disabled = not enabled
+        self._set_widgets_enabled((self._blackbody_temp_spinbox,), enabled)
+
     def _build_data(self):
         """Read current toggle values into a state dict."""
-        return {key: var.get() for key, var in self._vars.items()}
+        data = {key: var.get() for key, var in self._vars.items()}
+        data['blackbody_temp'] = self._blackbody_temp_spinbox.get()
+        return data
