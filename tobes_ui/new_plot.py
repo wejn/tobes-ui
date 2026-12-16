@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Plot GUI presenter/controller coordinating acquisition, state, graphs, and PlotView."""
 
+from dataclasses import replace
 from datetime import datetime
 import sys
 import tkinter as tk
@@ -10,11 +11,7 @@ from typing import Literal
 import matplotlib
 
 from tobes_ui.app_options_dialog import show_app_options_dialog
-from tobes_ui.app_settings import (
-    AppSettings,
-    AppSettingsStore,
-    DEFAULT_FILE_TEMPLATE,
-)
+from tobes_ui.app_settings import AppSettings, AppSettingsStore
 from tobes_ui.common import Timer
 from tobes_ui.common_gui import (
     AcquisitionCallbacks,
@@ -93,21 +90,10 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._settings_store = (
             AppSettingsStore() if settings_store is None else settings_store
         )
-        loaded = self._settings_store.load()
-        self._settings = AppSettings(
-            history_size=loaded.history_size if history_size is None else history_size,
-            file_template=(
-                loaded.file_template if file_template is None else file_template
-            ),
-            export_dpi=loaded.export_dpi,
-            auto_capture=loaded.auto_capture,
-            confirm_unsaved=loaded.confirm_unsaved,
-            skip_save_dialog=loaded.skip_save_dialog,
-            export_size_mode=loaded.export_size_mode,
-            export_width=loaded.export_width,
-            export_height=loaded.export_height,
-            rainbow_mode=loaded.rainbow_mode,
-            rainbow_image_path=loaded.rainbow_image_path,
+        self._settings = self._apply_cli_overrides(
+            self._settings_store.load(),
+            history_size=history_size,
+            file_template=file_template,
         )
         self._state = PlotState(
             history_size=self._settings.history_size,
@@ -121,15 +107,8 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             'xlim': self._xlim,
             'ylim': self._ylim,
         }
-        self._file_template = self._settings.file_template
-        self._io = SpectrumIO(
-            file_template=self._file_template,
-            dpi=self._settings.export_dpi,
-            skip_save_dialog=self._settings.skip_save_dialog,
-            export_size_mode=self._settings.export_size_mode,
-            export_width=self._settings.export_width,
-            export_height=self._settings.export_height,
-        )
+        self._io = SpectrumIO()
+        self._sync_io_from_settings()
         self._pending_motion_event = None
         self._motion_after_id = None
 
@@ -213,24 +192,30 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
     def _update_status(self, message: str):
         self._view.set_status(message)
 
+    @staticmethod
+    def _apply_cli_overrides(
+        loaded: AppSettings,
+        *,
+        history_size: int | None,
+        file_template: str | None,
+    ) -> AppSettings:
+        overrides: dict[str, object] = {}
+        if history_size is not None:
+            overrides['history_size'] = history_size
+        if file_template is not None:
+            overrides['file_template'] = file_template
+        return replace(loaded, **overrides) if overrides else loaded
+
+    def _sync_io_from_settings(self) -> None:
+        self._io.file_template = self._settings.file_template
+        self._io.dpi = self._settings.export_dpi
+        self._io.skip_save_dialog = self._settings.skip_save_dialog
+        self._io.export_size_mode = self._settings.export_size_mode
+        self._io.export_width = self._settings.export_width
+        self._io.export_height = self._settings.export_height
+
     def _current_app_settings(self) -> AppSettings:
-        return AppSettings(
-            history_size=self._state.history_size,
-            file_template=(
-                self._file_template
-                if self._file_template is not None
-                else DEFAULT_FILE_TEMPLATE
-            ),
-            export_dpi=self._io.dpi,
-            auto_capture=self._state.auto_capture,
-            confirm_unsaved=self._settings.confirm_unsaved,
-            skip_save_dialog=self._io.skip_save_dialog,
-            export_size_mode=self._io.export_size_mode,
-            export_width=self._io.export_width,
-            export_height=self._io.export_height,
-            rainbow_mode=self._settings.rainbow_mode,
-            rainbow_image_path=self._settings.rainbow_image_path,
-        )
+        return self._settings
 
     def apply_app_settings(
         self, settings: AppSettings, *, persist: bool = True
@@ -240,15 +225,9 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             delta = self._state.set_history_size(settings.history_size)
             self._apply_state_change(delta, 'history size')
 
-        self._file_template = settings.file_template
-        self._io.file_template = settings.file_template
-        self._io.dpi = settings.export_dpi
-        self._io.skip_save_dialog = settings.skip_save_dialog
-        self._io.export_size_mode = settings.export_size_mode
-        self._io.export_width = settings.export_width
-        self._io.export_height = settings.export_height
-        self.action_auto_capture_into_history(settings.auto_capture)
         self._settings = settings
+        self._sync_io_from_settings()
+        self.action_auto_capture_into_history(settings.auto_capture)
 
         if (
             self._graph is not None
@@ -628,8 +607,10 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
 
     def action_auto_capture_into_history(self, capture):
         """Automatically capture newly acquired spectra into history."""
-        self._state.auto_capture = capture
-        self._view.set_auto_capture_state(capture)
+        enabled = bool(capture)
+        self._state.auto_capture = enabled
+        self._settings = replace(self._settings, auto_capture=enabled)
+        self._view.set_auto_capture_state(enabled)
 
     def action_show_history_panel(self, show):
         """Show/hide history panel."""

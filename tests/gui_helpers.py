@@ -169,11 +169,14 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,too-many-local
     gui._settings_store = (
         _MemorySettingsStore() if settings_store is None else settings_store
     )
-    gui._settings = AppSettings(
-        history_size=history_size,
-        auto_capture=auto_capture,
-        confirm_unsaved=confirm_unsaved,
-    )
+    app_settings_kwargs = {
+        'history_size': history_size,
+        'auto_capture': auto_capture,
+        'confirm_unsaved': confirm_unsaved,
+    }
+    if file_template is not None:
+        app_settings_kwargs['file_template'] = file_template
+    gui._settings = AppSettings(**app_settings_kwargs)
     gui._state = PlotState(history_size=history_size, auto_capture=auto_capture)
     gui._graph_type = graph_type
     gui._graph = graph
@@ -183,8 +186,11 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,too-many-local
         'xlim': gui._xlim,
         'ylim': gui._ylim,
     }
-    gui._file_template = file_template
-    gui._io = SpectrumIO(file_template=file_template) if io is None else io
+    if io is None:
+        gui._io = SpectrumIO()
+        gui._sync_io_from_settings()
+    else:
+        gui._io = io
     gui._pending_motion_event = None
     gui._motion_after_id = None
     gui._view = PlotView.headless(

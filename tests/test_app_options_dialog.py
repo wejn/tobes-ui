@@ -257,7 +257,8 @@ def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, 
     assert gui._state.history_size == 2
     assert len(gui._state.history) == 2
     assert ht.deleted == [oldest_uid, second_uid]
-    assert gui._file_template == '{name}-{graph_type}'
+    assert not hasattr(gui, '_file_template')
+    assert gui._settings.file_template == '{name}-{graph_type}'
     assert gui._io.file_template == '{name}-{graph_type}'
     assert gui._io.dpi == 450
     assert gui._io.skip_save_dialog is True
@@ -267,6 +268,12 @@ def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, 
     assert gui._state.auto_capture is False
     assert auto_btn.states[-1] is False and snap_btn.disabled is False
     assert store.load() == updated
+
+    # Toggling auto-capture updates _current_app_settings() without field drift
+    gui.action_auto_capture_into_history(True)
+    assert gui._current_app_settings().auto_capture is True
+    assert gui._current_app_settings().export_dpi == 450
+    assert gui._current_app_settings().skip_save_dialog is True
 
 
 def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, tmp_path):
@@ -313,9 +320,10 @@ def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, t
     try:
         assert gui._state.history_size == 12
         assert gui._state.auto_capture is False
-        assert gui._file_template == '{name}-{timestamp}'
+        assert gui._settings.file_template == '{name}-{timestamp}'
         assert gui._io.file_template == '{name}-{timestamp}'
         assert gui._io.dpi == 150
+        assert gui._current_app_settings() == persisted
     finally:
         gui._on_close()
 
@@ -333,7 +341,8 @@ def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, t
     )
     try:
         assert gui_override._state.history_size == 33
-        assert gui_override._file_template == 'cli-{name}'
+        assert gui_override._settings.file_template == 'cli-{name}'
+        assert gui_override._io.file_template == 'cli-{name}'
         assert gui_override._io.dpi == 150
 
         # Failing store.save() still applies in-memory settings cleanly

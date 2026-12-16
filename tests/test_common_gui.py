@@ -252,7 +252,7 @@ def test_plot_gui_initializes_state_before_ui_and_handles_disabled_with_spectrom
     def fake_build(self, _config):
         observed_in_build['has_state'] = hasattr(gui_holder['self'], '_state')
         observed_in_build['has_store'] = hasattr(gui_holder['self'], '_graph_options_store')
-        observed_in_build['file_template'] = gui_holder['self']._file_template
+        observed_in_build['file_template'] = gui_holder['self']._settings.file_template
         observed_in_build['refresh_type'] = gui_holder['self'].refresh_type
         observed_in_build['worker'] = gui_holder['self']._acquisition.worker_thread
         self.plot_area.plot_canvas = SimpleNamespace()
