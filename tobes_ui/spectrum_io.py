@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 import json
 from pathlib import Path
+import re
 from tkinter import filedialog
 from typing import Any
 
@@ -12,6 +13,83 @@ from tobes_ui.loader import Loader
 from tobes_ui.logger import LOGGER
 from tobes_ui.spectrometer import Spectrum
 from tobes_ui.types import format_typed_target, split_typed_name
+
+TIMESTAMP_HUMAN_FORMAT = '%Y-%m-%d_%H-%M-%S'
+_INVALID_FILENAME_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_WINDOWS_RESERVED_NAMES = frozenset({
+    'CON',
+    'PRN',
+    'AUX',
+    'NUL',
+    *(f'COM{idx}' for idx in range(1, 10)),
+    *(f'LPT{idx}' for idx in range(1, 10)),
+})
+
+
+def sanitize_filename_component(value: str, *, replacement: str = '_') -> str:
+    """Sanitize a single interpolated placeholder so it cannot introduce bad chars or paths."""
+    cleaned = _INVALID_FILENAME_CHARS_RE.sub(replacement, value).rstrip('. ')
+    if not cleaned or cleaned in ('.', '..'):
+        return ''
+    return cleaned
+
+
+def _sanitize_segment(segment: str, *, fallback: str, is_filename: bool) -> str:
+    cleaned = _INVALID_FILENAME_CHARS_RE.sub('_', segment)
+    if not is_filename:
+        stripped = cleaned.rstrip('. ')
+        if not stripped:
+            return fallback
+        if stripped.split('.', 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
+            return f'_{stripped}'
+        return stripped
+
+    dot_pos = cleaned.rfind('.')
+    if dot_pos > 0:
+        stem, ext = cleaned[:dot_pos], cleaned[dot_pos:]
+    else:
+        stem, ext = cleaned, ''
+
+    stem = stem.rstrip('. ')
+    if not stem:
+        stem = fallback
+    if stem.split('.', 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
+        stem = f'_{stem}'
+
+    if ext:
+        ext_body = ext[1:].rstrip('. ')
+        ext = f'.{ext_body}' if ext_body else ''
+    return f'{stem}{ext}'
+
+
+def sanitize_output_path(rendered: str, *, fallback_stem: str = 'spectrum') -> Path:
+    """Sanitize path segments so template output stays valid on POSIX and Windows."""
+    raw_path = Path(rendered)
+    parts = raw_path.parts
+    if not parts:
+        return Path(fallback_stem)
+
+    anchor = raw_path.anchor
+    head_idx = 1 if anchor else 0
+    sanitized_parts: list[str] = []
+    for idx in range(head_idx, len(parts)):
+        part = parts[idx]
+        is_last = idx == len(parts) - 1
+        if not is_last and part in ('.', '..'):
+            sanitized_parts.append(part)
+        else:
+            sanitized_parts.append(
+                _sanitize_segment(
+                    part,
+                    fallback=fallback_stem if is_last else '_',
+                    is_filename=is_last,
+                )
+            )
+
+    if anchor:
+        return Path(anchor).joinpath(*sanitized_parts) if sanitized_parts else Path(anchor)
+    return Path(*sanitized_parts) if sanitized_parts else Path(fallback_stem)
+
 
 OPEN_FILETYPES = [
     ('JSON files', '*.json'),
@@ -75,7 +153,7 @@ class SpectrumIO:
         with_graph_type: bool = True,
         now: datetime | None = None,
     ) -> Path:
-        """Resolve an output ``Path`` from ``file_template`` and spectrum metadata."""
+        """Resolve a platform-safe output ``Path`` from ``file_template`` and metadata."""
         current_time = datetime.now() if now is None else now
         spectrum = item.spectrum if item is not None else None
         snap_time = (
@@ -85,17 +163,28 @@ class SpectrumIO:
             filetype = '.' + filetype
 
         if self.file_template is None:
-            return Path(f'spectrum-{current_time.timestamp()}{filetype}')
+            return sanitize_output_path(f'spectrum-{current_time.timestamp()}{filetype}')
 
-        name = spectrum.name if spectrum is not None and spectrum.name is not None else 'spectrum'
+        raw_name = (
+            str(spectrum.name)
+            if spectrum is not None and spectrum.name is not None
+            else 'spectrum'
+        )
+        safe_name = sanitize_filename_component(raw_name) or 'spectrum'
+        safe_graph = (
+            f'-{sanitize_filename_component(str(graph_type))}'
+            if with_graph_type and graph_type is not None
+            else ''
+        )
         template_values = {
-            'name': name,
-            'graph_type': f'-{graph_type}' if with_graph_type else '',
+            'name': safe_name,
+            'graph_type': safe_graph,
             'timestamp': str(int(snap_time.timestamp())),
             'timestamp_full': str(snap_time.timestamp()),
-            'timestamp_human': str(snap_time),
+            'timestamp_human': snap_time.strftime(TIMESTAMP_HUMAN_FORMAT),
         }
-        return Path(self.file_template.format(**template_values) + filetype)
+        rendered = self.file_template.format(**template_values) + filetype
+        return sanitize_output_path(rendered)
 
     def load_files(self, paths: Iterable[str]) -> tuple[dict[str, Spectrum], str]:
         """Load spectrum files and return ``(loaded_dict, status_message)``."""

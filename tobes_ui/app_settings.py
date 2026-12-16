@@ -38,7 +38,7 @@ _SAMPLE_TEMPLATE_VALUES = {
     'graph_type': '-line',
     'timestamp': '0',
     'timestamp_full': '0.0',
-    'timestamp_human': '2026-01-01 00:00:00',
+    'timestamp_human': '2026-01-01_00-00-00',
 }
 
 

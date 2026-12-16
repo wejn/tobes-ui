@@ -39,8 +39,9 @@ def test_path_from_template_all_keys_and_leading_dot():
 
     p1 = io.path_from_template('png', item, graph_type=GraphType.LINE, with_graph_type=True)
     p2 = io.path_from_template('.png', item, graph_type=GraphType.LINE, with_graph_type=True)
+    human_ts = ts.strftime('%Y-%m-%d_%H-%M-%S')
     expected = Path(
-        f'/tmp/out/sun-{GraphType.LINE}-{int(ts.timestamp())}-{ts.timestamp()}-{ts}.png'
+        f'/tmp/out/sun-{GraphType.LINE}-{int(ts.timestamp())}-{ts.timestamp()}-{human_ts}.png'
     )
     assert p1 == expected
     assert p2 == expected
@@ -423,3 +424,46 @@ def test_save_items_supports_equals_separator_and_windows_formatting(
     assert prompts[-1]['initialdir'] == tmp_path
     assert saved == [(2, f'json={chosen_csv}')]
     assert status_csv == f'Saved as: json={chosen_csv}'
+
+
+def test_path_from_template_sanitizes_cross_platform_hazards():
+    from tobes_ui.spectrum_io import (  # pylint: disable=import-outside-toplevel
+        TIMESTAMP_HUMAN_FORMAT,
+        sanitize_filename_component,
+        sanitize_output_path,
+    )
+
+    ts = datetime(2026, 5, 10, 14, 30, 45, tzinfo=timezone.utc)
+
+    # 1. timestamp_human uses Windows/POSIX-safe punctuation
+    rendered_ts = SpectrumIO('{timestamp_human}').path_from_template(
+        'json',
+        CapturedSpectrum(spectrum=_make_spectrum(name='lamp', ts=ts)),
+        with_graph_type=False,
+    )
+    assert rendered_ts == Path(f'{ts.strftime(TIMESTAMP_HUMAN_FORMAT)}.json')
+    assert ':' not in str(rendered_ts)
+
+    # 2. Spectrum name cannot inject subdirectories, illegal chars, or trailing dots
+    nasty = _make_spectrum(name='../evil/lamp:1*2?<>|"foo\x01. .', ts=ts)
+    out = SpectrumIO('/tmp/out/{name}{graph_type}').path_from_template(
+        'png', CapturedSpectrum(spectrum=nasty), graph_type=GraphType.LINE
+    )
+    assert out == Path('/tmp/out/.._evil_lamp_1_2_____foo_-line.png')
+
+    # 3. Literal illegal chars, reserved Windows device names, and all-dots stems are neutralized
+    assert SpectrumIO('/tmp/dir:1/CON').path_from_template(
+        'json', CapturedSpectrum(spectrum=nasty), with_graph_type=False
+    ) == Path('/tmp/dir_1/_CON.json')
+    assert SpectrumIO('lpt9').path_from_template('png', None, with_graph_type=False) == Path(
+        '_lpt9.png'
+    )
+    assert SpectrumIO('...').path_from_template('json', None, with_graph_type=False) == Path(
+        'spectrum.json'
+    )
+    assert SpectrumIO('../rel/{name}').path_from_template(
+        'json', CapturedSpectrum(spectrum=_make_spectrum(name='nul', ts=ts))
+    ) == Path('../rel/_nul.json')
+
+    assert sanitize_filename_component('..') == ''
+    assert sanitize_output_path('COM1/aux. ..txt') == Path('_COM1/_aux.txt')
