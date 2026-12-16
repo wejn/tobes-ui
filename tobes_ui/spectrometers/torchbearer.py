@@ -147,6 +147,12 @@ def _build_message(message_type: MessageType, data: bytes = b"") -> bytes:
 
 def _decode_spectrum(encoded_spectrum, encoded_exponent, exposure_time, serial, ex_info):
     # pylint: disable=too-many-positional-arguments,too-many-arguments
+    # Hardware sends 0x0000 (decoding to 0 ^ 8848 = 8848) for zero-signal /
+    # uncalibrated (e.g. UNDER/OVER hunting) frames; originally pow(10, 8848)
+    # underflowed every sample to 0.0.
+    if encoded_exponent == 0:
+        return [0.0] * len(encoded_spectrum)
+
     exposure_time_bytes = struct.pack("<f", exposure_time)
     exposure_time_int = int.from_bytes(exposure_time_bytes, "little")
 

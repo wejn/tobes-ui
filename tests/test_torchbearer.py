@@ -39,7 +39,7 @@ try:
     from tobes_ui.spectrometers import torchbearer as tb
 except ImportError:                      # driver lying next to the tests
     import torchbearer as tb
-from tobes_ui.spectrometer import ExposureMode, CaptureError
+from tobes_ui.spectrometer import CaptureError, ExposureMode, ExposureStatus
 
 MT = tb.MessageType
 AUTO_FRAME_PERIOD_DEFAULT = tb.TorchBearerSpectrometer._AUTO_FRAME_PERIOD
@@ -391,6 +391,7 @@ class Streamer:
     def __init__(self, drv, on_frame=None):
         self.drv = drv
         self.frames = []     # (t, exposure_ms, status)
+        self.spectra = []    # (Spectrum, ok)
         self.keep = True
         self.error = None
         self.on_frame = on_frame
@@ -401,6 +402,7 @@ class Streamer:
     def _cb(self, spectrum, ok):
         with self._cond:
             self.frames.append((time.monotonic(), spectrum.time, spectrum.status))
+            self.spectra.append((spectrum, ok))
             self._cond.notify_all()
         if self.on_frame:
             self.on_frame(self, spectrum)
@@ -1205,6 +1207,51 @@ def test_bogus_exponent_frame_is_dropped_not_fatal(drv, dev):
     s.wait_frames(n + 3)                      # bad frame dropped, stream survives
     s.stop()
     assert s.error is None
+
+
+def test_zero_encoded_exponent_decodes_to_zeros():
+    """encoded_exponent=0 (0 ^ 8848) decodes to zeros across all status codes."""
+    n_points = 11
+    body = b"".join(struct.pack("<H", (i * 131 + 17) & 0xFFFF) for i in range(n_points))
+    for status in (0, 1, 2):
+        hdr = struct.pack("<BIHIQ", status, 12800, 0, 1234, 5678)
+        parsed = tb._parse_message(MT.GET_DATA, hdr + body)
+        assert parsed["exposure_status"] == tb.TBExposureStatus(status)
+        assert parsed["spectrum"] == [0.0] * n_points
+
+
+def test_zero_exponent_hunting_frames_delivered_without_stall(drv, dev, caplog):
+    """Auto-exposure UNDER hunting frames with encoded_exponent=0 stream without stalling."""
+    drv.property_set('exposure_mode', ExposureMode.AUTOMATIC)
+    statuses = deque([2, 2, 2, 0])
+
+    def send_hunting(status=None):
+        st = status if status is not None else (statuses.popleft() if statuses else 0)
+        dev.last_status = st
+        enc_exp = 0 if st != 0 else bswap(8848)
+        hdr = struct.pack("<BIHIQ", st, dev.exposure_us, enc_exp, 1234, 5678)
+        body = b"".join(struct.pack("<H", (i * 7 + 1) & 0xFFFF) for i in range(dev.n_points))
+        dev.send(dev.cmd_reg, hdr + body)
+
+    dev._frame = send_hunting
+    with caplog.at_level(logging.WARNING):
+        s = Streamer(drv)
+        s.wait_frames(4)
+        s.stop()
+
+    assert "dropping malformed data frame" not in caplog.text
+    assert s.error is None
+    assert dev.names().count("GET_DATA") == 1
+    assert len(s.spectra) >= 4
+    for sp, ok in s.spectra[:3]:
+        assert sp.status == ExposureStatus.UNDER
+        assert ok is False
+        assert sp.spd_raw == [0.0] * dev.n_points
+        assert len(sp.spd) == dev.n_points
+        assert all(v == 0.0 for v in sp.spd.values())
+    normal_sp, normal_ok = s.spectra[3]
+    assert normal_sp.status == ExposureStatus.NORMAL
+    assert normal_ok is True
 
 
 def test_malformed_frame_flood_triggers_stall(drv, dev, monkeypatch):
