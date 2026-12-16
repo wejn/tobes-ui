@@ -7,9 +7,7 @@ from dataclasses import replace
 from datetime import datetime
 import json
 from pathlib import Path
-import pprint
 import random
-import threading
 from typing import Callable
 
 from tobes_ui.common import AttrDict
@@ -64,35 +62,11 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
             max_fps=0.5,
             randomize_by=0.05,
         )
-        self._props.configure("exposure_time",
-                              min_value=exp_lim[0],
-                              max_value=exp_lim[1])
-        self._props.configure("auto_min_exposure_time",
-                              min_value=exp_lim[0],
-                              max_value=exp_lim[1])
-        self._props.configure("auto_max_exposure_time",
-                              min_value=exp_lim[0],
-                              max_value=exp_lim[1])
-
-        LOGGER.debug("Properties list: %s", self.properties_list())
-        LOGGER.debug("Properties: %s", self.properties())
-        LOGGER.debug("Constants: %s", self.constants())
-
-        self._integration_time_set = None  # See _set_integration_time()
-        self._stop_event = threading.Event()
-        self._props_lock = threading.RLock()
-
-    def constants(self):
-        """Return list of spectrometer-related constants with their values"""
-        return copy.deepcopy(self._consts)
-
-    def stop_stream(self):
-        """Interrupt an in-flight stream_data() sleep promptly."""
-        self._stop_event.set()
+        self._configure_exposure_limits(exp_lim)
 
     def cleanup(self):
         """Cleanup function to ensure proper shutdown"""
-        self._stop_event.set()
+        self.stop_stream()
 
     @property
     def device_id(self):
@@ -107,15 +81,10 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
     @property
     def basic_info(self) -> BasicInfo:
         """Get basic info about the device"""
-        with self._get_props_lock():
-            exp_mode = self._props.exposure_mode
-            exp_time = self._props.exposure_time
-        return BasicInfo(
-                device_type=self.__class__,
-                device_id=self.device_id,
-                wavelength_range=self.wavelength_range,
-                exposure_mode=exp_mode,
-                time=exp_time)
+        return self._build_basic_info(
+            device_id=self.device_id,
+            wavelength_range=self.wavelength_range,
+        )
 
     def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
         """Stream spectral data to the where_to callback, until told to stop"""
@@ -138,14 +107,8 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
                 meta=copy.deepcopy(self._data.meta),
             )
 
-            if where_to:
-                cont = where_to(spectrum, True)
-                LOGGER.debug("callback says: %s", "continue" if cont else "stop")
-                if not cont:
-                    break
-            else:
-                print('Data (no where_to):')
-                pprint.pprint(spectrum)
+            if not self._emit_spectrum(where_to, spectrum, usable=True):
+                break
 
             max_fps = self.property_get('max_fps')
             if max_fps <= 0:

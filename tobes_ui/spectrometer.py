@@ -3,10 +3,12 @@
 # pylint: disable=too-many-instance-attributes
 
 from abc import ABC, abstractmethod
+import copy
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 import json
+import pprint
 import threading
 from typing import Any, Callable
 
@@ -286,6 +288,7 @@ class Spectrometer(ABC):
     _spectrometer_types = {}
     _props: SpectrometerProperties
     _props_lock: Any = None
+    _stop_event: Any = None
     _LOCK_INIT = threading.Lock()
 
     def _get_props_lock(self) -> Any:
@@ -297,6 +300,53 @@ class Spectrometer(ABC):
                     lock = threading.RLock()
                     self._props_lock = lock
         return lock
+
+    def _configure_exposure_limits(self, exp_lim) -> None:
+        """Configure exposure bounds, log property state, and init stream/lock state."""
+        for prop_name in (
+            "exposure_time",
+            "auto_min_exposure_time",
+            "auto_max_exposure_time",
+        ):
+            self._props.configure(
+                prop_name,
+                min_value=exp_lim[0],
+                max_value=exp_lim[1],
+            )
+        LOGGER.debug("Properties list: %s", self.properties_list())
+        LOGGER.debug("Properties: %s", self.properties())
+        LOGGER.debug("Constants: %s", self.constants())
+
+        self._stop_event = threading.Event()
+        self._props_lock = threading.RLock()
+
+    def _build_basic_info(self, *, device_id, wavelength_range: range) -> BasicInfo:
+        """Build thread-safe BasicInfo snapshot from current exposure properties."""
+        with self._get_props_lock():
+            exp_mode = self._props.exposure_mode
+            exp_time = self._props.exposure_time
+        return BasicInfo(
+            device_type=self.__class__,
+            device_id=device_id,
+            wavelength_range=wavelength_range,
+            exposure_mode=exp_mode,
+            time=exp_time,
+        )
+
+    @staticmethod
+    def _emit_spectrum(
+        where_to: Callable[[Spectrum, bool], bool] | None,
+        spectrum: Spectrum,
+        usable: bool = True,
+    ) -> bool:
+        """Deliver captured spectrum to ``where_to`` or pprint when unset."""
+        if where_to:
+            cont = bool(where_to(spectrum, usable))
+            LOGGER.debug("callback says: %s", "continue" if cont else "stop")
+            return cont
+        print('Data (no where_to):')
+        pprint.pprint(spectrum)
+        return True
 
     @property
     @abstractmethod
@@ -312,6 +362,9 @@ class Spectrometer(ABC):
 
     def stop_stream(self):
         """Optional hook to interrupt an in-flight stream_data() from another thread."""
+        stop_event = getattr(self, '_stop_event', None)
+        if stop_event is not None:
+            stop_event.set()
 
     @abstractmethod
     def cleanup(self):
@@ -458,4 +511,7 @@ class Spectrometer(ABC):
         It is not expected that these are truly constants (they can change between calls),
         but they are not expected to be modified by the user -- the way properties are.
         """
+        consts = getattr(self, '_consts', None)
+        if consts is not None:
+            return copy.deepcopy(consts)
         return {}  # By default: no constants
