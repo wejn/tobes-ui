@@ -51,8 +51,12 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         show_legend_toggle=True,
     )
 
-    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
-        super().__init__(canvas, spectrum, additional_items, options=options)
+    def __init__(  # pylint: disable=too-many-arguments
+        self, canvas, spectrum=None, additional_items=None, options=None,
+        *, current_item=None, reference=None,
+    ):
+        super().__init__(canvas, spectrum, additional_items, options=options,
+                         current_item=current_item, reference=reference)
         self._line_pool = ArtistPool()
         self._color_allocator = ColorAllocator()
         self._plotted_series: dict[object, SpectrumSeries] = {}
@@ -66,7 +70,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._match_guide = self._axis.axvline(
             550.0, color='gray', linestyle=':', linewidth=1.0, alpha=0.6, zorder=1, visible=False
         )
-        self.update(spectrum, additional_items)
+        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
 
     @property
     def _show_legend(self) -> bool:

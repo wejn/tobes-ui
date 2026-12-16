@@ -74,13 +74,17 @@ class GraphLine(XYGraph):
         show_shadows_toggle=True,
     )
 
-    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
-        super().__init__(canvas, spectrum, additional_items, options=options)
+    def __init__(  # pylint: disable=too-many-arguments
+        self, canvas, spectrum=None, additional_items=None, options=None,
+        *, current_item=None, reference=None,
+    ):
+        super().__init__(canvas, spectrum, additional_items, options=options,
+                         current_item=current_item, reference=reference)
 
         self._line, = self._axis.plot([], [], 'b-', linewidth=1, zorder=5)
         self._shadow_pool = ArtistPool()
 
-        self.update(spectrum, additional_items)
+        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
 
     @property
     def _show_shadows(self) -> bool:
@@ -205,10 +209,13 @@ class GraphSpectrum(XYGraph):
         additional_items=None,
         options=None,
         *,
+        current_item=None,
+        reference=None,
         rainbow_mode: str = DEFAULT_RAINBOW_MODE,
         rainbow_image_path: str = '',
     ):
-        super().__init__(canvas, spectrum, additional_items, options=options)
+        super().__init__(canvas, spectrum, additional_items, options=options,
+                         current_item=current_item, reference=reference)
 
         self._range = None
         self._rainbow_mode = rainbow_mode
@@ -236,7 +243,7 @@ class GraphSpectrum(XYGraph):
 
         self._line, = self._axis.plot([], [], 'k-', linewidth=1)
 
-        self.update(spectrum, additional_items)
+        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
 
     def set_rainbow_source(self, mode: str, image_path: str = '') -> bool:
         """Update rainbow strip preset/image and refresh active image data if changed."""
@@ -341,8 +348,12 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
                     f"{cls.__name__} must define {name}"
                 )
 
-    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
-        super().__init__(canvas, spectrum, additional_items, options=options)
+    def __init__(  # pylint: disable=too-many-arguments
+        self, canvas, spectrum=None, additional_items=None, options=None,
+        *, current_item=None, reference=None,
+    ):
+        super().__init__(canvas, spectrum, additional_items, options=options,
+                         current_item=current_item, reference=reference)
 
         self._kwargs = {
                 'annotate_kwargs': {'annotate':False},
@@ -368,7 +379,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._xlim = self._axis.get_xlim()
         self._ylim = self._axis.get_ylim()
 
-        self.update(spectrum, additional_items)
+        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
 
     @property
     def _show_legend(self) -> bool:
@@ -628,8 +639,12 @@ class GraphTM3018(Graph):
     _TM30_MAX_CCT = 10000.0
     _TM30_MIN_RF = 50.0
 
-    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
-        super().__init__(canvas, spectrum, additional_items, options=options)
+    def __init__(  # pylint: disable=too-many-arguments
+        self, canvas, spectrum=None, additional_items=None, options=None,
+        *, current_item=None, reference=None,
+    ):
+        super().__init__(canvas, spectrum, additional_items, options=options,
+                         current_item=current_item, reference=reference)
 
         self._kwargs = {
                 'annotate_kwargs': {'annotate': False},
@@ -647,7 +662,7 @@ class GraphTM3018(Graph):
         self._placeholder_text = None
         self._tm30_cache = None
 
-        self.update(spectrum, additional_items)
+        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
 
     def _ensure_placeholder_text(self, text: str, color: str) -> None:
         if (

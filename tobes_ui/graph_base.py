@@ -399,8 +399,15 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
     OPTION_PANELS: tuple[OptionSpec, ...] = ()
     ZOOMABLE: bool = False
 
-    def __init__(  # pylint: disable=unused-argument
-        self, canvas, spectrum=None, additional_items=None, options=None
+    def __init__(  # pylint: disable=too-many-arguments,unused-argument
+        self,
+        canvas,
+        spectrum=None,
+        additional_items=None,
+        options=None,
+        *,
+        current_item=None,
+        reference=None,
     ):
         self._canvas = canvas
         self._fig = canvas.figure
@@ -663,8 +670,12 @@ class XYGraph(Graph, ABC):
             *extra_specs,
         )
 
-    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
-        super().__init__(canvas, spectrum, additional_items, options=options)
+    def __init__(  # pylint: disable=too-many-arguments
+        self, canvas, spectrum=None, additional_items=None, options=None,
+        *, current_item=None, reference=None,
+    ):
+        super().__init__(canvas, spectrum, additional_items, options=options,
+                         current_item=current_item, reference=reference)
         self._xlim = self.DEFAULT_XLIM
         self._ylim = self.DEFAULT_YLIM
         self._axis.set_xlabel('Wavelength $\\lambda$ (nm)')

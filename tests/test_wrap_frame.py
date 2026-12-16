@@ -596,3 +596,109 @@ def test_plot_gui_history_sash_caps_at_natural_width_when_under_half():
         assert history_frame.winfo_width() == history_frame.winfo_reqwidth()
     finally:
         gui.close()
+
+
+def test_collapsible_frame_simultaneous_panels_and_deterministic_order(monkeypatch):
+    monkeypatch.setattr(tk.Frame, '__init__', lambda _self, _parent, **_kw: None)
+
+    class _Panel:
+        def __init__(self, name):
+            self.name = name
+            self.pack_calls = []
+            self.forget_count = 0
+
+        def pack(self, **kw):
+            self.pack_calls.append(dict(kw))
+
+        def pack_forget(self):
+            self.forget_count += 1
+
+    cf = CollapsibleFrame(object(), orient='vertical')
+    cap, gopt, main, new_main = _Panel('cap'), _Panel('gopt'), _Panel('main'), _Panel('new_main')
+    cf.register_collapsible(cap)
+    cf.register_collapsible(gopt)
+    cf.set_main(main)
+
+    # Opening lower panel first, then upper panel preserves [cap, gopt, main] order
+    assert cf.show_collapsible(gopt, True) is True
+    assert gopt.pack_calls[-1] == {'side': 'top', 'fill': 'x', 'before': main}
+    assert cf.show_collapsible(gopt, True) is False  # idempotent
+    assert cf.show_collapsible(cap, True) is True
+    assert cap.pack_calls[-1] == {'side': 'top', 'fill': 'x', 'before': gopt}
+    assert cf.is_collapsible_visible(cap) is True
+    assert cf.is_collapsible_visible(gopt) is True
+
+    idle_calls = []
+    cf.update_idletasks = lambda: idle_calls.append(True)
+    cf.update_collapsible_size(cap)
+    cf.update_collapsible_size(gopt)
+    assert idle_calls == [True, True]
+
+    # Hiding gopt leaves cap visible without forgetting cap
+    assert cf.show_collapsible(gopt, False) is True
+    assert cf.is_collapsible_visible(gopt) is False
+    assert cf.is_collapsible_visible(cap) is True
+    assert cap.forget_count == 0
+    assert cf.show_collapsible(gopt, False) is False
+
+    # Re-opening gopt packs before main (below cap)
+    assert cf.show_collapsible(gopt, True) is True
+    assert gopt.pack_calls[-1] == {'side': 'top', 'fill': 'x', 'before': main}
+
+    # Replacing main repacks both visible panels in order before new_main
+    cf.set_main(new_main)
+    assert cap.pack_calls[-1]['before'] is new_main
+    assert gopt.pack_calls[-1]['before'] is new_main
+
+
+def test_plot_gui_opens_capture_and_graph_options_simultaneously(tmp_path):
+    from tobes_ui.spectrometers.fake import FakeSpectrometer  # pylint: disable=import-outside-toplevel
+    import tobes_ui.loaders  # noqa: F401  # pylint: disable=import-outside-toplevel,unused-import
+    from tobes_ui.types import GraphType  # pylint: disable=import-outside-toplevel
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+
+    spec_file = tmp_path / 'sample.json'
+    spec_file.write_text(make_spectrum({400: 0.5, 550: 1.0, 700: 0.5}).to_json(), encoding='utf-8')
+    gui = PlotGUI(
+        root,
+        FakeSpectrometer(str(spec_file)),
+        refresh_type=RefreshType.NONE,
+        graph_type=GraphType.LINE,
+    )
+    try:
+        root.geometry('960x720')
+        cap_btn = gui._view.toolbar.capture_options_toggle_button
+        gopt_btn = gui._view.toolbar.graph_options_toggle_button
+        cap_frame = gui._view.capture.frame
+        gopt_frame = gui._view.plot_area.graph_options_frame
+        plot_frame = gui._view.plot_area.plot_frame
+
+        assert cap_btn is not None and gopt_btn is not None
+
+        # Open graph options first, then capture options: both stay open & capture stacks on top
+        gopt_btn.toggle()
+        cap_btn.toggle()
+        root.update()
+        root.update_idletasks()
+
+        assert bool(cap_btn._var.get()) is True
+        assert bool(gopt_btn._var.get()) is True
+        assert cap_frame.winfo_manager() == 'pack'
+        assert gopt_frame.winfo_manager() == 'pack'
+        assert cap_frame.winfo_ismapped()
+        assert gopt_frame.winfo_ismapped()
+        assert cap_frame.winfo_y() < gopt_frame.winfo_y() < plot_frame.winfo_y()
+
+        # Closing capture options leaves graph options intact
+        cap_btn.toggle()
+        root.update()
+        assert bool(cap_btn._var.get()) is False
+        assert cap_frame.winfo_manager() == ''
+        assert gopt_frame.winfo_manager() == 'pack'
+        assert bool(gopt_btn._var.get()) is True
+    finally:
+        gui.close()

@@ -1094,3 +1094,86 @@ def test_confirm_unsaved_guards_clear_all_and_quit_when_enabled(monkeypatch):
     gui2.action_quit()
     assert not prompts
     assert gui2._root.destroy_calls == 1
+
+
+def _make_probe_graph_map(update_calls, redraw_calls):
+    from tobes_ui.graphs import GraphSpectrum  # pylint: disable=import-outside-toplevel
+
+    class _ProbeLine(GraphLine):
+        def update(self, spectrum, additional_items=None, *, current_item=None, reference=None):
+            update_calls.append(('line', spectrum, current_item, reference))
+            super().update(
+                spectrum, additional_items, current_item=current_item, reference=reference
+            )
+
+        def redraw(self):
+            redraw_calls.append('line')
+            super().redraw()
+
+    class _ProbeSpectrum(GraphSpectrum):
+        def update(self, spectrum, additional_items=None, *, current_item=None, reference=None):
+            update_calls.append(('spectrum', spectrum, current_item, reference))
+            super().update(
+                spectrum, additional_items, current_item=current_item, reference=reference
+            )
+
+        def redraw(self):
+            redraw_calls.append('spectrum')
+            super().redraw()
+
+    return {GraphType.LINE: _ProbeLine, GraphType.SPECTRUM: _ProbeSpectrum}
+
+
+def test_plot_gui_startup_and_switch_render_once_without_churn(monkeypatch):
+    from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
+    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import RefreshType  # pylint: disable=import-outside-toplevel
+    from tests.gui_helpers import HeadlessRoot  # pylint: disable=import-outside-toplevel
+
+    spec = make_spectrum({400: 10.0, 550: 100.0, 700: 20.0}, name='Startup Sample')
+    root = HeadlessRoot()
+    view = PlotView.headless(
+        root,
+        plot_area=PlotAreaWidgets(plot_canvas=make_canvas()),
+        initial_title=PlotGUI.APP_TITLE,
+    )
+
+    label_calls = []
+    title_calls = []
+    update_calls = []
+    redraw_calls = []
+    monkeypatch.setattr(view, 'set_bottom_labels', lambda hist, s: label_calls.append((hist, s)))
+    monkeypatch.setattr(view, 'set_window_title', title_calls.append)
+    graph_map = _make_probe_graph_map(update_calls, redraw_calls)
+    monkeypatch.setattr('tobes_ui.new_plot.graph_class_for_type', graph_map.__getitem__)
+
+    gui = PlotGUI(
+        root,
+        spectrometer=None,
+        initial_data={'sample.json': spec},
+        graph_type=GraphType.LINE,
+        refresh_type=RefreshType.DISABLED,
+        view=view,
+    )
+    try:
+        assert len(update_calls) == 1
+        assert update_calls[0][0] == 'line'
+        assert update_calls[0][1] is spec
+        assert update_calls[0][2] is gui._state.current
+        assert redraw_calls == ['line']
+        assert len(label_calls) == 1
+        assert title_calls == [f'{spec.graph_title()} :: Line graph :: tobes-ui']
+
+        # Switching to Spectrum populates GraphSpectrum on construction with single render pass
+        gui.action_set_graph_type(GraphType.SPECTRUM)
+        assert len(update_calls) == 2
+        assert update_calls[1][0] == 'spectrum'
+        assert update_calls[1][1] is spec
+        assert redraw_calls == ['line', 'spectrum']
+        assert len(label_calls) == 2
+        assert title_calls == [
+            f'{spec.graph_title()} :: Line graph :: tobes-ui',
+            f'{spec.graph_title()} :: Spectrum :: tobes-ui',
+        ]
+    finally:
+        gui.close()

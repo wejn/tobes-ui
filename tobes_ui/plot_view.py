@@ -290,6 +290,8 @@ class PlotView:  # pylint: disable=too-many-public-methods
             plot_and_opt_frame, config.canvas_callbacks
         )
 
+        plot_and_opt_frame.register_collapsible(self.capture.frame)
+        plot_and_opt_frame.register_collapsible(self.plot_area.graph_options_frame)
         plot_and_opt_frame.set_main(self.plot_area.plot_frame)
         self.plot_area.plot_frame.update_idletasks()  # rightsizing.
         main_frame.set_main(plot_and_opt_frame)
@@ -652,32 +654,22 @@ class PlotView:  # pylint: disable=too-many-public-methods
             main_frame.set_collapsible(None)
 
     def show_capture_options_panel(self, show: bool) -> None:
-        """Show or hide the capture options panel."""
+        """Show or hide the capture options panel independently of graph options."""
         paned = self.plot_area.plot_and_opt_frame
         panel = self.capture.frame
         if paned is None or panel is None:
             LOGGER.debug("no plot+opt frame / capture options frame")
             return
-        if show:
-            paned.set_collapsible(panel)
-            if self.toolbar.graph_options_toggle_button is not None:
-                self.toolbar.graph_options_toggle_button.set_state(False)
-        else:
-            paned.set_collapsible(None)
+        paned.show_collapsible(panel, bool(show))
 
     def show_graph_options_panel(self, show: bool) -> None:
-        """Show or hide the graph options panel."""
+        """Show or hide the graph options panel independently of capture options."""
         paned = self.plot_area.plot_and_opt_frame
         panel = self.plot_area.graph_options_frame
         if paned is None or panel is None:
             LOGGER.debug("no plot+opt frame / graph options frame")
             return
-        if show:
-            paned.set_collapsible(panel)
-            if self.toolbar.capture_options_toggle_button is not None:
-                self.toolbar.capture_options_toggle_button.set_state(False)
-        else:
-            paned.set_collapsible(None)
+        paned.show_collapsible(panel, bool(show))
 
     def update_graph_options_height(self, _height: int = 0) -> None:
         """Update collapsible pane size when graph options height changes."""

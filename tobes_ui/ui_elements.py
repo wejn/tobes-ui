@@ -523,45 +523,86 @@ class CollapsiblePanedWindow(tk.PanedWindow):
 
 
 class CollapsibleFrame(tk.Frame):
-    """Frame with a collapsible panel and a main panel separated without a movable sash."""
+    """Frame stacking collapsible panels before a main panel without a movable sash."""
 
     def __init__(self, parent, orient="vertical"):
         super().__init__(parent)
         if orient not in ("horizontal", "vertical"):
             raise ValueError(f"Unsupported orient: {orient!r}")
         self._orient = orient
-        self._collapsible_panel = None
+        self._panels_order: list = []
+        self._visible_panels: list = []
         self._main_panel = None
 
-    def _pack_collapsible(self, panel):
+    def register_collapsible(self, panel) -> None:
+        """Register ``panel`` in stacking order without displaying it yet."""
+        if panel is not None and panel not in self._panels_order:
+            self._panels_order.append(panel)
+
+    def _pack_collapsible(self, panel, *, before=None) -> None:
         pack_opts = (
             {'side': 'top', 'fill': 'x'}
             if self._orient == 'vertical'
             else {'side': 'left', 'fill': 'y'}
         )
-        if self._main_panel is not None:
-            pack_opts['before'] = self._main_panel
+        if before is not None:
+            pack_opts['before'] = before
         panel.pack(**pack_opts)
 
+    def is_collapsible_visible(self, panel) -> bool:
+        """Return whether ``panel`` is currently visible inside this container."""
+        return panel in self._visible_panels
+
+    def show_collapsible(self, panel, visible: bool) -> bool:
+        """Show or hide ``panel`` while preserving stacking order of all other visible panels."""
+        if panel is None:
+            return False
+        if visible:
+            if panel in self._visible_panels:
+                return False
+            self.register_collapsible(panel)
+            self._visible_panels.append(panel)
+            self._visible_panels.sort(key=self._panels_order.index)
+            idx = self._visible_panels.index(panel)
+            before = (
+                self._visible_panels[idx + 1]
+                if idx + 1 < len(self._visible_panels)
+                else self._main_panel
+            )
+            self._pack_collapsible(panel, before=before)
+            return True
+        if panel not in self._visible_panels:
+            return False
+        panel.pack_forget()
+        self._visible_panels.remove(panel)
+        return True
+
     def set_collapsible(self, panel):
-        """Show ``panel`` in the collapsible slot, replacing or hiding the previous one."""
-        if panel == self._collapsible_panel:
-            return panel
-
-        if self._collapsible_panel is not None:
-            self._collapsible_panel.pack_forget()
-            self._collapsible_panel = None
-
+        """Show ``panel`` exclusively in the collapsible slot, hiding all other panels."""
         if not panel:
+            for existing in list(self._visible_panels):
+                existing.pack_forget()
+            self._visible_panels.clear()
             return panel
 
-        self._pack_collapsible(panel)
-        self._collapsible_panel = panel
+        if self._visible_panels == [panel]:
+            return panel
+
+        for existing in list(self._visible_panels):
+            if existing != panel:
+                existing.pack_forget()
+                self._visible_panels.remove(existing)
+
+        if panel not in self._visible_panels:
+            self.register_collapsible(panel)
+            self._visible_panels.append(panel)
+            self._visible_panels.sort(key=self._panels_order.index)
+            self._pack_collapsible(panel, before=self._main_panel)
         return panel
 
     def update_collapsible_size(self, panel):
-        """Refresh layout when the active collapsible panel changes requested size."""
-        if panel is None or panel != self._collapsible_panel:
+        """Refresh layout when any visible collapsible panel changes requested size."""
+        if panel is None or panel not in self._visible_panels:
             return
         try:
             self.update_idletasks()
@@ -581,8 +622,8 @@ class CollapsibleFrame(tk.Frame):
         )
         panel.pack(**pack_opts)
         self._main_panel = panel
-        if self._collapsible_panel is not None:
-            self._pack_collapsible(self._collapsible_panel)
+        for visible_panel in self._visible_panels:
+            self._pack_collapsible(visible_panel, before=self._main_panel)
         return panel
 
 

@@ -24,7 +24,7 @@ from tobes_ui.common_gui import (
     configure_window,
 )
 from tobes_ui.graph_options import GraphOptionsStore
-from tobes_ui.graphs import graph_class_for_type
+from tobes_ui.graphs import GraphSpectrum, graph_class_for_type
 from tobes_ui.history_treeview import HistoryCallbacks
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.plot_state import PlotState, StateChange
@@ -142,13 +142,13 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
 
         if initial_data:
             delta = self._state.add_loaded_many(initial_data.items())
-            self._apply_state_change(delta, 'initial data')
+            self._view.sync_history_delta(
+                delta, self._state.live_item, self._state.has_live
+            )
             LOGGER.debug("Initial data: %s", self._state.history)
 
         self._view.set_active_graph_type(graph_type)
         self.action_set_graph_type(graph_type)
-        self._update_bottom_labels()
-        self._update_window_title()
 
         self._view.set_refresh_state(effective_refresh == RefreshType.CONTINUOUS)
         self._acquisition.set_refresh_type(effective_refresh)
@@ -478,48 +478,45 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         descriptor = '-> live' if self._state.is_live_current else '-> cached'
         self._apply_state_change(delta, descriptor)
 
-    def _redraw_graph(self, descriptor='generic update'):
-        """Redraws graph (and history label), citing given descriptor."""
+    def _prepare_graph_inputs(self):
+        """Sync selection/visibility and return current spectrum inputs."""
         current_item = self._state.current
-
-        # Ensure visibility + selection
         if current_item is not None and not current_item.visible:
             current_item.visible = True
             self._view.update_history_item(current_item)
         self._view.select_history_item(current_item)
+        additional_items = (
+            self._state.additional_visible_items() if current_item is not None else []
+        )
+        spectrum = current_item.spectrum if current_item is not None else None
+        return current_item, spectrum, additional_items, self._state.reference
 
-        additional_items = self._state.additional_visible_items()
-
-        # Graph it
-        with Timer(f"Graph update ({descriptor})"):
-            if current_item is None:
-                self._graph.update(
-                    spectrum=None,
-                    additional_items=[],
-                    current_item=None,
-                    reference=self._state.reference,
-                )
-            else:
-                self._graph.update(
-                    spectrum=current_item.spectrum,
-                    additional_items=additional_items,
-                    current_item=current_item,
-                    reference=self._state.reference,
-                )
-
-        # Update label & window title
+    def _finalize_graph_render(self, descriptor: str) -> None:
+        """Sync labels, window title, zoom limits, and draw the populated graph."""
         self._update_bottom_labels()
         self._update_window_title()
 
-        # Sync zoom controller with graph's X axis limits
         if self._graph.zoomable:
             self._view.sync_zoom_limits(
                 self._graph.xlim, reset_zoom=self._view.zoom_showing_all()
             )
 
-        # Redraw it
         with Timer(f"Graph redraw ({descriptor})"):
             self._graph.redraw()
+
+    def _redraw_graph(self, descriptor='generic update'):
+        """Redraws graph (and history label), citing given descriptor."""
+        current_item, spectrum, additional_items, reference = self._prepare_graph_inputs()
+
+        with Timer(f"Graph update ({descriptor})"):
+            self._graph.update(
+                spectrum=spectrum,
+                additional_items=additional_items,
+                current_item=current_item,
+                reference=reference,
+            )
+
+        self._finalize_graph_render(descriptor)
 
     def _on_graph_option_change(self, key: str, value: dict):
         """Handle an option change emitted by GraphOptionsPanel."""
@@ -715,16 +712,29 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             self._graph_options.destroy()
             self._graph_options = None
 
-        # Set up new
+        # Set up new populated graph in one pass
         graph_cls = graph_class_for_type(value)
         initial_opts = self._graph_options_store.options_for(value, graph_cls.OPTION_PANELS)
-        self._graph = graph_cls(
-            canvas=self._view.plot_area.plot_canvas,
-            spectrum=None,
-            additional_items=None,
-            options=initial_opts,
+        current_item, spectrum, additional_items, reference = self._prepare_graph_inputs()
+        extra_kwargs = (
+            {
+                'rainbow_mode': self._settings.rainbow_mode,
+                'rainbow_image_path': self._settings.rainbow_image_path,
+            }
+            if issubclass(graph_cls, GraphSpectrum)
+            else {}
         )
-        if hasattr(self._graph, 'set_rainbow_source'):
+        with Timer("Graph init (type switch)"):
+            self._graph = graph_cls(
+                canvas=self._view.plot_area.plot_canvas,
+                spectrum=spectrum,
+                additional_items=additional_items,
+                options=initial_opts,
+                current_item=current_item,
+                reference=reference,
+                **extra_kwargs,
+            )
+        if not issubclass(graph_cls, GraphSpectrum) and hasattr(self._graph, 'set_rainbow_source'):
             self._graph.set_rainbow_source(
                 self._settings.rainbow_mode, self._settings.rainbow_image_path
             )
@@ -737,8 +747,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._graph_type = value
         self._view.set_zoom_disabled(not self._graph.zoomable)
 
-        self._redraw_graph('type switch')
-        self._update_window_title()
+        self._finalize_graph_render('type switch')
 
     def action_visibility_change(
         self, uids: list[int], mode: Literal['set', 'toggle', 'unset'] = 'toggle'
