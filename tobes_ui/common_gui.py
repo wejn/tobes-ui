@@ -50,8 +50,6 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
             initial_rt = refresh_type
         self._refresh_type = initial_rt
         self._refresh_cond = threading.Condition()
-        self._pending_properties: dict = {}
-        self._pending_reset_agg = False
         self._property_names: frozenset[str] | None = None
 
         self._spectrum_agg = SpectrumAggregator(1)
@@ -174,53 +172,19 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
         return self._property_names
 
     def _set_spectrometer_properties(self, updates: dict, *, reset_agg: bool = False):
-        """Queue spectrometer property updates to apply safely on the worker thread.
-
-        If the worker thread is not running (e.g. pre-start or headless unit tests),
-        updates are applied directly unless shutdown has begun.
-        """
+        """Apply spectrometer property updates directly via thread-safe spectrometer API."""
         if not updates or self._spectrometer is None or self._closed:
             return
 
-        with self._refresh_cond:
-            worker = self._worker_thread
-            if worker is not None and worker.is_alive():
-                self._pending_properties.update(updates)
-                if reset_agg:
-                    self._pending_reset_agg = True
-                self._refresh_cond.notify_all()
-                return
+        try:
+            self._spectrometer.properties_set_many(dict(updates))
+        except Exception as ex:  # pylint: disable=broad-exception-caught
+            LOGGER.debug("Failed to apply spectrometer properties %s", updates, exc_info=True)
+            self._update_status(f'Property update error: {ex}')
+            return
 
-        self._spectrometer.properties_set_many(dict(updates))
         if reset_agg:
             self._reset_spectrum_agg_sm()
-
-    def _apply_pending_properties(self):
-        """Pop and apply queued spectrometer property updates on the worker thread."""
-        with self._refresh_cond:
-            if not self._pending_properties and not self._pending_reset_agg:
-                return
-            pending = self._pending_properties
-            self._pending_properties = {}
-            reset_agg = self._pending_reset_agg
-            self._pending_reset_agg = False
-
-        spectrometer = self._spectrometer
-        if spectrometer is None:
-            return
-
-        try:
-            if pending:
-                spectrometer.properties_set_many(pending)
-        except Exception as ex:  # pylint: disable=broad-exception-caught
-            LOGGER.debug("Failed to apply spectrometer properties %s", pending, exc_info=True)
-            self._push_event(
-                lambda ex=ex: self._update_status(f'Property update error: {ex}')
-            )
-            return
-
-        if reset_agg:
-            self._push_event(self._reset_spectrum_agg_sm)
 
     def _pop_next_event(self, *, allow_spectrum: bool):
         with self._event_lock:
@@ -323,24 +287,12 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
         # WARNING: Does NOT run in main thread; do not run any Tkinter code here!
         while True:
             with self._refresh_cond:
-                while (
-                    self._refresh_type == RefreshType.NONE
-                    and not self._pending_properties
-                ):
+                while self._refresh_type == RefreshType.NONE:
                     self._refresh_cond.wait()
                 rt = self._refresh_type
 
             if rt == RefreshType.DISABLED:
                 return
-
-            self._apply_pending_properties()
-
-            with self._refresh_cond:
-                rt = self._refresh_type
-            if rt == RefreshType.DISABLED:
-                return
-            if rt == RefreshType.NONE:
-                continue
 
             # rt is ONESHOT or CONTINUOUS
             stop_notified = False
@@ -370,7 +322,6 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
                     return False
 
                 self._push_spectrum(value, usable)
-                self._apply_pending_properties()
                 with self._refresh_cond:
                     if self._refresh_type == RefreshType.NONE:
                         notify_stop()
@@ -420,8 +371,6 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
         self._update_status('Terminating capture...')
         with self._refresh_cond:
             self._refresh_type = RefreshType.DISABLED
-            self._pending_properties.clear()
-            self._pending_reset_agg = False
             self._refresh_cond.notify_all()
             worker = self._worker_thread
             self._worker_thread = None

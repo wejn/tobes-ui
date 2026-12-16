@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 import json
+import threading
 from typing import Any, Callable
 
 import colour
@@ -284,6 +285,18 @@ class Spectrometer(ABC):
     _registry = []
     _spectrometer_types = {}
     _props: SpectrometerProperties
+    _props_lock: Any = None
+    _LOCK_INIT = threading.Lock()
+
+    def _get_props_lock(self) -> Any:
+        lock = self._props_lock
+        if lock is None:
+            with self._LOCK_INIT:
+                lock = self._props_lock
+                if lock is None:
+                    lock = threading.RLock()
+                    self._props_lock = lock
+        return lock
 
     @property
     @abstractmethod
@@ -368,24 +381,32 @@ class Spectrometer(ABC):
         Subclasses using the default implementation must populate ``self._props``
         with a ``SpectrometerProperties`` instance.
         """
-        return self._props.properties()
+        with self._get_props_lock():
+            return self._props.properties()
 
     def property_has(self, name):
         """Inspect if it has property with given name."""
-        return self._props.has(name)
+        with self._get_props_lock():
+            return self._props.has(name)
 
     def property_get(self, name):
         """Get value of property with given name."""
-        return self._props.get(name)
+        with self._get_props_lock():
+            return self._props.get(name)
 
     def property_set(self, name, value):
         """Set property of given name to value."""
-        LOGGER.debug("%s -> %s", name, value)
-        self._props.set(name, value)
+        with self._get_props_lock():
+            LOGGER.debug("%s -> %s", name, value)
+            self._props.set(name, value)
 
     def properties(self):
         """Return list of properties with their values"""
-        return {item['name']: self.property_get(item['name']) for item in self.properties_list()}
+        with self._get_props_lock():
+            return {
+                item['name']: self._props.get(item['name'])
+                for item in self._props.properties()
+            }
 
     def property_info(self, name):
         """Return info about given property.
@@ -397,15 +418,24 @@ class Spectrometer(ABC):
                 None)
 
     def properties_set_many(self, props):
-        """Set many properties in a single call using name:value hash"""
-        for name, value in props.items():
-            self.property_set(name, value)
+        """Set many properties atomically in a single call using name:value hash"""
+        if not props:
+            return
+        with self._get_props_lock():
+            validated = {
+                name: self._props.validate(name, value)
+                for name, value in props.items()
+            }
+            for name, value in validated.items():
+                LOGGER.debug("%s -> %s", name, value)
+                self._props.set(name, value)
 
     def property_getdef(self, name, default):
         """Get value of property with given name, with a default if it doesn't exist."""
-        if self.property_has(name):
-            return self.property_get(name)
-        return default
+        with self._get_props_lock():
+            if self._props.has(name):
+                return self._props.get(name)
+            return default
 
     def constants(self):
         """Return list of spectrometer-related constants with their values. Optional.

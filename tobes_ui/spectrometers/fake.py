@@ -80,6 +80,7 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
 
         self._integration_time_set = None  # See _set_integration_time()
         self._stop_event = threading.Event()
+        self._props_lock = threading.RLock()
 
     def constants(self):
         """Return list of spectrometer-related constants with their values"""
@@ -106,18 +107,21 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
     @property
     def basic_info(self) -> BasicInfo:
         """Get basic info about the device"""
+        with self._get_props_lock():
+            exp_mode = self._props.exposure_mode
+            exp_time = self._props.exposure_time
         return BasicInfo(
                 device_type=self.__class__,
                 device_id=self.device_id,
                 wavelength_range=self.wavelength_range,
-                exposure_mode=self._props.exposure_mode,
-                time=self._props.exposure_time)
+                exposure_mode=exp_mode,
+                time=exp_time)
 
     def stream_data(self, where_to: Callable[[Spectrum, bool], bool]):
         """Stream spectral data to the where_to callback, until told to stop"""
         self._stop_event.clear()
         while not self._stop_event.is_set():
-            rp = max(0.0, min(1.0, self._props.randomize_by))
+            rp = max(0.0, min(1.0, self.property_get('randomize_by')))
             spectrum = replace(
                 self._data,
                 name=None,
@@ -143,7 +147,7 @@ class FakeSpectrometer(Spectrometer, registered_types = ['fake', 'fake-spectrome
                 print('Data (no where_to):')
                 pprint.pprint(spectrum)
 
-            max_fps = self._props.max_fps
+            max_fps = self.property_get('max_fps')
             if max_fps <= 0:
                 LOGGER.debug("freerun mode, overriding max_fps = 5")
                 max_fps = 5

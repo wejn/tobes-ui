@@ -168,6 +168,7 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
 
         self._integration_time_set = None  # See _set_integration_time()
         self._stop_event = threading.Event()
+        self._props_lock = threading.RLock()
 
     def constants(self):
         """Return list of spectrometer-related constants with their values"""
@@ -210,12 +211,15 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
         if not self._spectrometer:
             raise ValueError("Not active")
 
+        with self._get_props_lock():
+            exp_mode = self._props.exposure_mode
+            exp_time = self._props.exposure_time
         return BasicInfo(
                 device_type=self.__class__,
                 device_id=self.device_id,
                 wavelength_range=self.wavelength_range,
-                exposure_mode=self._props.exposure_mode,
-                time=self._props.exposure_time)
+                exposure_mode=exp_mode,
+                time=exp_time)
 
     def _set_integration_time(self, integration_time):
         """Set integration time and workaround OO's silliness if needed.
@@ -243,13 +247,21 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
             self._spectrometer.spectrum()  # throwaway read
         self._integration_time_set = integration_time
 
+    def _auto_hunting_cancelled(self) -> bool:
+        return (
+            self._stop_event.is_set()
+            or self.property_get('exposure_mode') != ExposureMode.AUTOMATIC
+        )
+
     def _spd_with_auto(self, init_time):
         """Get spectral distribution in auto exposure mode (within limits)"""
         hw_low, hw_high = self._spectrometer.integration_time_micros_limits
 
-        min_time = self._props.auto_min_exposure_time
-        max_time = self._props.auto_max_exposure_time
-        max_iterations = self._props.auto_max_iterations
+        with self._get_props_lock():
+            min_time = self._props.auto_min_exposure_time
+            max_time = self._props.auto_max_exposure_time
+            max_iterations = self._props.auto_max_iterations
+            max_threshold = self._props.auto_max_threshold
 
         # d'oh
         if min_time and max_time and min_time > max_time:
@@ -285,19 +297,19 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
             max_intensity = max(intensities[self._consts.first_pixel:])
             return [max_intensity, wls, intensities]
 
-        target_intensity = self._consts.max_intensity * self._props.auto_max_threshold
+        target_intensity = self._consts.max_intensity * max_threshold
         overexposed_threshold = self._consts.max_intensity * 0.98
 
         # Try at initial integration time
         init_max, wls, intensities = spectrum_at(init_time)
-        if init_max < overexposed_threshold:
+        if init_max < overexposed_threshold or self._auto_hunting_cancelled():
             LOGGER.debug("Initial %dµs is OK at %.3f%%",
                          int(init_time), 100*(init_max/self._consts.max_intensity))
             return int(init_time), wls, intensities
 
         # Try at minimum (no sense to continue if overexposed)
         min_max, wls, intensities = spectrum_at(min_time)
-        if min_max >= overexposed_threshold:
+        if min_max >= overexposed_threshold or self._auto_hunting_cancelled():
             LOGGER.debug("Min %dµs is over-exposed, abort", int(min_time))
             return int(min_time), wls, intensities
 
@@ -308,6 +320,8 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
         test_time = min_time
 
         for _ in range(max_iterations):
+            if self._auto_hunting_cancelled():
+                break
             test_time = (low * high) ** 0.5
             test_time = max(min_time, min(max_time, test_time))
 
@@ -330,7 +344,10 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
                 predicted_time = max(test_time, min(high, predicted_time))
 
                 # Only test if meaningfully different (it has some cost)
-                if abs(predicted_time - test_time) / test_time > 0.1:
+                if (
+                    not self._auto_hunting_cancelled()
+                    and abs(predicted_time - test_time) / test_time > 0.1
+                ):
                     test_time = predicted_time
                     LOGGER.debug("Testing prediction at %dµs", int(test_time))
 
@@ -368,18 +385,20 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
         self._stop_event.clear()
         try:
             while not self._stop_event.is_set():
-                mode = self._props.exposure_mode
+                with self._get_props_lock():
+                    mode = self._props.exposure_mode
+                    req_exp_time = self._props.exposure_time
                 LOGGER.debug("Getting spectrum...")
                 if mode == ExposureMode.AUTOMATIC:
-                    exp_time, wavelengths, intensities = self._spd_with_auto(
-                            self._props.exposure_time)
-                    if self._props.exposure_mode == ExposureMode.AUTOMATIC:  # if still in auto...
-                        # in auto mode, remember the exposure time
-                        self._props.exposure_time = exp_time
+                    exp_time, wavelengths, intensities = self._spd_with_auto(req_exp_time)
+                    with self._get_props_lock():
+                        if self._props.exposure_mode == ExposureMode.AUTOMATIC:
+                            # in auto mode, remember the exposure time
+                            self._props.exposure_time = exp_time
                 else:
-                    self._set_integration_time(self._props.exposure_time)
+                    exp_time = req_exp_time
+                    self._set_integration_time(exp_time)
                     wavelengths, intensities = self._spectrometer.spectrum()
-                    exp_time = self._props.exposure_time
 
                 # Not correcting DC directly in the call to `spectrum` in `spd_with_auto_exposure`
                 # for two reasons:
@@ -396,8 +415,13 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
                 dark_mean = np.mean(not_used_pixels[self._consts.dark_pixels])
                 LOGGER.debug('dark_mean(%d px): %.3f', len(self._consts.dark_pixels), dark_mean)
 
+                with self._get_props_lock():
+                    dark_corr = self._props.correct_dark_counts
+                    nl_corr = self._props.correct_nonlinearity
+                    props_snapshot = self.properties()
+
                 # Correcting dark counts and non-linearity
-                match (self._props.correct_dark_counts, self._props.correct_nonlinearity):
+                match (dark_corr, nl_corr):
                     case (False, False):
                         pass
                     case (True, False):
@@ -443,7 +467,7 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
                         y_axis="counts",
                         meta={
                             'constants': self.constants(),
-                            'properties': self.properties(),
+                            'properties': props_snapshot,
                             'capture': {
                                 'dark_mean': dark_mean,
                                 'not_used_pixels': list(not_used_pixels),
@@ -460,7 +484,7 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
                     print('Data (no where_to):')
                     pprint.pprint(spectrum)
 
-                max_fps = self._props.max_fps
+                max_fps = self.property_get('max_fps')
                 if max_fps > 0:
                     sleepy_time = max(0, 1/max_fps - exp_time/1000000)
                     LOGGER.debug("thanks to max fps %.3f, sleeping for %.3fs", max_fps, sleepy_time)

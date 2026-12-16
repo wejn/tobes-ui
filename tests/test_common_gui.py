@@ -441,72 +441,48 @@ def test_refresh_type_transitions_wake_worker_immediately_and_handle_capture_err
 # 3. Serialized spectrometer property writes and cached property reads
 # ---------------------------------------------------------------------------
 
-def test_property_updates_applied_on_worker_thread_when_idle():
+def test_property_updates_applied_directly_when_worker_idle():
     root = _FakeRoot()
     sm = _FakeSpectrometer()
     gui = _TestGUI(root, sm, auto_start=True)
+    caller_ident = threading.get_ident()
     try:
-        worker_ident = gui._worker_thread.ident
-        assert worker_ident != threading.get_ident()
-
         gui._set_spectrometer_properties({'exposure_time': 25000})
-        assert sm.set_many_event.wait(timeout=1.0)
-        assert sm.set_many_calls == [(worker_ident, {'exposure_time': 25000})]
+        assert sm.set_many_event.is_set()
+        assert sm.set_many_calls == [(caller_ident, {'exposure_time': 25000})]
         assert sm.property_get('exposure_time') == 25000
     finally:
         gui._on_close()
 
 
-def test_property_updates_coalesced_and_never_race_stream_data():
+def test_property_updates_do_not_block_on_slow_stream_data():
     root = _FakeRoot()
     in_hw_read = threading.Event()
     allow_frame_done = threading.Event()
-    raced_with_hw = []
-    hw_active = {'value': False}
-
-    class _RaceDetectingSM(_FakeSpectrometer):
-        def properties_set_many(self, updates):
-            if hw_active['value']:
-                raced_with_hw.append(dict(updates))
-            super().properties_set_many(updates)
+    caller_ident = threading.get_ident()
 
     def stream_fn(where_to):
         spec1 = make_spectrum({500: 100.0}, name='f1')
-        spec2 = make_spectrum({500: 200.0}, name='f2')
-
-        # Frame 1: simulate blocking hardware read while main thread queues updates
-        hw_active['value'] = True
         in_hw_read.set()
         allow_frame_done.wait(timeout=2.0)
-        hw_active['value'] = False
+        where_to(spec1, True)
 
-        if not where_to(spec1, True):
-            return
-        # Frame 2: stop after applying properties between frames
-        where_to(spec2, True)
-
-    sm = _RaceDetectingSM(stream_fn=stream_fn)
+    sm = _FakeSpectrometer(stream_fn=stream_fn)
     gui = _TestGUI(root, sm, auto_start=True)
     try:
-        worker_ident = gui._worker_thread.ident
         gui._set_refresh_type(RefreshType.CONTINUOUS)
         assert in_hw_read.wait(timeout=1.0)
 
-        # Queue multiple updates from main thread while hardware read is active
+        # Direct thread-safe update takes effect immediately even mid-frame without waiting
         gui._set_spectrometer_properties({'exposure_time': 10000, 'max_fps': 5.0})
         gui._set_spectrometer_properties({'exposure_time': 42000})
 
-        # Must NOT have called properties_set_many while stream_data read is in flight
-        assert not sm.set_many_calls
-        assert not raced_with_hw
-
-        # Let frame 1 finish; handle_spectrum applies coalesced updates before frame 2
-        allow_frame_done.set()
-        assert sm.set_many_event.wait(timeout=1.0)
-        assert not raced_with_hw
         assert sm.set_many_calls == [
-            (worker_ident, {'exposure_time': 42000, 'max_fps': 5.0})
+            (caller_ident, {'exposure_time': 10000, 'max_fps': 5.0}),
+            (caller_ident, {'exposure_time': 42000}),
         ]
+        assert sm.property_get('exposure_time') == 42000
+        assert sm.property_get('max_fps') == 5.0
     finally:
         allow_frame_done.set()
         gui._on_close()
@@ -541,15 +517,12 @@ def test_apply_controls_use_cached_properties_without_querying_spectrometer():
         )
 
         gui._apply_integration_ctrl({'mode': 'auto', 'min': 2, 'max': 100})
-        assert sm.set_many_event.wait(timeout=1.0)
-        gui._process_event_queue()
         assert sm.properties_calls == 1  # No extra properties() calls during worker lifetime
         assert sm.property_get('auto_min_exposure_time') == 2000
         assert sm.property_get('auto_max_exposure_time') == 100000
         assert sm.property_get('exposure_mode') == ExposureMode.AUTOMATIC
 
         # Also test PlotGUI._apply_capture_ctrl cached diffing (dark counts clears agg/sm)
-        sm.set_many_event.clear()
         cleared = []
         gui._spectrum_agg_sm = SimpleNamespace(clear=lambda: cleared.append(True))
 
@@ -563,25 +536,16 @@ def test_apply_controls_use_cached_properties_without_querying_spectrometer():
                 'unknown_prop': 123,
             },
         )
-        assert sm.set_many_event.wait(timeout=1.0)
-        gui._process_event_queue()
         assert not cleared
         assert sm.properties_calls == 1
         assert 'unknown_prop' not in sm._props
 
-        # Toggling correct_dark_counts False -> True defers agg/sm reset until worker applies it
-        sm.set_many_event.clear()
+        # Toggling correct_dark_counts False -> True resets agg/sm right after apply succeeds
         PlotGUI._apply_capture_ctrl(gui, {'correct_dark_counts': True})
-        assert sm.set_many_event.wait(timeout=1.0)
-        assert not cleared  # Not cleared before event queue runs on main thread
-        gui._process_event_queue()
         assert len(cleared) == 1
 
         # Re-applying correct_dark_counts=True sees updated cache -> does NOT clear again
-        sm.set_many_event.clear()
         PlotGUI._apply_capture_ctrl(gui, {'correct_dark_counts': True})
-        assert sm.set_many_event.wait(timeout=1.0)
-        gui._process_event_queue()
         assert len(cleared) == 1
         assert sm.properties_calls == 1
     finally:
@@ -595,9 +559,6 @@ def test_property_update_error_keeps_worker_alive_and_reports_status():
     gui = _TestGUI(root, sm, auto_start=True)
     try:
         gui._set_spectrometer_properties({'exposure_time': 99999999})
-        assert sm.set_many_event.wait(timeout=1.0)
-        assert _wait_for(lambda: bool(gui._events))
-        gui._process_event_queue()
         assert any('Property update error: out of range' in msg for msg in gui.status_messages)
         assert gui._worker_thread.is_alive()
     finally:
@@ -1046,61 +1007,27 @@ def test_apply_integration_ctrl_converts_sub_ms_floats_to_int_us():
         gui._on_close()
 
 
-def test_agg_reset_synchronized_with_worker_property_apply_does_not_mix_frames():
-    frame2_ready = threading.Event()
-    release_frame2 = threading.Event()
-    frame3_pushed = threading.Event()
-
-    def stream_fn(where_to):
-        s1 = make_spectrum({500: 100.0}, name='f1')
-        s2 = make_spectrum({500: 100.0}, name='f2')
-        s3 = make_spectrum({500: 500.0}, name='f3')
-
-        if not where_to(s1, True):
-            return
-        frame2_ready.set()
-        release_frame2.wait(timeout=2.0)
-        if not where_to(s2, True):
-            return
-        if not where_to(s3, True):
-            return
-        frame3_pushed.set()
-        release_frame2.wait(timeout=2.0)
-
-    sm = _FakeSpectrometer(stream_fn=stream_fn)
-    gui = _TestGUI(_FakeRoot(), sm, auto_start=True)
+def test_agg_reset_on_direct_property_update_and_skipped_on_error():
+    root = _FakeRoot()
+    sm = _FakeSpectrometer()
+    gui = _TestGUI(root, sm, auto_start=True)
     try:
         gui._spectrum_agg.func = 'avg'
         gui._spectrum_agg.window_size = 4
-        gui._set_refresh_type(RefreshType.CONTINUOUS)
-        assert frame2_ready.wait(timeout=1.0)
 
-        # Drain Frame 1 into aggregator
-        gui._process_event_queue()
-        assert gui._spectrum.spd[500] == pytest.approx(100.0)
+        gui._process_spectrum(make_spectrum({500: 100.0}, name='f1'), True)
         assert gui._spectrum_agg._items == 1
 
-        # Queue dark-counts toggle while worker is paused inside Frame 2 read (old setting)
+        # Dark-counts toggle resets aggregator immediately after properties_set_many succeeds
         PlotGUI._apply_capture_ctrl(gui, {'correct_dark_counts': True})
-        # Aggregator MUST NOT be prematurely cleared before Frame 2 drains
-        assert gui._spectrum_agg._items == 1
-
-        # Let Frame 2 finish and worker apply property -> pushes reset barrier between F2 and F3
-        release_frame2.set()
-        assert sm.set_many_event.wait(timeout=1.0)
-        assert frame3_pushed.wait(timeout=1.0)
-
-        # First queue drain processes Frame 2 (old 100.0) then executes the reset barrier
-        gui._process_event_queue()
-        assert gui._spectrum.spd[500] == pytest.approx(100.0)
+        assert sm.property_get('correct_dark_counts') is True
         assert gui._spectrum_agg._items == 0
 
-        # Second queue drain processes Frame 3 (new 500.0) cleanly with zero mixing
-        gui._process_event_queue()
+        # New frame starts fresh average cleanly
+        gui._process_spectrum(make_spectrum({500: 500.0}, name='f2'), True)
         assert gui._spectrum.spd[500] == pytest.approx(500.0)
         assert gui._spectrum_agg._items == 1
     finally:
-        release_frame2.set()
         gui._on_close()
 
 
@@ -1113,9 +1040,6 @@ def test_failed_property_update_does_not_reset_aggregator():
     try:
         gui._spectrum_agg_sm = SimpleNamespace(clear=lambda: cleared.append(True))
         gui._apply_integration_ctrl({'mode': 'manual', 'value': 25})
-        assert sm.set_many_event.wait(timeout=1.0)
-        assert _wait_for(lambda: bool(gui._events))
-        gui._process_event_queue()
         assert any('Property update error: rejected' in msg for msg in gui.status_messages)
         assert not cleared
     finally:
@@ -1229,3 +1153,130 @@ def test_idle_polling_skipped_when_no_spectrometer_and_disabled():
         assert not root.after_calls
     finally:
         gui._on_close()
+
+
+def test_spectrometer_properties_set_many_is_atomic_and_thread_safe():
+    from tobes_ui.properties import IntProperty  # pylint: disable=import-outside-toplevel
+    from tobes_ui.spectrometer import (  # pylint: disable=import-outside-toplevel
+        BasicInfo,
+        Spectrometer,
+        SpectrometerProperties,
+    )
+
+    class _AtomProps(SpectrometerProperties):
+        gain = IntProperty(min_value=1, max_value=10)
+
+    class _AtomSM(Spectrometer):  # pylint: disable=abstract-method
+        def __init__(self):
+            self._props_lock = threading.RLock()
+            self._props = _AtomProps(
+                exposure_mode=ExposureMode.MANUAL,
+                exposure_time=1000,
+                gain=2,
+            )
+
+        @property
+        def basic_info(self) -> BasicInfo:
+            return BasicInfo(type(self), 'atom', range(400, 700), ExposureMode.MANUAL, 1000)
+
+        def stream_data(self, where_to):
+            return self
+
+        def cleanup(self):
+            pass
+
+    sm = _AtomSM()
+    with pytest.raises((ValueError, TypeError)):
+        sm.properties_set_many({'exposure_time': 5000, 'gain': 999})
+    assert sm.property_get('exposure_time') == 1000
+    assert sm.property_get('gain') == 2
+
+    errors = []
+
+    def writer():
+        try:
+            for val in range(1000, 1200):
+                sm.properties_set_many({'exposure_time': val, 'gain': (val % 10) + 1})
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            errors.append(exc)
+
+    def reader():
+        try:
+            for _ in range(200):
+                snap = sm.properties()
+                assert 1000 <= snap['exposure_time'] <= 1199
+                assert 1 <= snap['gain'] <= 10
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer), threading.Thread(target=reader)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(timeout=2.0)
+    assert not errors
+
+
+def test_oceanoptics_props_lock_interrupts_auto_hunting_and_preserves_manual_time(monkeypatch):
+    import sys  # pylint: disable=import-outside-toplevel
+    import types  # pylint: disable=import-outside-toplevel
+    import numpy as np  # pylint: disable=import-outside-toplevel
+    from tobes_ui.common import AttrDict  # pylint: disable=import-outside-toplevel
+
+    fake_sb = types.ModuleType('seabreeze')
+    fake_sb_spec = types.ModuleType('seabreeze.spectrometers')
+    fake_sb.spectrometers = fake_sb_spec
+    monkeypatch.setitem(sys.modules, 'seabreeze', fake_sb)
+    monkeypatch.setitem(sys.modules, 'seabreeze.spectrometers', fake_sb_spec)
+
+    from tobes_ui.spectrometers.oceanoptics import (  # pylint: disable=import-outside-toplevel
+        OceanOpticsProperties,
+        OceanOpticsSpectrometer,
+    )
+
+    calls = []
+
+    class _RawDevice:
+        integration_time_micros_limits = (1000, 5000000)
+
+        def __init__(self, owner):
+            self._owner = owner
+            self._cur_it = None
+
+        def integration_time_micros(self, it):
+            self._cur_it = it
+
+        def spectrum(self):
+            calls.append(self._cur_it)
+            wls = np.array([380.0, 390.0, 500.0, 600.0])
+            intensities = np.array([0.0, 65000.0, 65000.0, 65000.0])
+            if len(calls) == 2:
+                # Concurrent switch to manual exposure mid-hunt
+                self._owner.properties_set_many(
+                    {'exposure_mode': ExposureMode.MANUAL, 'exposure_time': 12345}
+                )
+            return wls, intensities
+
+    oo = object.__new__(OceanOpticsSpectrometer)
+    oo._props_lock = threading.RLock()
+    oo._stop_event = threading.Event()
+    oo._integration_time_set = None
+    oo._consts = AttrDict({'first_pixel': 1, 'max_intensity': 65535.0})
+    oo._props = OceanOpticsProperties(
+        exposure_mode=ExposureMode.AUTOMATIC,
+        exposure_time=50000,
+        auto_min_exposure_time=1000,
+        auto_max_exposure_time=100000,
+        auto_max_iterations=4,
+        correct_dark_counts=False,
+        correct_nonlinearity=False,
+        max_fps=10.0,
+        auto_max_threshold=0.8,
+    )
+    oo._spectrometer = _RawDevice(oo)
+
+    exp_time, _wls, _intens = oo._spd_with_auto(50000)
+    assert exp_time == 50000
+    assert calls == [50000, 50000]  # threw away + measured initial once, then aborted cleanly
+    assert oo.property_get('exposure_mode') == ExposureMode.MANUAL
+    assert oo.property_get('exposure_time') == 12345
