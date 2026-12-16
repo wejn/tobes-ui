@@ -192,6 +192,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             on_delete=self.action_delete,
             on_add_files=self.action_add_more_saved_files,
             get_item=self._state.get_item,
+            is_reference=self._state.is_reference,
         )
 
     def _navigation_action_specs(self) -> list[ActionSpec]:
@@ -520,11 +521,8 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._apply_state_change(delta, descriptor)
 
     def _prepare_graph_inputs(self):
-        """Sync selection/visibility and return current spectrum inputs."""
+        """Sync selection and return current spectrum inputs."""
         current_item = self._state.current
-        if current_item is not None and not current_item.visible:
-            current_item.visible = True
-            self._view.update_history_item(current_item)
         self._view.select_history_item(current_item)
         additional_items = (
             self._state.additional_visible_items() if current_item is not None else []

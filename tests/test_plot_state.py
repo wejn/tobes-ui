@@ -807,12 +807,11 @@ def test_set_reference_modes_and_hidden_reference():
     assert d1.reference_changed is True
     assert d1.redraw is True
     assert d1.updated == (h1,)
-    assert h1.reference is True
+    assert state.is_reference(h1.uid) is True
     assert h1.visible is False
     assert state.reference is h1
     assert state.reference_uid == h1.uid
     assert state.reference_spectrum is s1
-    assert state.is_reference(h1.uid) is True
 
     # Redundant set on already-reference is a no-op
     d_dup = state.set_reference(h1.uid, mode='set')
@@ -832,8 +831,8 @@ def test_set_reference_single_invariant_and_none_clear():
     assert d2.reference_changed is True
     assert d2.redraw is True
     assert d2.updated == (h1, h2)
-    assert h1.reference is False
-    assert h2.reference is True
+    assert state.is_reference(h1.uid) is False
+    assert state.is_reference(h2.uid) is True
     assert state.reference is h2
 
     # Unsetting non-reference UID is a no-op
@@ -846,7 +845,7 @@ def test_set_reference_single_invariant_and_none_clear():
     assert d_off.reference_changed is True
     assert d_off.redraw is True
     assert d_off.updated == (h2,)
-    assert h2.reference is False
+    assert state.is_reference(h2.uid) is False
     assert state.reference is None
 
     # None with 'set' is no-op; None with 'unset'/'toggle' clears active reference
@@ -857,7 +856,7 @@ def test_set_reference_single_invariant_and_none_clear():
     d_none_clear = state.set_reference(None, mode='unset')
     assert d_none_clear.reference_changed is True
     assert d_none_clear.updated == (h1,)
-    assert h1.reference is False
+    assert state.is_reference(h1.uid) is False
     assert state.reference is None
 
 
@@ -874,7 +873,7 @@ def test_reference_cleanup_on_delete_eviction_resize_and_unlock():
     assert d_del.removed == (a,)
     assert d_del.reference_changed is True
     assert d_del.redraw is True
-    assert a.reference is False
+    assert state.is_reference(a.uid) is False
     assert state.reference is None
 
     # 2. Eviction via _add_entries (and record_live with auto_capture=True) clears reference
@@ -886,7 +885,7 @@ def test_reference_cleanup_on_delete_eviction_resize_and_unlock():
     d_live = state2.record_live(_spec('new_live'))
     assert d_live.removed == (old,)
     assert d_live.reference_changed is True
-    assert old.reference is False
+    assert state2.is_reference(old.uid) is False
     assert state2.reference is None
 
     # 3. Eviction via set_history_size clears hidden reference and sets redraw=True
@@ -899,7 +898,7 @@ def test_reference_cleanup_on_delete_eviction_resize_and_unlock():
     assert d_resize.removed == (h0,)
     assert d_resize.reference_changed is True
     assert d_resize.redraw is True
-    assert h0.reference is False
+    assert state3.is_reference(h0.uid) is False
     assert state3.reference is None
 
     # 4. Eviction via set_locked unlock clears hidden reference and sets redraw=True
@@ -912,7 +911,7 @@ def test_reference_cleanup_on_delete_eviction_resize_and_unlock():
     assert d_unlock.removed == (x,)
     assert d_unlock.reference_changed is True
     assert d_unlock.redraw is True
-    assert x.reference is False
+    assert state4.is_reference(x.uid) is False
     assert state4.reference is None
 
 
@@ -944,7 +943,7 @@ def test_live_reference_and_rename_redraw_when_hidden():
     d_clr = state.set_live_spectrum(None)
     assert d_clr.reference_changed is True
     assert d_clr.redraw is True
-    assert state.live_item.reference is False
+    assert state.is_reference(state.live_item.uid) is False
     assert state.live_item in d_clr.updated
     assert state.reference is None
 

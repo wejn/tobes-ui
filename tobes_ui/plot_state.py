@@ -325,7 +325,6 @@ class PlotState:  # pylint: disable=too-many-public-methods
                     updated.append(self._live_item)
             if self._reference_uid == self._live_item.uid:
                 self._reference_uid = None
-                self._live_item.reference = False
                 reference_changed = True
                 if self._live_registered and self._live_item not in updated:
                     updated.append(self._live_item)
@@ -469,8 +468,6 @@ class PlotState:  # pylint: disable=too-many-public-methods
             return StateChange()
         prev = self.get_item(self._reference_uid)
         self._reference_uid = None
-        if prev is not None:
-            prev.reference = False
         return StateChange(
             updated=(prev,) if prev is not None else (),
             reference_changed=True,
@@ -512,10 +509,8 @@ class PlotState:  # pylint: disable=too-many-public-methods
         if self._reference_uid is not None:
             prev = self.get_item(self._reference_uid)
             if prev is not None:
-                prev.reference = False
                 updated.append(prev)
         self._reference_uid = uid
-        item.reference = True
         updated.append(item)
         return StateChange(
             updated=tuple(updated),
@@ -678,7 +673,6 @@ class PlotState:  # pylint: disable=too-many-public-methods
             return False
         for entry in removed:
             if entry.uid == self._reference_uid:
-                entry.reference = False
                 self._reference_uid = None
                 return True
         return False

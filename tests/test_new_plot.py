@@ -677,7 +677,7 @@ def test_plot_gui_action_reference_change_with_overlay():
     canvas.draw_idle_calls = 0
     gui.action_reference_change([h1.uid], mode='set')
     assert gui._state.reference is h1
-    assert h1.reference is True
+    assert gui._state.is_reference(h1.uid) is True
     assert h1.visible is False
     assert h1 in ht.updated
     assert overlay._reference is h1
@@ -689,7 +689,7 @@ def test_plot_gui_action_reference_change_with_overlay():
     # Clear via empty list + mode='unset'
     gui.action_reference_change([], mode='unset')
     assert gui._state.reference is None
-    assert h1.reference is False
+    assert gui._state.is_reference(h1.uid) is False
     assert overlay._reference is None
 
 
@@ -730,9 +730,11 @@ def test_plot_gui_redraw_passes_live_and_history_reference_to_locus():
     assert locus._reference is h2
     assert locus._shadow_pool.get(h2.uid).artist.get_zorder() == 9
 
-    ref_reader = HistoryTreeview.HISTORY_COLUMNS['reference'].reader
-    assert ref_reader(h2) == 'R'
-    assert ref_reader(h1) == '·'
+    tv_stub = HistoryTreeview.__new__(HistoryTreeview)
+    tv_stub._callbacks = gui._make_history_callbacks()
+    ref_idx = list(HistoryTreeview.HISTORY_COLUMNS).index('reference')
+    assert tv_stub._values_for(h2)[ref_idx] == 'R'
+    assert tv_stub._values_for(h1)[ref_idx] == '·'
 
 
 def test_history_treeview_dirty_heading_click_and_save_abort_on_cancel(tmp_path):

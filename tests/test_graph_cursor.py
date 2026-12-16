@@ -197,7 +197,6 @@ def test_graph_overlay_cursor_diff_table_and_legend_toggle():
     assert 'huge' in lines[3] and '+1.9e+03%' in lines[3]
 
     # 3. Visible reference switches baseline to reference and keeps table when legend hidden
-    c2.reference = True
     graph.apply_options('display', {'raw_data': False, 'show_legend': False})
     graph.update(cur.spectrum, [c2, c3], current_item=cur, reference=c2)
     ref_lines = graph._cursor._annot.get_text().splitlines()
@@ -218,7 +217,6 @@ def test_graph_overlay_cursor_scaling_gaps_and_row_cap():
     hidden_ref = CapturedSpectrum(
         spectrum=make_spectrum({400: 0.0, 550: 50.0, 700: 100.0}, name='href'),
         visible=False,
-        reference=True,
     )
 
     graph = GraphOverlay(canvas)

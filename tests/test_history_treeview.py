@@ -59,6 +59,7 @@ def test_history_treeview_flag_columns_minwidth_and_live_tooltip_lifecycle(tk_ro
 
     # Simulate pointer motion on row cell and verify DynamicToolTip schedules/shows/hides
     iid = tv._uid_to_iid[item.uid]
+    assert 'R' in tv.item(iid, 'values')
     tv.identify_region = lambda _x, _y: 'cell'
     tv.identify_column = lambda _x: '#3'
     tv.identify_row = lambda _y: iid

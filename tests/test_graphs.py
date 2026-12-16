@@ -260,7 +260,6 @@ def test_graph_overlay_legend_cap_priority_truncation_toggle_and_caching(monkeyp
     items[5] = CapturedSpectrum(
         spectrum=make_spectrum({400: 10.0, 550: 150.0, 700: 20.0}, name=long_name),
         visible=True,
-        reference=True,
     )
     live_box = [make_spectrum({400: 10.0, 550: 90.0, 700: 20.0}, name=None)]
     live_item = LiveCapturedSpectrum(visible=True, spectrum_callable=lambda: live_box[0])
@@ -288,7 +287,6 @@ def test_graph_overlay_legend_cap_priority_truncation_toggle_and_caching(monkeyp
     short_ref = CapturedSpectrum(
         spectrum=make_spectrum({400: 10.0, 550: 150.0, 700: 20.0}, name='D65'),
         visible=True,
-        reference=True,
     )
     items[5] = short_ref
     graph.update(live_item.spectrum, items, current_item=live_item, reference=short_ref)
@@ -324,7 +322,6 @@ def test_graph_overlay_reference_scaling_hidden_ref_guides_and_zoom_preservation
     hidden_ref = CapturedSpectrum(
         spectrum=make_spectrum({400: 100.0, 550: 50.0, 700: 100.0}, name='ref'),
         visible=False,
-        reference=True,
     )
 
     graph = GraphOverlay(canvas)
@@ -372,7 +369,6 @@ def test_graph_overlay_reference_scaling_hidden_ref_guides_and_zoom_preservation
     assert ref_line.get_alpha() == pytest.approx(1.0)
     assert ref_line.get_zorder() == 4
 
-    hidden_ref.reference = False
     graph.update(cur.spectrum, [hidden_ref], current_item=cur, reference=None)
     assert ref_line.get_color() == orig_ref_color
     assert ref_line.get_alpha() == pytest.approx(GraphOverlay.DIMMED_ALPHA)
@@ -385,7 +381,6 @@ def test_graph_overlay_reference_scaling_hidden_ref_guides_and_zoom_preservation
     zero_ref = CapturedSpectrum(
         spectrum=make_spectrum({400: 0.0, 550: 0.0, 700: 0.0}, name='zero'),
         visible=False,
-        reference=True,
     )
     graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
     graph.update(cur.spectrum, [], current_item=cur, reference=zero_ref)
@@ -461,7 +456,6 @@ def test_locus_graph_shadows_incremental_reuse_ref_styling_and_clear(monkeypatch
             name='warm',
         ),
         visible=True,
-        reference=True,
     )
 
     # Shadows are OFF by default even when additional_items are passed
@@ -506,8 +500,6 @@ def test_locus_graph_shadows_incremental_reuse_ref_styling_and_clear(monkeypatch
 
     monkeypatch.setattr(graph, '_compute_locus_point', _spy_compute)
     # Switch reference from c3 to c2 (same spectra, same current)
-    c3.reference = False
-    c2.reference = True
     graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=c2)
     assert computed == ['flat']  # only primary computed; shadows skipped!
     assert coll2.get_zorder() == 9
@@ -573,7 +565,6 @@ def test_graph_line_shadows_optional_dashed_gray_reuse_raw_and_clear():
             'c3', {400: 30.0, 550: 300.0, 700: 80.0}, [401.1, 554.0], [25.0, 310.0]
         ),
         visible=True,
-        reference=True,
     )
 
     # Shadows start OFF by default
@@ -618,8 +609,6 @@ def test_graph_line_shadows_optional_dashed_gray_reuse_raw_and_clear():
 
         artist.set_data = _spy
 
-    c3.reference = False
-    c2.reference = True
     graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=c2)
     assert not set_data_calls
     assert line2.get_color() == GraphLine.SHADOW_REF_COLOR
@@ -667,7 +656,6 @@ def test_graph_overlay_ylabel_same_and_mixed_units():
     hidden_diff = CapturedSpectrum(
         spectrum=make_spectrum({400: 0.2, 550: 2.0}, name='hdiff', y_axis='Irradiance'),
         visible=False,
-        reference=True,
     )
 
     # Single spectrum keeps its unit
@@ -717,7 +705,6 @@ def test_graph_overlay_auto_ylim_uses_ref_or_current_and_global_uses_all():
     hidden_ref = CapturedSpectrum(
         spectrum=make_spectrum({400: 15.0, 550: 120.0, 700: 30.0}, name='href'),
         visible=False,
-        reference=True,
     )
 
     # No ref: auto Y follows current (c1=100 -> c2=400), global follows tallest (c3=800)
@@ -734,12 +721,10 @@ def test_graph_overlay_auto_ylim_uses_ref_or_current_and_global_uses_all():
     assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
 
     # Visible reference (c1=100) governs auto Y even when switching current between c2 and c3
-    c1.reference = True
     graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=c1)
     assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
     graph.update(c3.spectrum, [c1, c2], current_item=c3, reference=c1)
     assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
-    c1.reference = False
 
     # Hidden reference governs auto Y in none, match, and ratio modes; global spans plotted curves
     graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=hidden_ref)
@@ -759,7 +744,7 @@ def test_graph_overlay_auto_ylim_uses_ref_or_current_and_global_uses_all():
     graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=None)
     assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
 
-    empty_live = LiveCapturedSpectrum(visible=False, reference=True, spectrum_callable=lambda: None)
+    empty_live = LiveCapturedSpectrum(visible=False, spectrum_callable=lambda: None)
     graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=empty_live)
     assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
 
@@ -852,7 +837,6 @@ def test_graph_overlay_log_y_preserves_reference_first_scaling_and_guides():
     hidden_ref = CapturedSpectrum(
         spectrum=make_spectrum({400: 20.0, 550: 200.0, 700: 40.0}, name='href'),
         visible=False,
-        reference=True,
     )
 
     with warnings.catch_warnings():

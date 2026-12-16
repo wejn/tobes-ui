@@ -122,6 +122,7 @@ class HistoryCallbacks:  # pylint: disable=too-many-instance-attributes
     on_delete: Callable[[list[int]], None] | None = None
     on_add_files: Callable[[], None] | None = None
     get_item: Callable[[int], CapturedSpectrum | None] | None = None
+    is_reference: Callable[[int], bool] | None = None
 
 
 def with_selection(func):
@@ -153,7 +154,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
                                reader=lambda e: '!' if e.dirty else '·',
                                sample_values=('!', '·')),
         'reference': HistoryColumn(text='R', anchor='center', width=24, stretch=False,
-                                   reader=lambda e: 'R' if e.reference else '·',
+                                   reader=lambda _e: '·',
                                    sample_values=('R', '·')),
         'name': HistoryColumn(
             text='Name', anchor='w', width=120, stretch=True,
@@ -280,6 +281,10 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
             return None
         return self._callbacks.get_item(uid)
 
+    def _is_reference(self, item: CapturedSpectrum) -> bool:
+        cb = self._callbacks.is_reference if self._callbacks is not None else None
+        return bool(cb(item.uid)) if cb is not None else False
+
     def tooltip_text_for(
         self, region: str, col_key: str | None, iid: str | None
     ) -> str:
@@ -309,7 +314,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
                 flags.append('visible' if item.visible else 'hidden')
                 flags.append('locked' if item.locked else 'unlocked')
                 flags.append('unsaved' if item.dirty else 'saved')
-                if item.reference:
+                if self._is_reference(item):
                     flags.append('reference')
                 return f"{title}\nFlags: {', '.join(flags)}\n{col_hint}\n{_HISTORY_SHORTCUTS}"
             return f'{col_hint}\n{_HISTORY_LEGEND}\n{_HISTORY_SHORTCUTS}'
@@ -443,10 +448,12 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
 
     def _values_for(self, item):
         """Give treeview values for given item"""
-        values = []
-        for _col, config in self.HISTORY_COLUMNS.items():
-            values.append(config.reader(item))
-        return values
+        return [
+            ('R' if self._is_reference(item) else '·')
+            if col == 'reference'
+            else config.reader(item)
+            for col, config in self.HISTORY_COLUMNS.items()
+        ]
 
     def _tags_for(self, item, is_current=False):
         """Give treeview tags for given item"""

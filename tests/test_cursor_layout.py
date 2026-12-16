@@ -103,7 +103,6 @@ def test_narrow_overlay_with_legend_keeps_cursor_inside_axes_and_dodges_legend(f
                 name=f'spectrum-long-name-{i:02d}',
             ),
             visible=True,
-            reference=(i == 0),
         )
         for i in range(17)
     ]
