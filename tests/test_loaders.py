@@ -123,3 +123,75 @@ def test_loader_load_errors_raise_value_error(tmp_path):
     missing = tmp_path / 'does_not_exist.json'
     with pytest.raises(ValueError, match='No loader implementation can take'):
         Loader.load(str(missing))
+
+
+def test_typed_target_helpers():
+    from tobes_ui.types import (  # pylint: disable=import-outside-toplevel
+        format_typed_target,
+        parse_typed_target,
+        split_typed_name,
+        typed_prefix_sep,
+    )
+
+    assert typed_prefix_sep('linux') == ':'
+    assert typed_prefix_sep('win32') == '='
+    assert format_typed_target('json', '/tmp/a.json', platform='linux') == 'json:/tmp/a.json'
+    assert format_typed_target('json', 'C:\\a.json', platform='win32') == 'json=C:\\a.json'
+
+    known = ('json', 'hpcs', 'ohs')
+    assert parse_typed_target('json=C:\\data\\lamp.json', known) == ('json', 'C:\\data\\lamp.json')
+    assert parse_typed_target('json:C:\\data\\lamp.json', known) == ('json', 'C:\\data\\lamp.json')
+    assert parse_typed_target('C:\\data\\lamp.json', known) == (None, 'C:\\data\\lamp.json')
+    assert parse_typed_target('D:/data/scan=5000K.json', known) == (
+        None,
+        'D:/data/scan=5000K.json',
+    )
+    assert parse_typed_target('/tmp/a=1/b:2.json', known) == (None, '/tmp/a=1/b:2.json')
+
+    assert split_typed_name('json=C:\\data\\lamp.json') == ('json', 'C:\\data\\lamp.json')
+    assert split_typed_name('hpcs-csv:/data/a.csv') == ('hpcs-csv', '/data/a.csv')
+    assert split_typed_name('C:\\data\\lamp.json') == (None, 'C:\\data\\lamp.json')
+    assert split_typed_name('/tmp/a=1/b.json') == (None, '/tmp/a=1/b.json')
+
+
+def test_loader_and_spectrometer_support_equals_and_windows_paths(monkeypatch, tmp_path):
+    from tobes_ui.spectrometer import Spectrometer  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import format_typed_target  # pylint: disable=import-outside-toplevel
+
+    # Loader accepts '=' separator and uses win32 separator when sys.platform == 'win32'
+    sample = str(EXAMPLES_DIR / 'halogen.json')
+    spec_eq, name_eq = Loader.load(f'json={sample}')
+    assert isinstance(spec_eq, Spectrum)
+    assert name_eq == format_typed_target('json', sample)
+
+    monkeypatch.setattr('tobes_ui.types.sys.platform', 'win32')
+    spec_win, name_win = Loader.load(f'json={sample}')
+    assert isinstance(spec_win, Spectrum)
+    assert name_win == f'json={sample}'
+    monkeypatch.undo()
+
+    # Unknown Windows drive path falls through to brute force cleanly (no "No such loader type: Z")
+    with pytest.raises(ValueError, match='No loader implementation can take'):
+        Loader.load(r'Z:\nonexistent\sample.json')
+
+    # Real existing file with '=' in relative filename falls through to brute force
+    eq_file = tmp_path / 'scan_T=5000K.json'
+    text = (EXAMPLES_DIR / 'halogen.json').read_text(encoding='utf-8')
+    eq_file.write_text(text, encoding='utf-8')
+    monkeypatch.chdir(tmp_path)
+    eq_spec, eq_canonical = Loader.load('scan_T=5000K.json')
+    assert isinstance(eq_spec, Spectrum)
+    assert eq_canonical == 'json:scan_T=5000K.json'
+
+    with pytest.raises(ValueError, match='No such loader type: bogus'):
+        Loader.load('bogus=does_not_exist.json')
+
+    # Spectrometer.create also supports 'type=target' and rejects unknown 'type='
+    fake_sm = Spectrometer.create(f'fake={EXAMPLES_DIR / "halogen.json"}')
+    try:
+        assert 'FakeSpectrometer' in type(fake_sm).__name__
+    finally:
+        fake_sm.cleanup()
+
+    with pytest.raises(ValueError, match='No such spectrometer type: bogus'):
+        Spectrometer.create('bogus=COM3')

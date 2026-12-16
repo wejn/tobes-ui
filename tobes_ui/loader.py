@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 
 from tobes_ui.logger import LOGGER
 from tobes_ui.spectrometer import Spectrum
+from tobes_ui.types import format_typed_target, parse_typed_target
 
 class Loader(ABC):
     """Generic file loader for tobes"""
@@ -32,24 +33,25 @@ class Loader(ABC):
     def load(cls, file: str) -> tuple[Spectrum, str]:
         """Method for loading Spectrum in a generic fashion.
 
-        Returns Spectrum and canonical file name (type:filename).
+        Returns Spectrum and canonical file name (type:filename or type=filename).
         """
         import tobes_ui.loaders # pylint: disable=import-outside-toplevel, unused-import
 
-        if ':' in file:
-            type_, file_id = file.split(':', 1)
-
-            if type_ in Loader._loader_types:
-                LOGGER.debug("Trying loader type=%s with id=%s", type_, file_id)
-                try:
-                    spectrum = Loader._loader_types[type_].from_file(file_id)
-                    LOGGER.debug("Success with type: %s", type_)
-                    return (spectrum, file)
-                except Exception as ex:  # pylint: disable=broad-exception-caught
-                    LOGGER.debug("Loader type=%s doesn't work: %s", type_, ex)
-                    raise ValueError(f"Couldn't initialize loader {type_}: {ex}") from ex
-
-            raise ValueError(f'No such loader type: {type_}')
+        type_, file_id = parse_typed_target(
+            file,
+            Loader._loader_types,
+            kind='loader',
+            check_path_exists=True,
+        )
+        if type_ is not None:
+            LOGGER.debug("Trying loader type=%s with id=%s", type_, file_id)
+            try:
+                spectrum = Loader._loader_types[type_].from_file(file_id)
+                LOGGER.debug("Success with type: %s", type_)
+                return (spectrum, format_typed_target(type_, file_id))
+            except Exception as ex:  # pylint: disable=broad-exception-caught
+                LOGGER.debug("Loader type=%s doesn't work: %s", type_, ex)
+                raise ValueError(f"Couldn't initialize loader {type_}: {ex}") from ex
 
         LOGGER.debug("Brute-forcing loaders for %s", file)
         # Brute force
@@ -62,7 +64,7 @@ class Loader(ABC):
                     LOGGER.warning('BUG: No idea what type "%s" is -- native?', file)
                     type_ = 'garble'
                 LOGGER.debug("Success with class: %s (type: %s)", loader_cls, type_)
-                return (spectrum, f'{type_}:{file}')
+                return (spectrum, format_typed_target(type_, file))
             except Exception as ex:  # pylint: disable=broad-exception-caught
                 LOGGER.debug("Loader type=%s doesn't work: %s", loader_cls, ex)
 

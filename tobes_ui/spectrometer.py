@@ -319,21 +319,23 @@ class Spectrometer(ABC):
     def create(cls, input_device: str) -> 'Spectrometer':
         """Factory method for Spectrometers"""
         import tobes_ui.spectrometers  # pylint: disable=import-outside-toplevel, unused-import
+        from tobes_ui.types import parse_typed_target  # pylint: disable=import-outside-toplevel
 
-        if ':' in input_device:
-            type_, spec_id = input_device.split(':', 1)
-
-            if type_ in Spectrometer._spectrometer_types:
-                LOGGER.debug("Trying spectrometer type=%s with id=%s", type_, spec_id)
-                try:
-                    spec = Spectrometer._spectrometer_types[type_](spec_id)
-                    LOGGER.debug("Success: %s", spec)
-                    return spec
-                except Exception as ex:  # pylint: disable=broad-exception-caught
-                    LOGGER.debug("Spectrometer type=%s doesn't work: %s", type_, ex)
-                    raise ValueError(f"Couldn't initialize spectrometer {type_}: {ex})") from ex
-
-            raise ValueError(f'No such spectrometer type: {type_}')
+        type_, spec_id = parse_typed_target(
+            input_device,
+            Spectrometer._spectrometer_types,
+            kind='spectrometer',
+            check_path_exists=True,
+        )
+        if type_ is not None:
+            LOGGER.debug("Trying spectrometer type=%s with id=%s", type_, spec_id)
+            try:
+                spec = Spectrometer._spectrometer_types[type_](spec_id)
+                LOGGER.debug("Success: %s", spec)
+                return spec
+            except Exception as ex:  # pylint: disable=broad-exception-caught
+                LOGGER.debug("Spectrometer type=%s doesn't work: %s", type_, ex)
+                raise ValueError(f"Couldn't initialize spectrometer {type_}: {ex})") from ex
 
         LOGGER.debug("Brute-forcing spectrometers for %s", input_device)
         # Brute force

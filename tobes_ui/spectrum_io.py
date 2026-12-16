@@ -11,6 +11,7 @@ from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.loader import Loader
 from tobes_ui.logger import LOGGER
 from tobes_ui.spectrometer import Spectrum
+from tobes_ui.types import format_typed_target, split_typed_name
 
 OPEN_FILETYPES = [
     ('JSON files', '*.json'),
@@ -137,12 +138,13 @@ class SpectrumIO:
             return 'not_dirty', None, None
 
         file_name = item.file_name
-        if not file_name or not file_name.startswith('json:'):
+        type_, file_id = split_typed_name(file_name) if file_name else (None, '')
+        if type_ != 'json':
             if not file_name:
                 path = self.path_from_template('json', item, with_graph_type=False, now=now)
             else:
-                file_id = file_name.split(':', 1)[1] if ':' in file_name else file_name
-                path = Path(file_id + '.json')
+                base_name = file_id if type_ is not None else file_name
+                path = Path(base_name + '.json')
 
             name = f'"{item.spectrum.name}"' if item.spectrum.name else 'spectrum'
             filename = self._save_dialog(
@@ -155,9 +157,9 @@ class SpectrumIO:
             )
             if not filename:
                 return 'no_filename', None, None
-            file_name = 'json:' + filename
+            file_name = format_typed_target('json', filename)
+            type_, file_id = split_typed_name(file_name)
 
-        type_, file_id = file_name.split(':', 1)
         if type_ != 'json':
             LOGGER.debug('invalid filetype to save: %s', file_name)
             return 'invalid', None, None

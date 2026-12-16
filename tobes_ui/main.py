@@ -56,8 +56,8 @@ def parse_args():
         types.append(f"unavailable: {unavailable}")
 
     parser.add_argument('input_device', nargs='?', default=None,
-                        help=("Spectrometer device (dev:string); "
-                              f"; e.g. /dev/ttyUSB0, or type:/dev/foo ({'; '.join(types)})"))
+                        help=("Spectrometer device; e.g. /dev/ttyUSB0, type:/dev/foo, or "
+                              f"type=COM3 (Windows) ({'; '.join(types)})"))
 
     # Exposure: either 'auto' or number of milliseconds
     def exposure_type(value):
@@ -152,7 +152,8 @@ def parse_args():
         '-d', '--data',
         default=None,
         nargs='*',
-        help=f'File(s) to load for viewing (disables data refresh); ({"; ".join(types)})'
+        help=('File(s) (or type:file / type=file) to load for viewing (disables data refresh); '
+              f'({"; ".join(types)})')
     )
 
     parser.add_argument(

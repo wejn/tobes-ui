@@ -385,3 +385,41 @@ def test_spectrum_io_coordinator_and_plot_gui_delegation(tmp_path: Path):
     fig.fail = True
     gui.action_plot_save()
     assert statuses[-1] == 'Save plot failed: read-only fs'
+
+
+def test_save_items_supports_equals_separator_and_windows_formatting(
+    tmp_path: Path, monkeypatch
+):
+    spec = _make_spectrum('win-lamp')
+    prompts: list[dict] = []
+    chosen_csv = tmp_path / 'from_csv.json'
+
+    def _ask(**kwargs):
+        prompts.append(kwargs)
+        return str(chosen_csv)
+
+    io = SpectrumIO(file_template=str(tmp_path / '{name}'), ask_save_path=_ask)
+
+    # Existing 'json=...' canonical name saves directly without dialog
+    direct = tmp_path / 'direct.json'
+    saved: list[tuple[int, str]] = []
+    status = io.save_items(
+        [(1, CapturedSpectrum(spectrum=spec, file_name=f'json={direct}', dirty=True))],
+        on_saved=lambda uid, fn: saved.append((uid, fn)),
+    )
+    assert status == f'Saved as: json={direct}'
+    assert saved == [(1, f'json={direct}')]
+    assert direct.read_text(encoding='utf-8') == spec.to_json()
+    assert not prompts
+
+    # Non-native 'csv=...' extracts path properly and uses win32 '=' prefix on Windows
+    monkeypatch.setattr('tobes_ui.types.sys.platform', 'win32')
+    saved.clear()
+    status_csv = io.save_items(
+        [(2, CapturedSpectrum(spectrum=spec, file_name=f'csv={tmp_path / "raw.csv"}', dirty=True))],
+        on_saved=lambda uid, fn: saved.append((uid, fn)),
+    )
+    assert prompts[-1]['initialfile'] == 'raw.csv.json'
+    assert prompts[-1]['initialdir'] == tmp_path
+    assert saved == [(2, f'json={chosen_csv}')]
+    assert status_csv == f'Saved as: json={chosen_csv}'
