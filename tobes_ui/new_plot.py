@@ -15,6 +15,7 @@ from tobes_ui.app_settings import (
     AppSettings,
     AppSettingsStore,
     default_graph_options_path,
+    log_level_enum,
 )
 from tobes_ui.common import Timer
 from tobes_ui.common_gui import (
@@ -66,6 +67,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         file_template=None,
         history_size=None,
         *,
+        log_level: LogLevel | str | None = None,
         settings_store: AppSettingsStore | None = None,
         graph_options_store: GraphOptionsStore | None = None,
         view: PlotView | None = None,
@@ -75,9 +77,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
     ):
         self._root = root
         self._pipeline = SpectrumPipeline(raw_only=False)
-        effective_refresh = self._init_acquisition(
-            root, spectrometer, refresh_type, acquisition
-        )
+        self._init_acquisition(root, spectrometer, refresh_type, acquisition)
         configure_window(root, self.APP_TITLE, self.action_quit)
 
         self._settings_store = (
@@ -87,7 +87,9 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             self._settings_store.load(),
             history_size=history_size,
             file_template=file_template,
+            log_level=log_level,
         )
+        set_level(log_level_enum(self._settings.log_level))
         self._state = PlotState(
             history_size=self._settings.history_size,
             auto_capture=self._settings.auto_capture,
@@ -140,8 +142,11 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             self._update_bottom_labels()
             self._update_window_title()
 
-        self._view.set_refresh_state(effective_refresh == RefreshType.CONTINUOUS)
-        self._acquisition.set_refresh_type(effective_refresh)
+        self.action_set_refresh(
+            self._acquisition.refresh_type
+            if acquisition is not None
+            else (refresh_type if spectrometer else RefreshType.DISABLED)
+        )
 
     def _init_acquisition(
         self,
@@ -149,10 +154,10 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         spectrometer,
         refresh_type: RefreshType,
         acquisition: AcquisitionRunner | None,
-    ) -> RefreshType:
+    ) -> None:
         if acquisition is not None:
             self._acquisition = acquisition
-            return acquisition.refresh_type
+            return
         effective_refresh = refresh_type if spectrometer else RefreshType.DISABLED
         initial_refresh = (
             RefreshType.DISABLED
@@ -170,7 +175,6 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             ),
             refresh_type=initial_refresh,
         )
-        return effective_refresh
 
     def start(self) -> None:
         """Start background acquisition and Tk event queue polling."""
@@ -267,12 +271,15 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         *,
         history_size: int | None,
         file_template: str | None,
+        log_level: LogLevel | str | None = None,
     ) -> AppSettings:
         overrides: dict[str, object] = {}
         if history_size is not None:
             overrides['history_size'] = history_size
         if file_template is not None:
             overrides['file_template'] = file_template
+        if log_level is not None:
+            overrides['log_level'] = log_level_enum(log_level).name.lower()
         return replace(loaded, **overrides) if overrides else loaded
 
     def _sync_io_from_settings(self) -> None:
@@ -295,6 +302,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             self._apply_state_change(delta, 'history size')
 
         self._settings = settings
+        set_level(log_level_enum(settings.log_level))
         self._sync_io_from_settings()
         self.action_auto_capture_into_history(settings.auto_capture)
 

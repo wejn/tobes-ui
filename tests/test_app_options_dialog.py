@@ -48,6 +48,7 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         export_height=768,
         rainbow_mode='cie_1931_2',
         rainbow_image_path='',
+        log_level='info',
     )
     dlg = AppOptionsDialog(tk_root, initial, settings_path=tmp_path / 'settings.json')
     try:
@@ -62,6 +63,7 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         assert dlg._export_width_var.get() == '1366'
         assert dlg._export_height_var.get() == '768'
         assert dlg._selected_rainbow_mode() == 'cie_1931_2'
+        assert dlg._log_level_var.get() == 'INFO'
         assert all(str(w.cget('state')) == 'normal' for w in dlg._export_dim_widgets)
 
         # Switching to 'current' disables dimension spinboxes
@@ -92,6 +94,7 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         # Reset defaults clears errors and restores default values
         dlg._on_reset_defaults()
         assert dlg._error_var.get() == ''
+        assert dlg._log_level_var.get() == 'WARN'
         assert dlg.build_settings() == AppSettings()
         assert all(str(w.cget('state')) == 'disabled' for w in dlg._export_dim_widgets)
 
@@ -106,6 +109,7 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         dlg._sync_export_dim_state()
         dlg._export_width_var.set('1280')
         dlg._export_height_var.set('720')
+        dlg._log_level_var.set('DEBUG')
         dlg._on_ok()
         assert dlg.result == AppSettings(
             history_size=30,
@@ -117,13 +121,15 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
             export_size_mode='fixed',
             export_width=1280,
             export_height=720,
+            log_level='debug',
         )
     finally:
         if dlg.winfo_exists():
             dlg.destroy()
 
-    # Cancel returns None cleanly
-    cancel_dlg = AppOptionsDialog(tk_root, initial)
+
+def test_app_options_dialog_cancel_returns_none(tk_root):
+    cancel_dlg = AppOptionsDialog(tk_root, AppSettings(log_level='info'))
     try:
         cancel_dlg._history_size_var.set('12')
         cancel_dlg._on_cancel()
@@ -363,3 +369,61 @@ def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, t
         assert any('Failed to save application options' in msg for msg in statuses)
     finally:
         gui_override._on_close()
+
+
+def test_plot_gui_log_level_persists_overrides_and_applies_live(monkeypatch, tmp_path):
+    from tobes_ui.logger import LOGGER, LogLevel  # pylint: disable=import-outside-toplevel
+    from tests.gui_helpers import FakePlotView  # pylint: disable=import-outside-toplevel
+
+    store = AppSettingsStore(tmp_path / 'settings.json')
+    store.save(AppSettings(log_level='info'))
+    orig_level = LOGGER.level
+
+    try:
+        # 1. Startup applies persisted log level immediately
+        root = HeadlessRoot()
+        gui = PlotGUI(
+            root,
+            spectrometer=None,
+            refresh_type=RefreshType.DISABLED,
+            graph_type=GraphType.LINE,
+            settings_store=store,
+            graph_options_store=GraphOptionsStore(),
+            view=FakePlotView(root),
+            initial_graph=None,
+        )
+        try:
+            assert LOGGER.level == LogLevel.INFO.value
+
+            # 2. Confirming new log level via dialog updates LOGGER live and persists
+            monkeypatch.setattr(
+                'tobes_ui.new_plot.show_app_options_dialog',
+                lambda *_a, **_kw: AppSettings(log_level='error'),
+            )
+            gui._action_app_options()
+            assert LOGGER.level == LogLevel.ERROR.value
+            assert store.load().log_level == 'error'
+        finally:
+            gui._on_close()
+
+        # 3. CLI log_level override takes precedence over persisted value without altering disk
+        root_cli = HeadlessRoot()
+        gui_cli = PlotGUI(
+            root_cli,
+            spectrometer=None,
+            refresh_type=RefreshType.DISABLED,
+            graph_type=GraphType.LINE,
+            log_level=LogLevel.DEBUG,
+            settings_store=store,
+            graph_options_store=GraphOptionsStore(),
+            view=FakePlotView(root_cli),
+            initial_graph=None,
+        )
+        try:
+            assert LOGGER.level == LogLevel.DEBUG.value
+            assert gui_cli._settings.log_level == 'debug'
+            assert store.load().log_level == 'error'
+        finally:
+            gui_cli._on_close()
+    finally:
+        LOGGER.setLevel(orig_level)

@@ -6,6 +6,7 @@ from tkinter import filedialog, ttk
 
 from tobes_ui.app_settings import (
     AppSettings,
+    LOG_LEVELS,
     MAX_EXPORT_DIM,
     MAX_EXPORT_DPI,
     MAX_HISTORY_SIZE,
@@ -46,6 +47,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._history_size_var = tk.StringVar(value=str(settings.history_size))
         self._auto_capture_var = tk.BooleanVar(value=settings.auto_capture)
         self._confirm_unsaved_var = tk.BooleanVar(value=settings.confirm_unsaved)
+        self._log_level_var = tk.StringVar(value=settings.log_level.upper())
         self._file_template_var = tk.StringVar(value=settings.file_template)
         self._skip_save_dialog_var = tk.BooleanVar(value=settings.skip_save_dialog)
         self._export_dpi_var = tk.StringVar(value=str(settings.export_dpi))
@@ -114,6 +116,19 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             "Prompt when clearing all spectra or closing the app if history has unsaved changes",
         )
         confirm_cbox.grid(row=2, column=1, sticky='w', pady=3)
+
+        ttk.Label(section, text="Log level:").grid(
+            row=3, column=0, sticky='w', padx=(0, 8), pady=3
+        )
+        log_combo = ttk.Combobox(
+            section,
+            textvariable=self._log_level_var,
+            values=[lvl.upper() for lvl in LOG_LEVELS],
+            state='readonly',
+            width=12,
+        )
+        ToolTip(log_combo, "Logging verbosity for tobes-ui (takes effect immediately)")
+        log_combo.grid(row=3, column=1, sticky='w', pady=3)
         return section
 
     def _build_saving_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
@@ -342,6 +357,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             export_height=self._parse_int(self._export_height_var.get(), 'Export height'),
             rainbow_mode=rainbow_mode,
             rainbow_image_path=rainbow_path,
+            log_level=self._log_level_var.get().strip().lower(),
         )
 
     def validate(self) -> bool:
@@ -370,6 +386,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._history_size_var.set(str(defaults.history_size))
         self._auto_capture_var.set(defaults.auto_capture)
         self._confirm_unsaved_var.set(defaults.confirm_unsaved)
+        self._log_level_var.set(defaults.log_level.upper())
         self._file_template_var.set(defaults.file_template)
         self._skip_save_dialog_var.set(defaults.skip_save_dialog)
         self._export_dpi_var.set(str(defaults.export_dpi))

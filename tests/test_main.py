@@ -293,3 +293,70 @@ def test_tool_mode_str_closes_parentheses():
 
     assert str(ToolMode.PLOT) == 'plot (Plot spectrum)'
     assert str(ToolMode.WLC) == 'wlc (Wavelength Calibration)'
+
+
+def test_main_uses_persisted_log_level_unless_cli_overrides(monkeypatch, tmp_path):
+    """main() honors persisted AppSettings.log_level and lets CLI -l override it."""
+    from types import SimpleNamespace  # pylint: disable=import-outside-toplevel
+    import tobes_ui.main as main_mod  # pylint: disable=import-outside-toplevel
+    from tobes_ui.app_settings import AppSettings, AppSettingsStore  # pylint: disable=import-outside-toplevel
+    from tobes_ui.logger import LogLevel  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import GraphType  # pylint: disable=import-outside-toplevel
+
+    cfg_path = tmp_path / 'settings.json'
+    AppSettingsStore(cfg_path).save(AppSettings(log_level='debug'))
+    configured = []
+    gui_kwargs = []
+
+    class _DummyRoot:
+        def mainloop(self):
+            return None
+
+    class _DummyGui:
+        def __init__(self, *_a, **kw):
+            gui_kwargs.append(kw)
+
+        def start(self):
+            return None
+
+        def close(self):
+            return None
+
+    def _make_args(cli_log_level):
+        return SimpleNamespace(
+            log_level=cli_log_level,
+            log_file=None,
+            backends=False,
+            loaders=False,
+            input_device=None,
+            exposure='auto',
+            set_property=[],
+            properties=False,
+            data=None,
+            no_refresh=False,
+            oneshot=False,
+            quick_graph=False,
+            graph_type=GraphType.LINE,
+            file_template=None,
+            history_size=None,
+            mode=main_mod.ToolMode.PLOT,
+        )
+
+    monkeypatch.setattr(main_mod, 'AppSettingsStore', lambda: AppSettingsStore(cfg_path))
+    monkeypatch.setattr(main_mod, 'configure_logging', lambda lvl, lf: configured.append((lvl, lf)))
+    monkeypatch.setattr(main_mod, '_install_signal_handlers', lambda: None)
+    monkeypatch.setattr(main_mod.matplotlib, 'use', lambda *_a: None)
+    monkeypatch.setattr(main_mod.tk, 'Tk', _DummyRoot)
+    monkeypatch.setattr(main_mod, 'PlotGUI', _DummyGui)
+
+    # 1. No -l flag -> persisted Debug level used and log_level=None forwarded to PlotGUI
+    monkeypatch.setattr(main_mod, 'parse_args', lambda: _make_args(None))
+    main_mod.main()
+    assert configured[-1] == (LogLevel.DEBUG, None)
+    assert gui_kwargs[-1]['log_level'] is None
+
+    # 2. Explicit -l ERROR -> CLI overrides persisted Debug setting
+    monkeypatch.setattr(main_mod, 'parse_args', lambda: _make_args(LogLevel.ERROR))
+    main_mod.main()
+    assert configured[-1] == (LogLevel.ERROR, None)
+    assert gui_kwargs[-1]['log_level'] is LogLevel.ERROR

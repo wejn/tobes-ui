@@ -16,7 +16,13 @@ import tkinter as tk
 
 import matplotlib
 
-from tobes_ui.app_settings import DEFAULT_FILE_TEMPLATE, DEFAULT_HISTORY_SIZE
+from tobes_ui.app_settings import (
+    AppSettingsStore,
+    DEFAULT_FILE_TEMPLATE,
+    DEFAULT_HISTORY_SIZE,
+    DEFAULT_LOG_LEVEL,
+    log_level_enum,
+)
 from tobes_ui.loader import Loader
 import tobes_ui.loaders
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER
@@ -173,8 +179,11 @@ def parse_args():
     parser.add_argument(
         '-l', '--log-level',
         type=log_level,
-        default=LogLevel.WARN,
-        help=f'Logging level to configure: {", ".join(e.name for e in LogLevel)} (default WARN)'
+        default=None,
+        help=(
+            f'Logging level to configure: {", ".join(e.name for e in LogLevel)} '
+            f'(default: app setting or {DEFAULT_LOG_LEVEL.upper()})'
+        ),
     )
 
     parser.add_argument(
@@ -284,8 +293,13 @@ def main():  # pylint: disable=too-many-locals
     """Zee main(), like in C"""
     argv = parse_args()
 
-    configure_logging(argv.log_level, argv.log_file)
-    print(f'Logging for tobes-ui configured at: {argv.log_level}')
+    effective_log_level = (
+        argv.log_level
+        if argv.log_level is not None
+        else log_level_enum(AppSettingsStore().load().log_level)
+    )
+    configure_logging(effective_log_level, argv.log_file)
+    print(f'Logging for tobes-ui configured at: {effective_log_level}')
 
     if argv.backends:
         print("Available backends:")
@@ -397,7 +411,8 @@ def main():  # pylint: disable=too-many-locals
                           graph_type=GraphType.LINE if argv.quick_graph else argv.graph_type,
                           refresh_type=refresh,
                           file_template=argv.file_template,
-                          history_size=argv.history_size)
+                          history_size=argv.history_size,
+                          log_level=argv.log_level)
             gui.start()
             _run_tk_gui(root, gui, meter=meter)
         case ToolMode.WLC:

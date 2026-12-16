@@ -9,7 +9,7 @@ import sys
 import tempfile
 from typing import Any
 
-from tobes_ui.logger import LOGGER
+from tobes_ui.logger import LogLevel, LOGGER
 from tobes_ui.rainbow_source import DEFAULT_RAINBOW_MODE, VALID_RAINBOW_MODES
 
 SCHEMA_VERSION = 1
@@ -30,6 +30,9 @@ DEFAULT_EXPORT_WIDTH = 1920
 DEFAULT_EXPORT_HEIGHT = 1080
 MIN_EXPORT_DIM = 200
 MAX_EXPORT_DIM = 8192
+
+LOG_LEVELS = tuple(level.name.lower() for level in LogLevel)
+DEFAULT_LOG_LEVEL = LogLevel.WARN.name.lower()
 
 DEFAULT_AUTO_CAPTURE = True
 DEFAULT_CONFIRM_UNSAVED = True
@@ -109,6 +112,28 @@ def _validate_str(name: str, value: Any) -> str:
     return value
 
 
+def _validate_log_level(value: Any) -> str:
+    if not isinstance(value, str) or value not in LOG_LEVELS:
+        raise ValueError(f'Log level must be one of {LOG_LEVELS}, got {value!r}')
+    return value
+
+
+def _coerce_log_level(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f'Log level must be a string, got {value!r}')
+    normalized = value.strip().lower()
+    aliases = {'warning': 'warn', 'critical': 'fatal'}
+    normalized = aliases.get(normalized, normalized)
+    return _validate_log_level(normalized)
+
+
+def log_level_enum(level: str | LogLevel) -> LogLevel:
+    """Resolve ``level`` (string name or :class:`LogLevel`) to a :class:`LogLevel` enum."""
+    if isinstance(level, LogLevel):
+        return level
+    return LogLevel[_coerce_log_level(level).upper()]
+
+
 @dataclass(frozen=True)
 class AppSettings:  # pylint: disable=too-many-instance-attributes
     """Validated application-level configuration settings."""
@@ -124,6 +149,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
     export_height: int = DEFAULT_EXPORT_HEIGHT
     rainbow_mode: str = DEFAULT_RAINBOW_MODE
     rainbow_image_path: str = ''
+    log_level: str = DEFAULT_LOG_LEVEL
 
     def __post_init__(self) -> None:
         _validate_int_range(
@@ -145,6 +171,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
         )
         _validate_rainbow_mode(self.rainbow_mode)
         _validate_str('Rainbow image path', self.rainbow_image_path)
+        _validate_log_level(self.log_level)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize settings into a versioned JSON-compatible dictionary."""
@@ -161,6 +188,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             'export_height': self.export_height,
             'rainbow_mode': self.rainbow_mode,
             'rainbow_image_path': self.rainbow_image_path,
+            'log_level': self.log_level,
         }
 
     @classmethod
@@ -232,6 +260,9 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
                 'rainbow_image_path',
                 lambda v: _validate_str('Rainbow image path', v),
                 defaults.rainbow_image_path,
+            ),
+            log_level=_coerce_field(
+                raw, 'log_level', _coerce_log_level, defaults.log_level
             ),
         )
 

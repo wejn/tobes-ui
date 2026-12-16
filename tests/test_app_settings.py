@@ -17,7 +17,9 @@ from tobes_ui.app_settings import (
     DEFAULT_EXPORT_WIDTH,
     DEFAULT_FILE_TEMPLATE,
     DEFAULT_HISTORY_SIZE,
+    DEFAULT_LOG_LEVEL,
     DEFAULT_SKIP_SAVE_DIALOG,
+    LOG_LEVELS,
     MAX_EXPORT_DIM,
     MAX_EXPORT_DPI,
     MAX_HISTORY_SIZE,
@@ -26,9 +28,11 @@ from tobes_ui.app_settings import (
     MIN_HISTORY_SIZE,
     SCHEMA_VERSION,
     default_settings_path,
+    log_level_enum,
     validate_file_template,
 )
 from tobes_ui.captured_spectrum import CapturedSpectrum
+from tobes_ui.logger import LogLevel
 from tobes_ui.plot_state import PlotState
 from tobes_ui.spectrum_io import SpectrumIO
 
@@ -52,6 +56,8 @@ def test_app_settings_defaults_validation_and_template_checks():
     assert defaults.export_height == DEFAULT_EXPORT_HEIGHT
     assert defaults.rainbow_mode == DEFAULT_RAINBOW_MODE
     assert defaults.rainbow_image_path == ''
+    assert defaults.log_level == DEFAULT_LOG_LEVEL
+    assert LOG_LEVELS == ('debug', 'info', 'warn', 'error', 'fatal')
 
     custom = AppSettings(
         history_size=120,
@@ -65,6 +71,7 @@ def test_app_settings_defaults_validation_and_template_checks():
         export_height=900,
         rainbow_mode='cie_1931_2',
         rainbow_image_path='/tmp/custom.png',
+        log_level='debug',
     )
     assert AppSettings.from_dict(custom.to_dict()) == custom
     assert custom.to_dict()['version'] == SCHEMA_VERSION
@@ -106,6 +113,15 @@ def test_app_settings_defaults_validation_and_template_checks():
     with pytest.raises(ValueError, match='Rainbow image path'):
         AppSettings(rainbow_image_path=123)  # type: ignore[arg-type]
 
+    for bad_level in ('verbose', 'WARNING', 123):
+        with pytest.raises(ValueError, match='Log level'):
+            AppSettings(log_level=bad_level)  # type: ignore[arg-type]
+
+    assert log_level_enum('debug') is LogLevel.DEBUG
+    assert log_level_enum('WARNING') is LogLevel.WARN
+    assert log_level_enum('critical') is LogLevel.FATAL
+    assert log_level_enum(LogLevel.INFO) is LogLevel.INFO
+
 
 def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
     parsed = AppSettings.from_dict({
@@ -122,6 +138,7 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         'export_height': 2560,  # valid -> keep
         'rainbow_mode': 'bogus_mode',  # invalid -> fallback
         'rainbow_image_path': 99,  # invalid -> fallback
+        'log_level': 'nope',  # invalid -> fallback
     })
     assert parsed == AppSettings(
         history_size=DEFAULT_HISTORY_SIZE,
@@ -135,7 +152,12 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         export_height=2560,
         rainbow_mode=DEFAULT_RAINBOW_MODE,
         rainbow_image_path='',
+        log_level=DEFAULT_LOG_LEVEL,
     )
+
+    assert AppSettings.from_dict({'log_level': ' WARNING '}).log_level == 'warn'
+    assert AppSettings.from_dict({'log_level': 'CRITICAL'}).log_level == 'fatal'
+    assert AppSettings.from_dict({'log_level': 'DeBuG'}).log_level == 'debug'
 
 
 def test_app_settings_store_round_trip_corrupt_recovery_and_paths(tmp_path, monkeypatch):
