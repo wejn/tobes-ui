@@ -131,6 +131,9 @@ class SpectrumIO:  # pylint: disable=too-many-instance-attributes
         loader: Callable[[str], tuple[Spectrum, str]] | None = None,
         dpi: int = 300,
         skip_save_dialog: bool = False,
+        export_size_mode: str = 'current',
+        export_width: int = 1920,
+        export_height: int = 1080,
     ) -> None:
         self.file_template = file_template
         self._ask_open_paths = ask_open_paths
@@ -138,6 +141,12 @@ class SpectrumIO:  # pylint: disable=too-many-instance-attributes
         self._loader = loader
         self._dpi = dpi
         self._skip_save_dialog = bool(skip_save_dialog)
+        self._export_size_mode = 'current'
+        self._export_width = 1920
+        self._export_height = 1080
+        self.export_size_mode = export_size_mode
+        self.export_width = export_width
+        self.export_height = export_height
 
     @property
     def dpi(self) -> int:
@@ -158,6 +167,39 @@ class SpectrumIO:  # pylint: disable=too-many-instance-attributes
     @skip_save_dialog.setter
     def skip_save_dialog(self, value: bool) -> None:
         self._skip_save_dialog = bool(value)
+
+    @property
+    def export_size_mode(self) -> str:
+        """PNG dimension mode: ``'current'`` or ``'fixed'``."""
+        return self._export_size_mode
+
+    @export_size_mode.setter
+    def export_size_mode(self, value: str) -> None:
+        if value not in ('current', 'fixed'):
+            raise ValueError(f"export_size_mode must be 'current' or 'fixed', got {value!r}")
+        self._export_size_mode = value
+
+    @property
+    def export_width(self) -> int:
+        """Target PNG width in pixels when ``export_size_mode == 'fixed'``."""
+        return self._export_width
+
+    @export_width.setter
+    def export_width(self, value: int) -> None:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f'export_width must be a positive integer, got {value!r}')
+        self._export_width = value
+
+    @property
+    def export_height(self) -> int:
+        """Target PNG height in pixels when ``export_size_mode == 'fixed'``."""
+        return self._export_height
+
+    @export_height.setter
+    def export_height(self, value: int) -> None:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f'export_height must be a positive integer, got {value!r}')
+        self._export_height = value
 
     def _open_dialog(self, **kwargs: Any) -> Sequence[str]:
         fn = filedialog.askopenfilenames if self._ask_open_paths is None else self._ask_open_paths
@@ -385,10 +427,26 @@ class SpectrumIO:  # pylint: disable=too-many-instance-attributes
                 LOGGER.debug('no filename, skip')
                 return None
 
+        restore_size: tuple[float, float] | None = None
+        if (
+            self._export_size_mode == 'fixed'
+            and hasattr(figure, 'get_size_inches')
+            and hasattr(figure, 'set_size_inches')
+        ):
+            restore_size = tuple(figure.get_size_inches())
+            figure.set_size_inches(
+                self._export_width / self._dpi,
+                self._export_height / self._dpi,
+                forward=False,
+            )
+
         try:
             figure.savefig(filename, format='png', dpi=self._dpi)
         except OSError as exc:
             LOGGER.error("Failed to save plot to '%s': %s", filename, exc)
             return f'Save plot failed: {exc}'
+        finally:
+            if restore_size is not None:
+                figure.set_size_inches(restore_size[0], restore_size[1], forward=False)
 
         return f'Saved as {filename}'

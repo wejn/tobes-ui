@@ -12,11 +12,16 @@ from tobes_ui.app_settings import (
     DEFAULT_AUTO_CAPTURE,
     DEFAULT_CONFIRM_UNSAVED,
     DEFAULT_EXPORT_DPI,
+    DEFAULT_EXPORT_HEIGHT,
+    DEFAULT_EXPORT_SIZE_MODE,
+    DEFAULT_EXPORT_WIDTH,
     DEFAULT_FILE_TEMPLATE,
     DEFAULT_HISTORY_SIZE,
     DEFAULT_SKIP_SAVE_DIALOG,
+    MAX_EXPORT_DIM,
     MAX_EXPORT_DPI,
     MAX_HISTORY_SIZE,
+    MIN_EXPORT_DIM,
     MIN_EXPORT_DPI,
     MIN_HISTORY_SIZE,
     SCHEMA_VERSION,
@@ -40,6 +45,9 @@ def test_app_settings_defaults_validation_and_template_checks():
     assert defaults.auto_capture is DEFAULT_AUTO_CAPTURE
     assert defaults.confirm_unsaved is DEFAULT_CONFIRM_UNSAVED
     assert defaults.skip_save_dialog is DEFAULT_SKIP_SAVE_DIALOG
+    assert defaults.export_size_mode == DEFAULT_EXPORT_SIZE_MODE
+    assert defaults.export_width == DEFAULT_EXPORT_WIDTH
+    assert defaults.export_height == DEFAULT_EXPORT_HEIGHT
 
     custom = AppSettings(
         history_size=120,
@@ -48,6 +56,9 @@ def test_app_settings_defaults_validation_and_template_checks():
         auto_capture=False,
         confirm_unsaved=False,
         skip_save_dialog=True,
+        export_size_mode='fixed',
+        export_width=1600,
+        export_height=900,
     )
     assert AppSettings.from_dict(custom.to_dict()) == custom
     assert custom.to_dict()['version'] == SCHEMA_VERSION
@@ -75,6 +86,15 @@ def test_app_settings_defaults_validation_and_template_checks():
     with pytest.raises(ValueError, match='Skip save dialog'):
         AppSettings(skip_save_dialog='yes')  # type: ignore[arg-type]
 
+    with pytest.raises(ValueError, match='Export size mode'):
+        AppSettings(export_size_mode='stretch')
+
+    for bad_dim in (MIN_EXPORT_DIM - 1, MAX_EXPORT_DIM + 1, False, '1920'):
+        with pytest.raises(ValueError, match='Export width'):
+            AppSettings(export_width=bad_dim)
+        with pytest.raises(ValueError, match='Export height'):
+            AppSettings(export_height=bad_dim)
+
 
 def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
     parsed = AppSettings.from_dict({
@@ -86,6 +106,9 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         'auto_capture': 'nope',  # invalid -> fallback
         'confirm_unsaved': 'maybe',  # invalid -> fallback
         'skip_save_dialog': 'invalid',  # invalid -> fallback
+        'export_size_mode': 'bogus',  # invalid -> fallback
+        'export_width': 50,  # invalid -> fallback
+        'export_height': 2560,  # valid -> keep
     })
     assert parsed == AppSettings(
         history_size=DEFAULT_HISTORY_SIZE,
@@ -94,6 +117,9 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         auto_capture=DEFAULT_AUTO_CAPTURE,
         confirm_unsaved=DEFAULT_CONFIRM_UNSAVED,
         skip_save_dialog=DEFAULT_SKIP_SAVE_DIALOG,
+        export_size_mode=DEFAULT_EXPORT_SIZE_MODE,
+        export_width=DEFAULT_EXPORT_WIDTH,
+        export_height=2560,
     )
 
 

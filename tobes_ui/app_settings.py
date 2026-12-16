@@ -23,6 +23,13 @@ DEFAULT_EXPORT_DPI = 300
 MIN_EXPORT_DPI = 50
 MAX_EXPORT_DPI = 1200
 
+EXPORT_SIZE_MODES = ('current', 'fixed')
+DEFAULT_EXPORT_SIZE_MODE = 'current'
+DEFAULT_EXPORT_WIDTH = 1920
+DEFAULT_EXPORT_HEIGHT = 1080
+MIN_EXPORT_DIM = 200
+MAX_EXPORT_DIM = 8192
+
 DEFAULT_AUTO_CAPTURE = True
 DEFAULT_CONFIRM_UNSAVED = True
 DEFAULT_SKIP_SAVE_DIALOG = False
@@ -79,8 +86,16 @@ def _validate_bool(name: str, value: Any) -> bool:
     return value
 
 
+def _validate_export_size_mode(value: Any) -> str:
+    if not isinstance(value, str) or value not in EXPORT_SIZE_MODES:
+        raise ValueError(
+            f'Export size mode must be one of {EXPORT_SIZE_MODES}, got {value!r}'
+        )
+    return value
+
+
 @dataclass(frozen=True)
-class AppSettings:
+class AppSettings:  # pylint: disable=too-many-instance-attributes
     """Validated application-level configuration settings."""
 
     history_size: int = DEFAULT_HISTORY_SIZE
@@ -89,6 +104,9 @@ class AppSettings:
     auto_capture: bool = DEFAULT_AUTO_CAPTURE
     confirm_unsaved: bool = DEFAULT_CONFIRM_UNSAVED
     skip_save_dialog: bool = DEFAULT_SKIP_SAVE_DIALOG
+    export_size_mode: str = DEFAULT_EXPORT_SIZE_MODE
+    export_width: int = DEFAULT_EXPORT_WIDTH
+    export_height: int = DEFAULT_EXPORT_HEIGHT
 
     def __post_init__(self) -> None:
         _validate_int_range(
@@ -101,6 +119,13 @@ class AppSettings:
         _validate_bool('Auto capture', self.auto_capture)
         _validate_bool('Confirm unsaved', self.confirm_unsaved)
         _validate_bool('Skip save dialog', self.skip_save_dialog)
+        _validate_export_size_mode(self.export_size_mode)
+        _validate_int_range(
+            'Export width', self.export_width, MIN_EXPORT_DIM, MAX_EXPORT_DIM
+        )
+        _validate_int_range(
+            'Export height', self.export_height, MIN_EXPORT_DIM, MAX_EXPORT_DIM
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize settings into a versioned JSON-compatible dictionary."""
@@ -112,6 +137,9 @@ class AppSettings:
             'auto_capture': self.auto_capture,
             'confirm_unsaved': self.confirm_unsaved,
             'skip_save_dialog': self.skip_save_dialog,
+            'export_size_mode': self.export_size_mode,
+            'export_width': self.export_width,
+            'export_height': self.export_height,
         }
 
     @classmethod
@@ -155,6 +183,25 @@ class AppSettings:
                 'skip_save_dialog',
                 lambda v: _validate_bool('Skip save dialog', v),
                 defaults.skip_save_dialog,
+            ),
+            export_size_mode=_coerce_field(
+                raw, 'export_size_mode', _validate_export_size_mode, defaults.export_size_mode
+            ),
+            export_width=_coerce_field(
+                raw,
+                'export_width',
+                lambda v: _validate_int_range(
+                    'Export width', v, MIN_EXPORT_DIM, MAX_EXPORT_DIM
+                ),
+                defaults.export_width,
+            ),
+            export_height=_coerce_field(
+                raw,
+                'export_height',
+                lambda v: _validate_int_range(
+                    'Export height', v, MIN_EXPORT_DIM, MAX_EXPORT_DIM
+                ),
+                defaults.export_height,
             ),
         )
 

@@ -515,3 +515,61 @@ def test_skip_save_dialog_writes_and_deduplicates_without_prompt(tmp_path: Path)
         str(tmp_path / 'auto-lamp-line.png'),
         str(tmp_path / 'auto-lamp-line-1.png'),
     ]
+
+
+def test_save_plot_export_dimensions_fixed_and_current(tmp_path: Path):
+    import pytest  # pylint: disable=import-outside-toplevel
+    from matplotlib.backends.backend_agg import (  # pylint: disable=import-outside-toplevel
+        FigureCanvasAgg,
+    )
+    from matplotlib.figure import Figure  # pylint: disable=import-outside-toplevel
+    from PIL import Image  # pylint: disable=import-outside-toplevel
+
+    fig = Figure(figsize=(6.4, 4.8), layout='compressed')
+    FigureCanvasAgg(fig)
+    fig.add_subplot(111).plot([400, 500, 600], [1, 3, 2])
+    orig_size = tuple(fig.get_size_inches())
+    item = CapturedSpectrum(spectrum=_make_spectrum('sized'))
+
+    # 1. Fixed mode exports exact configured pixel dimensions and restores figsize
+    io = SpectrumIO(
+        file_template=str(tmp_path / '{name}'),
+        dpi=150,
+        skip_save_dialog=True,
+        export_size_mode='fixed',
+        export_width=1600,
+        export_height=900,
+    )
+    assert io.save_plot(fig, item, graph_type=GraphType.LINE) == (
+        f'Saved as {tmp_path / "sized.png"}'
+    )
+    with Image.open(tmp_path / 'sized.png') as img:
+        assert img.size == (1600, 900)
+    assert tuple(fig.get_size_inches()) == pytest.approx(orig_size)
+
+    # 2. Restores original figure size even if savefig raises OSError
+    io_fail = SpectrumIO(
+        ask_save_path=lambda **_kw: str(tmp_path / 'no_such_dir' / 'fail.png'),
+        dpi=150,
+        export_size_mode='fixed',
+        export_width=1280,
+        export_height=720,
+    )
+    fail_status = io_fail.save_plot(fig, item, graph_type=GraphType.LINE)
+    assert fail_status is not None and fail_status.startswith('Save plot failed: ')
+    assert tuple(fig.get_size_inches()) == pytest.approx(orig_size)
+
+    # 3. Current mode renders at figure's current size * dpi
+    io.export_size_mode = 'current'
+    assert io.save_plot(fig, item, graph_type=GraphType.LINE) == (
+        f'Saved as {tmp_path / "sized-1.png"}'
+    )
+    with Image.open(tmp_path / 'sized-1.png') as img:
+        assert img.size == (round(orig_size[0] * 150), round(orig_size[1] * 150))
+
+    with pytest.raises(ValueError, match='export_size_mode'):
+        io.export_size_mode = 'stretch'
+    with pytest.raises(ValueError, match='export_width'):
+        io.export_width = 0
+    with pytest.raises(ValueError, match='export_height'):
+        io.export_height = True  # type: ignore[assignment]

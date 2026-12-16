@@ -6,8 +6,10 @@ from tkinter import ttk
 
 from tobes_ui.app_settings import (
     AppSettings,
+    MAX_EXPORT_DIM,
     MAX_EXPORT_DPI,
     MAX_HISTORY_SIZE,
+    MIN_EXPORT_DIM,
     MIN_EXPORT_DPI,
     MIN_HISTORY_SIZE,
     TEMPLATE_PLACEHOLDERS,
@@ -39,24 +41,29 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._file_template_var = tk.StringVar(value=settings.file_template)
         self._skip_save_dialog_var = tk.BooleanVar(value=settings.skip_save_dialog)
         self._export_dpi_var = tk.StringVar(value=str(settings.export_dpi))
+        self._export_size_mode_var = tk.StringVar(value=settings.export_size_mode)
+        self._export_width_var = tk.StringVar(value=str(settings.export_width))
+        self._export_height_var = tk.StringVar(value=str(settings.export_height))
         self._error_var = tk.StringVar(value='')
 
+        self._export_dim_widgets: list[ttk.Widget] = []
+        self._first_focus: tk.Widget | None = None
         self._build_ui(settings_path)
+        self._sync_export_dim_state()
+
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
         self.bind('<Escape>', self._on_cancel)
         self.bind('<Return>', self._on_ok)
 
-    def _build_ui(self, settings_path: Path | None) -> None:
-        frame = ttk.Frame(self, padding=12)
-        frame.grid(row=0, column=0, sticky='nsew')
-        frame.grid_columnconfigure(1, weight=1)
+    def _build_general_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
+        section = ttk.LabelFrame(parent, text="General & History", padding=8)
+        section.grid_columnconfigure(1, weight=1)
 
-        row = 0
-        ttk.Label(frame, text="History size:").grid(
-            row=row, column=0, sticky='w', padx=(0, 8), pady=4
+        ttk.Label(section, text="History size:").grid(
+            row=0, column=0, sticky='w', padx=(0, 8), pady=3
         )
         hist_spin = ttk.Spinbox(
-            frame,
+            section,
             from_=MIN_HISTORY_SIZE,
             to=MAX_HISTORY_SIZE,
             textvariable=self._history_size_var,
@@ -66,27 +73,25 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             hist_spin,
             f"Max unlocked entries retained in history ({MIN_HISTORY_SIZE}..{MAX_HISTORY_SIZE})",
         )
-        hist_spin.grid(row=row, column=1, sticky='w', pady=4)
+        hist_spin.grid(row=0, column=1, sticky='w', pady=3)
         self._first_focus = hist_spin
-        row += 1
 
-        ttk.Label(frame, text="Auto-capture:").grid(
-            row=row, column=0, sticky='w', padx=(0, 8), pady=4
+        ttk.Label(section, text="Auto-capture:").grid(
+            row=1, column=0, sticky='w', padx=(0, 8), pady=3
         )
         auto_cbox = ttk.Checkbutton(
-            frame,
+            section,
             text="Capture newly acquired spectra automatically",
             variable=self._auto_capture_var,
         )
         ToolTip(auto_cbox, "Automatically append incoming live captures into history on startup")
-        auto_cbox.grid(row=row, column=1, sticky='w', pady=4)
-        row += 1
+        auto_cbox.grid(row=1, column=1, sticky='w', pady=3)
 
-        ttk.Label(frame, text="Unsaved changes:").grid(
-            row=row, column=0, sticky='w', padx=(0, 8), pady=4
+        ttk.Label(section, text="Unsaved changes:").grid(
+            row=2, column=0, sticky='w', padx=(0, 8), pady=3
         )
         confirm_cbox = ttk.Checkbutton(
-            frame,
+            section,
             text="Confirm before clearing all or quitting with unsaved spectra",
             variable=self._confirm_unsaved_var,
         )
@@ -94,30 +99,32 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             confirm_cbox,
             "Prompt when clearing all spectra or closing the app if history has unsaved changes",
         )
-        confirm_cbox.grid(row=row, column=1, sticky='w', pady=4)
-        row += 1
+        confirm_cbox.grid(row=2, column=1, sticky='w', pady=3)
+        return section
 
-        ttk.Label(frame, text="File template:").grid(
-            row=row, column=0, sticky='w', padx=(0, 8), pady=4
+    def _build_saving_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
+        section = ttk.LabelFrame(parent, text="Saving & Export", padding=8)
+        section.grid_columnconfigure(1, weight=1)
+
+        ttk.Label(section, text="File template:").grid(
+            row=0, column=0, sticky='w', padx=(0, 8), pady=3
         )
-        tpl_entry = ttk.Entry(frame, textvariable=self._file_template_var, width=42)
+        tpl_entry = ttk.Entry(section, textvariable=self._file_template_var, width=42)
         ToolTip(tpl_entry, "Filename template (without extension) for saved JSON and PNG exports")
-        tpl_entry.grid(row=row, column=1, sticky='ew', pady=4)
-        row += 1
+        tpl_entry.grid(row=0, column=1, sticky='ew', pady=3)
 
         placeholders = ', '.join(f'{{{key}}}' for key in TEMPLATE_PLACEHOLDERS)
         ttk.Label(
-            frame,
+            section,
             text=f"Placeholders: {placeholders}",
             foreground='#555555',
-        ).grid(row=row, column=1, sticky='w', pady=(0, 4))
-        row += 1
+        ).grid(row=1, column=1, sticky='w', pady=(0, 3))
 
-        ttk.Label(frame, text="Quick save:").grid(
-            row=row, column=0, sticky='w', padx=(0, 8), pady=4
+        ttk.Label(section, text="Quick save:").grid(
+            row=2, column=0, sticky='w', padx=(0, 8), pady=3
         )
         skip_cbox = ttk.Checkbutton(
-            frame,
+            section,
             text="Skip file save dialog (use file template automatically)",
             variable=self._skip_save_dialog_var,
         )
@@ -125,14 +132,13 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             skip_cbox,
             "Save JSON/PNG directly from file template without opening a Save As dialog",
         )
-        skip_cbox.grid(row=row, column=1, sticky='w', pady=4)
-        row += 1
+        skip_cbox.grid(row=2, column=1, sticky='w', pady=3)
 
-        ttk.Label(frame, text="PNG export DPI:").grid(
-            row=row, column=0, sticky='w', padx=(0, 8), pady=4
+        ttk.Label(section, text="PNG export DPI:").grid(
+            row=3, column=0, sticky='w', padx=(0, 8), pady=3
         )
         dpi_spin = ttk.Spinbox(
-            frame,
+            section,
             from_=MIN_EXPORT_DPI,
             to=MAX_EXPORT_DPI,
             increment=25,
@@ -143,7 +149,69 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             dpi_spin,
             f"Resolution in DPI for saved PNG plots ({MIN_EXPORT_DPI}..{MAX_EXPORT_DPI})",
         )
-        dpi_spin.grid(row=row, column=1, sticky='w', pady=4)
+        dpi_spin.grid(row=3, column=1, sticky='w', pady=3)
+
+        ttk.Label(section, text="PNG dimensions:").grid(
+            row=4, column=0, sticky='nw', padx=(0, 8), pady=3
+        )
+        dim_box = ttk.Frame(section)
+        dim_box.grid(row=4, column=1, sticky='w', pady=3)
+
+        ttk.Radiobutton(
+            dim_box,
+            text="Current window size (at DPI)",
+            variable=self._export_size_mode_var,
+            value='current',
+            command=self._sync_export_dim_state,
+        ).grid(row=0, column=0, columnspan=4, sticky='w')
+
+        ttk.Radiobutton(
+            dim_box,
+            text="Fixed dimensions (px):",
+            variable=self._export_size_mode_var,
+            value='fixed',
+            command=self._sync_export_dim_state,
+        ).grid(row=1, column=0, sticky='w', pady=(2, 0))
+
+        width_spin = ttk.Spinbox(
+            dim_box,
+            from_=MIN_EXPORT_DIM,
+            to=MAX_EXPORT_DIM,
+            increment=10,
+            textvariable=self._export_width_var,
+            width=6,
+        )
+        width_spin.grid(row=1, column=1, sticky='w', padx=(6, 4), pady=(2, 0))
+        x_label = ttk.Label(dim_box, text="×")
+        x_label.grid(row=1, column=2, sticky='w', pady=(2, 0))
+        height_spin = ttk.Spinbox(
+            dim_box,
+            from_=MIN_EXPORT_DIM,
+            to=MAX_EXPORT_DIM,
+            increment=10,
+            textvariable=self._export_height_var,
+            width=6,
+        )
+        height_spin.grid(row=1, column=3, sticky='w', padx=(4, 0), pady=(2, 0))
+        ToolTip(width_spin, f"Target PNG width in pixels ({MIN_EXPORT_DIM}..{MAX_EXPORT_DIM})")
+        ToolTip(height_spin, f"Target PNG height in pixels ({MIN_EXPORT_DIM}..{MAX_EXPORT_DIM})")
+        self._export_dim_widgets = [width_spin, height_spin]
+        return section
+
+    def _sync_export_dim_state(self) -> None:
+        state = 'normal' if self._export_size_mode_var.get() == 'fixed' else 'disabled'
+        for widget in self._export_dim_widgets:
+            widget.configure(state=state)
+
+    def _build_ui(self, settings_path: Path | None) -> None:
+        frame = ttk.Frame(self, padding=12)
+        frame.grid(row=0, column=0, sticky='nsew')
+        frame.grid_columnconfigure(0, weight=1)
+
+        row = 0
+        self._build_general_section(frame).grid(row=row, column=0, sticky='ew', pady=(0, 8))
+        row += 1
+        self._build_saving_section(frame).grid(row=row, column=0, sticky='ew', pady=(0, 4))
         row += 1
 
         if settings_path is not None:
@@ -151,18 +219,18 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
                 frame,
                 text=f"Settings file: {settings_path}",
                 foreground='#555555',
-            ).grid(row=row, column=0, columnspan=2, sticky='w', pady=(6, 0))
+            ).grid(row=row, column=0, sticky='w', pady=(4, 0))
             row += 1
 
         ttk.Label(
             frame,
             textvariable=self._error_var,
             foreground='red',
-        ).grid(row=row, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        ).grid(row=row, column=0, sticky='w', pady=(6, 0))
         row += 1
 
         ttk.Separator(frame, orient='horizontal').grid(
-            row=row, column=0, columnspan=2, sticky='ew', pady=8
+            row=row, column=0, sticky='ew', pady=8
         )
         row += 1
 
@@ -170,7 +238,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
 
     def _add_buttons(self, frame: ttk.Frame, row: int) -> None:
         btn_frame = ttk.Frame(frame)
-        btn_frame.grid(row=row, column=0, columnspan=2, sticky='ew')
+        btn_frame.grid(row=row, column=0, sticky='ew')
         ttk.Button(
             btn_frame, text="Reset defaults", command=self._on_reset_defaults
         ).pack(side='left')
@@ -179,27 +247,25 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         )
         ttk.Button(btn_frame, text="Cancel", command=self._on_cancel).pack(side='right')
 
+    @staticmethod
+    def _parse_int(raw: str, label: str) -> int:
+        try:
+            return int(raw.strip())
+        except ValueError as exc:
+            raise ValueError(f'{label} must be an integer') from exc
+
     def build_settings(self) -> AppSettings:
         """Parse widget values into a validated :class:`AppSettings` instance."""
-        raw_hist = self._history_size_var.get().strip()
-        try:
-            history_size = int(raw_hist)
-        except ValueError as exc:
-            raise ValueError('History size must be an integer') from exc
-
-        raw_dpi = self._export_dpi_var.get().strip()
-        try:
-            export_dpi = int(raw_dpi)
-        except ValueError as exc:
-            raise ValueError('Export DPI must be an integer') from exc
-
         return AppSettings(
-            history_size=history_size,
+            history_size=self._parse_int(self._history_size_var.get(), 'History size'),
             file_template=self._file_template_var.get().strip(),
-            export_dpi=export_dpi,
+            export_dpi=self._parse_int(self._export_dpi_var.get(), 'Export DPI'),
             auto_capture=bool(self._auto_capture_var.get()),
             confirm_unsaved=bool(self._confirm_unsaved_var.get()),
             skip_save_dialog=bool(self._skip_save_dialog_var.get()),
+            export_size_mode=self._export_size_mode_var.get(),
+            export_width=self._parse_int(self._export_width_var.get(), 'Export width'),
+            export_height=self._parse_int(self._export_height_var.get(), 'Export height'),
         )
 
     def validate(self) -> bool:
@@ -231,6 +297,10 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._file_template_var.set(defaults.file_template)
         self._skip_save_dialog_var.set(defaults.skip_save_dialog)
         self._export_dpi_var.set(str(defaults.export_dpi))
+        self._export_size_mode_var.set(defaults.export_size_mode)
+        self._export_width_var.set(str(defaults.export_width))
+        self._export_height_var.set(str(defaults.export_height))
+        self._sync_export_dim_state()
         self._error_var.set('')
 
     def show_modal(self) -> AppSettings | None:

@@ -98,6 +98,9 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             auto_capture=loaded.auto_capture,
             confirm_unsaved=loaded.confirm_unsaved,
             skip_save_dialog=loaded.skip_save_dialog,
+            export_size_mode=loaded.export_size_mode,
+            export_width=loaded.export_width,
+            export_height=loaded.export_height,
         )
         self._state = PlotState(
             history_size=self._settings.history_size,
@@ -116,6 +119,9 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             file_template=self._file_template,
             dpi=self._settings.export_dpi,
             skip_save_dialog=self._settings.skip_save_dialog,
+            export_size_mode=self._settings.export_size_mode,
+            export_width=self._settings.export_width,
+            export_height=self._settings.export_height,
         )
         self._capture_flags: dict[str, bool] = {}
         self._pending_motion_event = None
@@ -161,6 +167,9 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             auto_capture=self._state.auto_capture,
             confirm_unsaved=self._settings.confirm_unsaved,
             skip_save_dialog=self._io.skip_save_dialog,
+            export_size_mode=self._io.export_size_mode,
+            export_width=self._io.export_width,
+            export_height=self._io.export_height,
         )
 
     def apply_app_settings(
@@ -175,6 +184,9 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         self._io.file_template = settings.file_template
         self._io.dpi = settings.export_dpi
         self._io.skip_save_dialog = settings.skip_save_dialog
+        self._io.export_size_mode = settings.export_size_mode
+        self._io.export_width = settings.export_width
+        self._io.export_height = settings.export_height
         self.action_auto_capture_into_history(settings.auto_capture)
         if 'auto_capture_button' in self._ui_elements:
             self._ui_elements.auto_capture_button.set_state(settings.auto_capture)

@@ -10,6 +10,7 @@ from tobes_ui.app_settings import (
     AppSettings,
     AppSettingsStore,
     MAX_HISTORY_SIZE,
+    MIN_EXPORT_DIM,
     MIN_EXPORT_DPI,
 )
 from tobes_ui.new_plot import PlotGUI
@@ -37,20 +38,32 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
     initial = AppSettings(
         history_size=75,
         file_template='{name}-{graph_type}',
-        export_dpi=150,
+        export_dpi=200,
         auto_capture=False,
         confirm_unsaved=False,
         skip_save_dialog=True,
+        export_size_mode='fixed',
+        export_width=1366,
+        export_height=768,
     )
     dlg = AppOptionsDialog(tk_root, initial, settings_path=tmp_path / 'settings.json')
     try:
         assert dlg.title() == 'Application Options'
         assert dlg._history_size_var.get() == '75'
         assert dlg._file_template_var.get() == '{name}-{graph_type}'
-        assert dlg._export_dpi_var.get() == '150'
+        assert dlg._export_dpi_var.get() == '200'
         assert dlg._auto_capture_var.get() is False
         assert dlg._confirm_unsaved_var.get() is False
         assert dlg._skip_save_dialog_var.get() is True
+        assert dlg._export_size_mode_var.get() == 'fixed'
+        assert dlg._export_width_var.get() == '1366'
+        assert dlg._export_height_var.get() == '768'
+        assert all(str(w.cget('state')) == 'normal' for w in dlg._export_dim_widgets)
+
+        # Switching to 'current' disables dimension spinboxes
+        dlg._export_size_mode_var.set('current')
+        dlg._sync_export_dim_state()
+        assert all(str(w.cget('state')) == 'disabled' for w in dlg._export_dim_widgets)
 
         # Invalid inputs populate inline error and block OK without destroying dialog
         for attr, bad_val in (
@@ -59,6 +72,9 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
             ('_history_size_var', str(MAX_HISTORY_SIZE + 1)),
             ('_export_dpi_var', str(MIN_EXPORT_DPI - 1)),
             ('_export_dpi_var', 'xyz'),
+            ('_export_width_var', str(MIN_EXPORT_DIM - 1)),
+            ('_export_width_var', 'wide'),
+            ('_export_height_var', '99999'),
             ('_file_template_var', ''),
             ('_file_template_var', '{missing}'),
         ):
@@ -73,6 +89,7 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         dlg._on_reset_defaults()
         assert dlg._error_var.get() == ''
         assert dlg.build_settings() == AppSettings()
+        assert all(str(w.cget('state')) == 'disabled' for w in dlg._export_dim_widgets)
 
         # Modify all fields and confirm OK
         dlg._history_size_var.set('30')
@@ -81,6 +98,10 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         dlg._auto_capture_var.set(False)
         dlg._confirm_unsaved_var.set(False)
         dlg._skip_save_dialog_var.set(True)
+        dlg._export_size_mode_var.set('fixed')
+        dlg._sync_export_dim_state()
+        dlg._export_width_var.set('1280')
+        dlg._export_height_var.set('720')
         dlg._on_ok()
         assert dlg.result == AppSettings(
             history_size=30,
@@ -89,6 +110,9 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
             auto_capture=False,
             confirm_unsaved=False,
             skip_save_dialog=True,
+            export_size_mode='fixed',
+            export_width=1280,
+            export_height=720,
         )
     finally:
         if dlg.winfo_exists():
@@ -173,13 +197,16 @@ def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, 
     assert gui._state.history_size == 5
     assert not store.path.exists()
 
-    # 2. Confirm smaller history_size + new template/DPI/auto_capture/skip_save_dialog via dialog
+    # 2. Confirm smaller history_size + new template/DPI/auto_capture/skip/export_size via dialog
     updated = AppSettings(
         history_size=2,
         file_template='{name}-{graph_type}',
         export_dpi=450,
         auto_capture=False,
         skip_save_dialog=True,
+        export_size_mode='fixed',
+        export_width=1440,
+        export_height=900,
     )
     monkeypatch.setattr('tobes_ui.new_plot.show_app_options_dialog', lambda *_a, **_kw: updated)
     gui._action_app_options()
@@ -191,6 +218,9 @@ def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, 
     assert gui._io.file_template == '{name}-{graph_type}'
     assert gui._io.dpi == 450
     assert gui._io.skip_save_dialog is True
+    assert gui._io.export_size_mode == 'fixed'
+    assert gui._io.export_width == 1440
+    assert gui._io.export_height == 900
     assert gui._state.auto_capture is False
     assert auto_btn.states[-1] is False and snap_btn.disabled is False
     assert store.load() == updated
