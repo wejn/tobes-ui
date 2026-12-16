@@ -97,6 +97,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             export_dpi=loaded.export_dpi,
             auto_capture=loaded.auto_capture,
             confirm_unsaved=loaded.confirm_unsaved,
+            skip_save_dialog=loaded.skip_save_dialog,
         )
         self._state = PlotState(
             history_size=self._settings.history_size,
@@ -114,6 +115,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         self._io = SpectrumIO(
             file_template=self._file_template,
             dpi=self._settings.export_dpi,
+            skip_save_dialog=self._settings.skip_save_dialog,
         )
         self._capture_flags: dict[str, bool] = {}
         self._pending_motion_event = None
@@ -158,6 +160,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             export_dpi=self._io.dpi,
             auto_capture=self._state.auto_capture,
             confirm_unsaved=self._settings.confirm_unsaved,
+            skip_save_dialog=self._io.skip_save_dialog,
         )
 
     def apply_app_settings(
@@ -171,6 +174,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         self._file_template = settings.file_template
         self._io.file_template = settings.file_template
         self._io.dpi = settings.export_dpi
+        self._io.skip_save_dialog = settings.skip_save_dialog
         self.action_auto_capture_into_history(settings.auto_capture)
         if 'auto_capture_button' in self._ui_elements:
             self._ui_elements.auto_capture_button.set_state(settings.auto_capture)

@@ -25,6 +25,7 @@ MAX_EXPORT_DPI = 1200
 
 DEFAULT_AUTO_CAPTURE = True
 DEFAULT_CONFIRM_UNSAVED = True
+DEFAULT_SKIP_SAVE_DIALOG = False
 
 TEMPLATE_PLACEHOLDERS = (
     'name',
@@ -87,6 +88,7 @@ class AppSettings:
     export_dpi: int = DEFAULT_EXPORT_DPI
     auto_capture: bool = DEFAULT_AUTO_CAPTURE
     confirm_unsaved: bool = DEFAULT_CONFIRM_UNSAVED
+    skip_save_dialog: bool = DEFAULT_SKIP_SAVE_DIALOG
 
     def __post_init__(self) -> None:
         _validate_int_range(
@@ -98,6 +100,7 @@ class AppSettings:
         )
         _validate_bool('Auto capture', self.auto_capture)
         _validate_bool('Confirm unsaved', self.confirm_unsaved)
+        _validate_bool('Skip save dialog', self.skip_save_dialog)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize settings into a versioned JSON-compatible dictionary."""
@@ -108,6 +111,7 @@ class AppSettings:
             'export_dpi': self.export_dpi,
             'auto_capture': self.auto_capture,
             'confirm_unsaved': self.confirm_unsaved,
+            'skip_save_dialog': self.skip_save_dialog,
         }
 
     @classmethod
@@ -145,6 +149,12 @@ class AppSettings:
                 'confirm_unsaved',
                 lambda v: _validate_bool('Confirm unsaved', v),
                 defaults.confirm_unsaved,
+            ),
+            skip_save_dialog=_coerce_field(
+                raw,
+                'skip_save_dialog',
+                lambda v: _validate_bool('Skip save dialog', v),
+                defaults.skip_save_dialog,
             ),
         )
 

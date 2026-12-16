@@ -14,6 +14,7 @@ from tobes_ui.app_settings import (
     DEFAULT_EXPORT_DPI,
     DEFAULT_FILE_TEMPLATE,
     DEFAULT_HISTORY_SIZE,
+    DEFAULT_SKIP_SAVE_DIALOG,
     MAX_EXPORT_DPI,
     MAX_HISTORY_SIZE,
     MIN_EXPORT_DPI,
@@ -38,6 +39,7 @@ def test_app_settings_defaults_validation_and_template_checks():
     assert defaults.export_dpi == DEFAULT_EXPORT_DPI
     assert defaults.auto_capture is DEFAULT_AUTO_CAPTURE
     assert defaults.confirm_unsaved is DEFAULT_CONFIRM_UNSAVED
+    assert defaults.skip_save_dialog is DEFAULT_SKIP_SAVE_DIALOG
 
     custom = AppSettings(
         history_size=120,
@@ -45,6 +47,7 @@ def test_app_settings_defaults_validation_and_template_checks():
         export_dpi=150,
         auto_capture=False,
         confirm_unsaved=False,
+        skip_save_dialog=True,
     )
     assert AppSettings.from_dict(custom.to_dict()) == custom
     assert custom.to_dict()['version'] == SCHEMA_VERSION
@@ -69,6 +72,9 @@ def test_app_settings_defaults_validation_and_template_checks():
     with pytest.raises(ValueError, match='Confirm unsaved'):
         AppSettings(confirm_unsaved='no')  # type: ignore[arg-type]
 
+    with pytest.raises(ValueError, match='Skip save dialog'):
+        AppSettings(skip_save_dialog='yes')  # type: ignore[arg-type]
+
 
 def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
     parsed = AppSettings.from_dict({
@@ -79,6 +85,7 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         'export_dpi': 600,  # valid -> keep
         'auto_capture': 'nope',  # invalid -> fallback
         'confirm_unsaved': 'maybe',  # invalid -> fallback
+        'skip_save_dialog': 'invalid',  # invalid -> fallback
     })
     assert parsed == AppSettings(
         history_size=DEFAULT_HISTORY_SIZE,
@@ -86,6 +93,7 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         export_dpi=600,
         auto_capture=DEFAULT_AUTO_CAPTURE,
         confirm_unsaved=DEFAULT_CONFIRM_UNSAVED,
+        skip_save_dialog=DEFAULT_SKIP_SAVE_DIALOG,
     )
 
 

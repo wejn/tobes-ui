@@ -467,3 +467,51 @@ def test_path_from_template_sanitizes_cross_platform_hazards():
 
     assert sanitize_filename_component('..') == ''
     assert sanitize_output_path('COM1/aux. ..txt') == Path('_COM1/_aux.txt')
+
+
+def test_skip_save_dialog_writes_and_deduplicates_without_prompt(tmp_path: Path):
+    def _unexpected_prompt(**_kw):
+        raise AssertionError("Save As dialog must not be opened when skip_save_dialog=True")
+
+    spec = _make_spectrum('auto-lamp')
+    io = SpectrumIO(
+        file_template=str(tmp_path / '{name}{graph_type}'),
+        ask_save_path=_unexpected_prompt,
+        skip_save_dialog=True,
+    )
+    assert io.skip_save_dialog is True
+
+    # Multiple unsaved spectra sharing a template are deduplicated without prompting
+    saved: list[tuple[int, str]] = []
+    entries = [
+        (1, CapturedSpectrum(spectrum=spec, file_name=None, dirty=True)),
+        (2, CapturedSpectrum(spectrum=spec, file_name=None, dirty=True)),
+        (3, CapturedSpectrum(spectrum=spec, file_name=None, dirty=True)),
+    ]
+    status = io.save_items(entries, on_saved=lambda uid, fn: saved.append((uid, fn)))
+    assert status == 'Multi-save 3/3: ok=3'
+    p0 = tmp_path / 'auto-lamp.json'
+    p1 = tmp_path / 'auto-lamp-1.json'
+    p2 = tmp_path / 'auto-lamp-2.json'
+    assert saved == [(1, f'json:{p0}'), (2, f'json:{p1}'), (3, f'json:{p2}')]
+    assert p0.exists() and p1.exists() and p2.exists()
+
+    # Plot save also bypasses Save As and avoids overwriting existing PNGs
+    png_calls: list[str] = []
+
+    class _FakeFig:
+        def savefig(self, filename, **_kw):
+            png_calls.append(filename)
+            Path(filename).write_bytes(b'PNG')
+
+    item = CapturedSpectrum(spectrum=spec)
+    assert io.save_plot(_FakeFig(), item, graph_type=GraphType.LINE) == (
+        f'Saved as {tmp_path / "auto-lamp-line.png"}'
+    )
+    assert io.save_plot(_FakeFig(), item, graph_type=GraphType.LINE) == (
+        f'Saved as {tmp_path / "auto-lamp-line-1.png"}'
+    )
+    assert png_calls == [
+        str(tmp_path / 'auto-lamp-line.png'),
+        str(tmp_path / 'auto-lamp-line-1.png'),
+    ]

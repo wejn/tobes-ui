@@ -91,6 +91,18 @@ def sanitize_output_path(rendered: str, *, fallback_stem: str = 'spectrum') -> P
     return Path(*sanitized_parts) if sanitized_parts else Path(fallback_stem)
 
 
+def _unique_path(path: Path) -> Path:
+    """Return ``path`` or the first non-existent ``stem-N.ext`` variant if it exists."""
+    if not path.exists():
+        return path
+    idx = 1
+    while True:
+        candidate = path.with_name(f'{path.stem}-{idx}{path.suffix}')
+        if not candidate.exists():
+            return candidate
+        idx += 1
+
+
 OPEN_FILETYPES = [
     ('JSON files', '*.json'),
     ('CSV files', '*.csv'),
@@ -107,10 +119,10 @@ PNG_SAVE_FILETYPES = [
 ]
 
 
-class SpectrumIO:
+class SpectrumIO:  # pylint: disable=too-many-instance-attributes
     """Testable coordinator for spectrum file I/O and plot export."""
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments
         self,
         file_template: str | None = None,
         *,
@@ -118,12 +130,14 @@ class SpectrumIO:
         ask_save_path: Callable[..., str] | None = None,
         loader: Callable[[str], tuple[Spectrum, str]] | None = None,
         dpi: int = 300,
+        skip_save_dialog: bool = False,
     ) -> None:
         self.file_template = file_template
         self._ask_open_paths = ask_open_paths
         self._ask_save_path = ask_save_path
         self._loader = loader
         self._dpi = dpi
+        self._skip_save_dialog = bool(skip_save_dialog)
 
     @property
     def dpi(self) -> int:
@@ -135,6 +149,15 @@ class SpectrumIO:
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ValueError(f'dpi must be a positive integer, got {value!r}')
         self._dpi = value
+
+    @property
+    def skip_save_dialog(self) -> bool:
+        """Whether automatic template-based paths bypass Save As dialogs."""
+        return self._skip_save_dialog
+
+    @skip_save_dialog.setter
+    def skip_save_dialog(self, value: bool) -> None:
+        self._skip_save_dialog = bool(value)
 
     def _open_dialog(self, **kwargs: Any) -> Sequence[str]:
         fn = filedialog.askopenfilenames if self._ask_open_paths is None else self._ask_open_paths
@@ -235,17 +258,20 @@ class SpectrumIO:
                 base_name = file_id if type_ is not None else file_name
                 path = Path(base_name + '.json')
 
-            name = f'"{item.spectrum.name}"' if item.spectrum.name else 'spectrum'
-            filename = self._save_dialog(
-                title=f'Save {name} as...',
-                defaultextension='.json',
-                filetypes=JSON_SAVE_FILETYPES,
-                initialfile=path.name,
-                initialdir=path.parent,
-                confirmoverwrite=True,
-            )
-            if not filename:
-                return 'no_filename', None, None
+            if self._skip_save_dialog:
+                filename = str(_unique_path(path))
+            else:
+                name = f'"{item.spectrum.name}"' if item.spectrum.name else 'spectrum'
+                filename = self._save_dialog(
+                    title=f'Save {name} as...',
+                    defaultextension='.json',
+                    filetypes=JSON_SAVE_FILETYPES,
+                    initialfile=path.name,
+                    initialdir=path.parent,
+                    confirmoverwrite=True,
+                )
+                if not filename:
+                    return 'no_filename', None, None
             file_name = format_typed_target('json', filename)
             type_, file_id = split_typed_name(file_name)
 
@@ -342,19 +368,22 @@ class SpectrumIO:
         path = self.path_from_template(
             'png', item, graph_type=graph_type, with_graph_type=True, now=now
         )
-        spectrum = item.spectrum
-        name = f'"{spectrum.name}"' if spectrum is not None and spectrum.name else 'plot'
-        filename = self._save_dialog(
-            title=f'Save {name} as...',
-            defaultextension='.png',
-            filetypes=PNG_SAVE_FILETYPES,
-            initialfile=path.name,
-            initialdir=path.parent,
-            confirmoverwrite=True,
-        )
-        if not filename:
-            LOGGER.debug('no filename, skip')
-            return None
+        if self._skip_save_dialog:
+            filename = str(_unique_path(path))
+        else:
+            spectrum = item.spectrum
+            name = f'"{spectrum.name}"' if spectrum is not None and spectrum.name else 'plot'
+            filename = self._save_dialog(
+                title=f'Save {name} as...',
+                defaultextension='.png',
+                filetypes=PNG_SAVE_FILETYPES,
+                initialfile=path.name,
+                initialdir=path.parent,
+                confirmoverwrite=True,
+            )
+            if not filename:
+                LOGGER.debug('no filename, skip')
+                return None
 
         try:
             figure.savefig(filename, format='png', dpi=self._dpi)

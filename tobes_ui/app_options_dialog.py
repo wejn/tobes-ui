@@ -37,6 +37,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._auto_capture_var = tk.BooleanVar(value=settings.auto_capture)
         self._confirm_unsaved_var = tk.BooleanVar(value=settings.confirm_unsaved)
         self._file_template_var = tk.StringVar(value=settings.file_template)
+        self._skip_save_dialog_var = tk.BooleanVar(value=settings.skip_save_dialog)
         self._export_dpi_var = tk.StringVar(value=str(settings.export_dpi))
         self._error_var = tk.StringVar(value='')
 
@@ -112,6 +113,21 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         ).grid(row=row, column=1, sticky='w', pady=(0, 4))
         row += 1
 
+        ttk.Label(frame, text="Quick save:").grid(
+            row=row, column=0, sticky='w', padx=(0, 8), pady=4
+        )
+        skip_cbox = ttk.Checkbutton(
+            frame,
+            text="Skip file save dialog (use file template automatically)",
+            variable=self._skip_save_dialog_var,
+        )
+        ToolTip(
+            skip_cbox,
+            "Save JSON/PNG directly from file template without opening a Save As dialog",
+        )
+        skip_cbox.grid(row=row, column=1, sticky='w', pady=4)
+        row += 1
+
         ttk.Label(frame, text="PNG export DPI:").grid(
             row=row, column=0, sticky='w', padx=(0, 8), pady=4
         )
@@ -183,6 +199,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             export_dpi=export_dpi,
             auto_capture=bool(self._auto_capture_var.get()),
             confirm_unsaved=bool(self._confirm_unsaved_var.get()),
+            skip_save_dialog=bool(self._skip_save_dialog_var.get()),
         )
 
     def validate(self) -> bool:
@@ -212,6 +229,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._auto_capture_var.set(defaults.auto_capture)
         self._confirm_unsaved_var.set(defaults.confirm_unsaved)
         self._file_template_var.set(defaults.file_template)
+        self._skip_save_dialog_var.set(defaults.skip_save_dialog)
         self._export_dpi_var.set(str(defaults.export_dpi))
         self._error_var.set('')
 
