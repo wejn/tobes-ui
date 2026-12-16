@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tobes_ui.graph_options import OptionSpec
+from tobes_ui.graph_options import GraphOptionsStore, OptionSpec
 from tobes_ui.graphs import (
     Graph,
     GraphCIE1931,
@@ -1153,6 +1153,7 @@ def test_plot_gui_startup_and_switch_render_once_without_churn(monkeypatch):
         initial_data={'sample.json': spec},
         graph_type=GraphType.LINE,
         refresh_type=RefreshType.DISABLED,
+        graph_options_store=GraphOptionsStore(),
         view=view,
     )
     try:

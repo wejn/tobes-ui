@@ -11,7 +11,11 @@ from typing import Literal
 import matplotlib
 
 from tobes_ui.app_options_dialog import show_app_options_dialog
-from tobes_ui.app_settings import AppSettings, AppSettingsStore
+from tobes_ui.app_settings import (
+    AppSettings,
+    AppSettingsStore,
+    default_graph_options_path,
+)
 from tobes_ui.common import Timer
 from tobes_ui.common_gui import (
     AcquisitionCallbacks,
@@ -61,6 +65,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         history_size=None,
         *,
         settings_store: AppSettingsStore | None = None,
+        graph_options_store: GraphOptionsStore | None = None,
         view: PlotView | None = None,
     ):
         if not initial_data:
@@ -103,7 +108,12 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._graph_type: GraphType | None = None
         self._graph = None
         self._graph_options = None
-        self._graph_options_store = GraphOptionsStore()
+        self._graph_options_store = (
+            GraphOptionsStore(path=default_graph_options_path())
+            if graph_options_store is None
+            else graph_options_store
+        )
+        self._graph_options_store.load()
         self._graph_lim_fetchers = {
             'xlim': self._xlim,
             'ylim': self._ylim,
@@ -528,6 +538,10 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         changed, effective = self._graph_options_store.set(self._graph_type, spec, value)
         if not changed:
             return
+        try:
+            self._graph_options_store.save()
+        except OSError as exc:
+            LOGGER.warning("Failed to save graph options: %s", exc)
         LOGGER.debug("graph option %s -> %s", key, effective)
         result = self._graph.apply_options(key, effective)
         if result.xlim_changed and self._graph.zoomable:

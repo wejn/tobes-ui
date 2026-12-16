@@ -12,6 +12,7 @@ from tobes_ui.app_settings import (
     MIN_EXPORT_DIM,
     MIN_EXPORT_DPI,
 )
+from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.new_plot import PlotGUI
 from tobes_ui.plot_view import HistoryWidgets, PlotAreaWidgets, ToolbarWidgets
 from tobes_ui.types import GraphType, RefreshType
@@ -318,6 +319,7 @@ def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, t
         refresh_type=RefreshType.DISABLED,
         graph_type=GraphType.LINE,
         settings_store=store,
+        graph_options_store=GraphOptionsStore(),
         view=PlotView.headless(root),
     )
     try:
@@ -340,6 +342,7 @@ def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, t
         file_template='cli-{name}',
         history_size=33,
         settings_store=store,
+        graph_options_store=GraphOptionsStore(),
         view=PlotView.headless(root_override),
     )
     try:

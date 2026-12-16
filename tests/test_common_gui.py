@@ -17,6 +17,7 @@ from tobes_ui.common_gui import (
     close_window,
     configure_window,
 )
+from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.logger import LOGGER
 from tobes_ui.new_plot import PlotGUI
 from tobes_ui.spectrometer import CaptureError, ExposureMode
@@ -278,6 +279,7 @@ def test_plot_gui_initializes_state_before_ui_and_handles_disabled_with_spectrom
         graph_type=GraphType.LINE,
         refresh_type=RefreshType.DISABLED,
         file_template='tpl-{name}',
+        graph_options_store=GraphOptionsStore(),
     )
     try:
         assert observed_in_build == {

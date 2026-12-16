@@ -236,15 +236,53 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
         )
 
 
-def default_settings_path() -> Path:
-    """Return platform-appropriate path for persisted user application settings."""
+def default_config_dir() -> Path:
+    """Return platform-appropriate directory for persisted user configuration."""
     if sys.platform == 'win32':
         base = Path(os.environ.get('APPDATA') or (Path.home() / 'AppData' / 'Roaming'))
     elif sys.platform == 'darwin':
         base = Path.home() / 'Library' / 'Application Support'
     else:
         base = Path(os.environ.get('XDG_CONFIG_HOME') or (Path.home() / '.config'))
-    return base / 'tobes-ui' / 'settings.json'
+    return base / 'tobes-ui'
+
+
+def default_settings_path() -> Path:
+    """Return platform-appropriate path for persisted user application settings."""
+    return default_config_dir() / 'settings.json'
+
+
+def default_graph_options_path() -> Path:
+    """Return platform-appropriate path for persisted per-graph display/axis options."""
+    return default_config_dir() / 'graph_options.json'
+
+
+def atomic_write_json(
+    path: Path, payload: Mapping[str, Any], *, prefix: str = '.settings-'
+) -> None:
+    """Atomically write ``payload`` as formatted UTF-8 JSON to ``path``."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    encoded = json.dumps(payload, indent=2, sort_keys=True) + '\n'
+    tmp_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='w',
+            encoding='utf-8',
+            dir=path.parent,
+            prefix=prefix,
+            suffix='.tmp',
+            delete=False,
+        ) as tmp_file:
+            tmp_name = tmp_file.name
+            tmp_file.write(encoded)
+        os.replace(tmp_name, path)
+        tmp_name = None
+    finally:
+        if tmp_name is not None:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
 
 
 class AppSettingsStore:
@@ -279,25 +317,4 @@ class AppSettingsStore:
 
     def save(self, settings: AppSettings) -> None:
         """Atomically persist settings as formatted UTF-8 JSON."""
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(settings.to_dict(), indent=2, sort_keys=True) + '\n'
-        tmp_name: str | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode='w',
-                encoding='utf-8',
-                dir=self._path.parent,
-                prefix='.settings-',
-                suffix='.tmp',
-                delete=False,
-            ) as tmp_file:
-                tmp_name = tmp_file.name
-                tmp_file.write(payload)
-            os.replace(tmp_name, self._path)
-            tmp_name = None
-        finally:
-            if tmp_name is not None:
-                try:
-                    os.unlink(tmp_name)
-                except OSError:
-                    pass
+        atomic_write_json(self._path, settings.to_dict(), prefix='.settings-')

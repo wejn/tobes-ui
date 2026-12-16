@@ -1,6 +1,7 @@
 """Headless unit tests for OptionSpec, GraphOptionsStore, GraphOptionsPanel, and Graphs."""
 
 from datetime import datetime
+import json
 
 import matplotlib
 
@@ -14,11 +15,12 @@ from tobes_ui.graph_options import GraphOptionsPanel, GraphOptionsStore, OptionS
 from tobes_ui.graphs import (
     GraphCIE1931, GraphLine, GraphSpectrum, GraphTM3018, OptionApplyResult, XYGraph,
 )
-from tobes_ui.plot_view import PlotAreaWidgets
+from tobes_ui.new_plot import PlotGUI
+from tobes_ui.plot_view import PlotAreaWidgets, PlotView
 from tobes_ui.spectrometer import ExposureMode, ExposureStatus, Spectrum
-from tobes_ui.types import GraphType
+from tobes_ui.types import GraphType, RefreshType
 
-from tests.gui_helpers import make_headless_plot_gui
+from tests.gui_helpers import HeadlessRoot, _MemorySettingsStore, make_headless_plot_gui
 
 matplotlib.use('Agg')
 
@@ -996,3 +998,141 @@ def test_display_control_option_spec_and_shared_store():
     assert changed is True
     assert eff == {'raw_data': True}
     assert store.get(GraphType.SPECTRUM, display_spec) == {'raw_data': True}
+
+
+def test_graph_options_store_persistence_round_trip_and_recovery(tmp_path):
+    shared_y = next(s for s in GraphLine.OPTION_PANELS if s.key == 'y_axis')
+    shared_disp = next(s for s in GraphLine.OPTION_PANELS if s.key == 'display')
+    per_graph_spec = OptionSpec(
+        key='custom_per_type',
+        control_cls=_StubControl,
+        title='Custom',
+        shared=False,
+        default={'mode': 'auto', 'nested': {'a': 1}},
+    )
+
+    cfg_path = tmp_path / 'nested' / 'graph_options.json'
+    store = GraphOptionsStore(path=cfg_path)
+    assert store.path == cfg_path
+    # Missing file load keeps defaults cleanly
+    store.load()
+    assert store.get(GraphType.LINE, shared_y)['mode'] == 'auto'
+
+    store.set(
+        GraphType.LINE,
+        shared_y,
+        {'mode': 'fixed', 'min': 1.0, 'max': 250.0, 'scale': 'log'},
+    )
+    store.set(GraphType.LINE, shared_disp, {'raw_data': True, 'show_shadows': True})
+    store.set(
+        GraphType.CIE1931,
+        per_graph_spec,
+        {'mode': 'manual', 'nested': {'a': 42}},
+    )
+    store.save()
+
+    assert cfg_path.exists()
+    assert not list(cfg_path.parent.glob('*.tmp'))
+    raw = json.loads(cfg_path.read_text(encoding='utf-8'))
+    assert raw['shared']['y_axis']['scale'] == 'log'
+    assert raw['per_graph']['CIE1931']['custom_per_type'] == {
+        'mode': 'manual',
+        'nested': {'a': 42},
+    }
+
+    reloaded = GraphOptionsStore(path=cfg_path)
+    reloaded.load()
+    assert reloaded.get(GraphType.LINE, shared_y) == {
+        'mode': 'fixed',
+        'min': 1.0,
+        'max': 250.0,
+        'scale': 'log',
+    }
+    spectrum_disp = next(s for s in GraphSpectrum.OPTION_PANELS if s.key == 'display')
+    assert reloaded.get(GraphType.SPECTRUM, spectrum_disp) == {'raw_data': True}
+    assert reloaded.get(GraphType.CIE1931, per_graph_spec) == {
+        'mode': 'manual',
+        'nested': {'a': 42},
+    }
+    assert reloaded.get(GraphType.LINE, per_graph_spec) == {'mode': 'auto', 'nested': {'a': 1}}
+
+    # Tolerates unknown GraphType and malformed entries while loading valid ones
+    cfg_path.write_text(
+        json.dumps(
+            {
+                'shared': {
+                    'display': {'raw_data': True},
+                    'bad_scalar': 123,
+                },
+                'per_graph': {
+                    'NO_SUCH_GRAPH': {'custom_per_type': {'mode': 'x'}},
+                    'CIE1931': 'not-a-dict',
+                    'CIE1960UCS': {'custom_per_type': {'mode': 'valid'}, 'bad': 'skip'},
+                },
+            }
+        ),
+        encoding='utf-8',
+    )
+    reloaded.load()
+    assert reloaded.get(GraphType.LINE, shared_disp) == {'raw_data': True, 'show_shadows': False}
+    assert reloaded.get(GraphType.CIE1960UCS, per_graph_spec) == {
+        'mode': 'valid',
+        'nested': {'a': 1},
+    }
+
+    # Corrupt JSON and non-object payload fall back cleanly without raising
+    cfg_path.write_text('{invalid json', encoding='utf-8')
+    reloaded.load()
+    assert reloaded.get(GraphType.LINE, shared_disp)['raw_data'] is False
+
+    cfg_path.write_text('[1, 2, 3]', encoding='utf-8')
+    reloaded.load()
+    assert reloaded.get(GraphType.LINE, shared_disp)['raw_data'] is False
+
+
+def test_plot_gui_persists_and_reloads_graph_options(tmp_path, monkeypatch):
+    cfg_path = tmp_path / 'graph_options.json'
+
+    def _build_gui(store):
+        root = HeadlessRoot()
+        return PlotGUI(
+            root,
+            spectrometer=None,
+            graph_type=GraphType.LINE,
+            refresh_type=RefreshType.DISABLED,
+            settings_store=_MemorySettingsStore(),
+            graph_options_store=store,
+            view=PlotView.headless(
+                root,
+                plot_area=PlotAreaWidgets(plot_canvas=make_canvas()),
+                initial_title=PlotGUI.APP_TITLE,
+            ),
+        )
+
+    store1 = GraphOptionsStore(path=cfg_path)
+    gui1 = _build_gui(store1)
+    try:
+        gui1._on_graph_option_change('display', {'raw_data': True, 'show_shadows': True})  # pylint: disable=protected-access
+        gui1._on_graph_option_change(  # pylint: disable=protected-access
+            'y_axis', {'mode': 'fixed', 'min': 5.0, 'max': 50.0, 'scale': 'log'}
+        )
+        assert cfg_path.exists()
+
+        # OSError while saving must log warning and keep in-memory state intact
+        monkeypatch.setattr(
+            store1, 'save', lambda: (_ for _ in ()).throw(OSError('disk full'))
+        )
+        gui1._on_graph_option_change('overlays', {'photopic': True})  # pylint: disable=protected-access
+        assert gui1._graph._options['overlays']['photopic'] is True  # pylint: disable=protected-access
+    finally:
+        gui1.close()
+
+    store2 = GraphOptionsStore(path=cfg_path)
+    gui2 = _build_gui(store2)
+    try:
+        assert gui2._graph._options['display']['raw_data'] is True  # pylint: disable=protected-access
+        assert gui2._graph._options['display']['show_shadows'] is True  # pylint: disable=protected-access
+        assert gui2._graph._options['y_axis']['scale'] == 'log'  # pylint: disable=protected-access
+        assert gui2._graph.ylim == pytest.approx((5.0, 50.0))  # pylint: disable=protected-access
+    finally:
+        gui2.close()

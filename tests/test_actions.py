@@ -964,7 +964,17 @@ def test_plot_gui_shortcuts_fully_registered_in_view_registry():
         pytest.skip(f'Tk display unavailable: {exc}')
     root.withdraw()
 
-    gui = PlotGUI(root, None, refresh_type=RefreshType.NONE, graph_type=GraphType.LINE)
+    from tobes_ui.graph_options import (  # pylint: disable=import-outside-toplevel
+        GraphOptionsStore,
+    )
+
+    gui = PlotGUI(
+        root,
+        None,
+        refresh_type=RefreshType.NONE,
+        graph_type=GraphType.LINE,
+        graph_options_store=GraphOptionsStore(),
+    )
     try:
         root.update_idletasks()
         reg = gui._view.shortcuts

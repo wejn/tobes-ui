@@ -3,14 +3,18 @@
 from collections.abc import Callable, Mapping, Sequence
 import copy
 from dataclasses import dataclass, field
+import json
+from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 from typing import Any, Literal
 
-
+from tobes_ui.app_settings import atomic_write_json
 from tobes_ui.controls.axis_control import AxisControl
 from tobes_ui.controls.display import DisplayControl
 from tobes_ui.controls.overlays import OverlaysControl
+from tobes_ui.logger import LOGGER
+from tobes_ui.types import GraphType
 from tobes_ui.wrap_frame import WrapFrame
 
 
@@ -124,10 +128,16 @@ def build_overlays_option_spec(*, show_bands_toggle: bool = True) -> OptionSpec:
 
 
 class GraphOptionsStore:
-    """In-memory store of graph options supporting shared and per-type specs."""
+    """Store of graph options supporting shared, per-type, and JSON persistence."""
 
-    def __init__(self) -> None:
+    def __init__(self, path: Path | str | None = None) -> None:
+        self._path = Path(path) if path is not None else None
         self._data: dict[Any, dict[str, Any]] = {}
+
+    @property
+    def path(self) -> Path | None:
+        """Filesystem path where graph options JSON is persisted, if any."""
+        return self._path
 
     @staticmethod
     def _store_key(graph_type: Any, spec: OptionSpec) -> Any:
@@ -182,6 +192,119 @@ class GraphOptionsStore:
             self._data[skey] = copy.deepcopy(new_stored)
 
         return changed, new_effective
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize stored shared and per-graph option dictionaries to JSON-friendly dicts."""
+        shared: dict[str, Any] = {}
+        per_graph: dict[str, dict[str, Any]] = {}
+        for skey, val in self._data.items():
+            if isinstance(skey, str):
+                shared[skey] = copy.deepcopy(val)
+            elif isinstance(skey, tuple) and len(skey) == 2:
+                graph_type, opt_key = skey
+                type_name = (
+                    graph_type.name
+                    if isinstance(graph_type, GraphType)
+                    else str(graph_type)
+                )
+                per_graph.setdefault(type_name, {})[str(opt_key)] = copy.deepcopy(val)
+        return {'shared': shared, 'per_graph': per_graph}
+
+    @staticmethod
+    def _parse_shared(
+        raw_shared: Any, target: dict[Any, dict[str, Any]]
+    ) -> None:
+        if raw_shared is None:
+            return
+        if not isinstance(raw_shared, Mapping):
+            LOGGER.warning(
+                "Ignoring non-object 'shared' section in graph options (%s)",
+                type(raw_shared).__name__,
+            )
+            return
+        for key, val in raw_shared.items():
+            if isinstance(key, str) and isinstance(val, Mapping):
+                target[key] = copy.deepcopy(dict(val))
+            else:
+                LOGGER.warning("Ignoring malformed shared graph option %r", key)
+
+    @staticmethod
+    def _parse_per_graph(
+        raw_per_graph: Any, target: dict[Any, dict[str, Any]]
+    ) -> None:
+        if raw_per_graph is None:
+            return
+        if not isinstance(raw_per_graph, Mapping):
+            LOGGER.warning(
+                "Ignoring non-object 'per_graph' section in graph options (%s)",
+                type(raw_per_graph).__name__,
+            )
+            return
+        for type_name, opts_map in raw_per_graph.items():
+            if not isinstance(type_name, str):
+                LOGGER.warning("Ignoring non-string graph type key %r", type_name)
+                continue
+            try:
+                graph_type = GraphType[type_name]
+            except KeyError:
+                LOGGER.warning(
+                    "Ignoring unknown graph type %r in graph options", type_name
+                )
+                continue
+            if not isinstance(opts_map, Mapping):
+                LOGGER.warning(
+                    "Ignoring non-object options map for graph type %s", type_name
+                )
+                continue
+            for opt_key, val in opts_map.items():
+                if isinstance(opt_key, str) and isinstance(val, Mapping):
+                    target[(graph_type, opt_key)] = copy.deepcopy(dict(val))
+                else:
+                    LOGGER.warning(
+                        "Ignoring malformed graph option %r for %s",
+                        opt_key,
+                        type_name,
+                    )
+
+    def load_dict(self, raw: Any) -> None:
+        """Replace store state from a parsed dictionary, ignoring invalid entries."""
+        if not isinstance(raw, Mapping):
+            LOGGER.warning(
+                "Ignoring non-object graph options payload (%s)", type(raw).__name__
+            )
+            self._data = {}
+            return
+        loaded: dict[Any, dict[str, Any]] = {}
+        self._parse_shared(raw.get('shared'), loaded)
+        self._parse_per_graph(raw.get('per_graph'), loaded)
+        self._data = loaded
+
+    def load(self) -> None:
+        """Load persisted graph options from ``path``, falling back cleanly on error."""
+        if self._path is None or not self._path.exists():
+            return
+        try:
+            raw_text = self._path.read_text(encoding='utf-8')
+            data = json.loads(raw_text)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            LOGGER.warning("Failed to read graph options from %s: %s", self._path, exc)
+            self._data = {}
+            return
+        if not isinstance(data, Mapping):
+            LOGGER.warning(
+                "Ignoring non-object graph options payload in %s (%s)",
+                self._path,
+                type(data).__name__,
+            )
+            self._data = {}
+            return
+        self.load_dict(data)
+
+    def save(self) -> None:
+        """Atomically persist graph options to ``path`` when file-backed."""
+        if self._path is None:
+            return
+        atomic_write_json(self._path, self.to_dict(), prefix='.graph_options-')
 
 
 class GraphOptionsPanel:  # pylint: disable=too-few-public-methods

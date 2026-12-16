@@ -165,19 +165,40 @@ def test_app_settings_store_round_trip_corrupt_recovery_and_paths(tmp_path, monk
     assert store.load() == AppSettings()
 
     # Platform path checks
+    from tobes_ui.app_settings import (  # pylint: disable=import-outside-toplevel
+        default_graph_options_path,
+    )
+
     monkeypatch.setattr('tobes_ui.app_settings.sys.platform', 'linux')
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'xdg'))
     assert default_settings_path() == tmp_path / 'xdg' / 'tobes-ui' / 'settings.json'
+    assert (
+        default_graph_options_path()
+        == tmp_path / 'xdg' / 'tobes-ui' / 'graph_options.json'
+    )
 
     monkeypatch.setattr('tobes_ui.app_settings.sys.platform', 'win32')
     monkeypatch.setenv('APPDATA', str(tmp_path / 'appdata'))
     assert default_settings_path() == tmp_path / 'appdata' / 'tobes-ui' / 'settings.json'
+    assert (
+        default_graph_options_path()
+        == tmp_path / 'appdata' / 'tobes-ui' / 'graph_options.json'
+    )
 
     monkeypatch.setattr('tobes_ui.app_settings.sys.platform', 'darwin')
     monkeypatch.setattr(Path, 'home', classmethod(lambda _cls: tmp_path / 'mac_home'))
     assert (
         default_settings_path()
         == tmp_path / 'mac_home' / 'Library' / 'Application Support' / 'tobes-ui' / 'settings.json'
+    )
+    assert (
+        default_graph_options_path()
+        == tmp_path
+        / 'mac_home'
+        / 'Library'
+        / 'Application Support'
+        / 'tobes-ui'
+        / 'graph_options.json'
     )
 
 

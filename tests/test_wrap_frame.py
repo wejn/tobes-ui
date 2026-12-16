@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.test_graph_options import make_spectrum
-from tobes_ui.graph_options import GraphOptionsPanel, OptionSpec
+from tobes_ui.graph_options import GraphOptionsPanel, GraphOptionsStore, OptionSpec
 from tobes_ui.new_plot import PlotGUI
 from tobes_ui.types import RefreshType
 from tobes_ui.ui_elements import CollapsibleFrame, CollapsiblePanedWindow
@@ -508,7 +508,9 @@ def test_plot_gui_history_sash_is_movable_up_to_half_width():
     except tk.TclError as exc:
         pytest.skip(f'Tk display unavailable: {exc}')
 
-    gui = PlotGUI(root, None, refresh_type=RefreshType.DISABLED)
+    gui = PlotGUI(
+        root, None, refresh_type=RefreshType.DISABLED, graph_options_store=GraphOptionsStore()
+    )
     try:
         root.update()
         main_frame = gui._view.plot_area.main_frame
@@ -557,7 +559,9 @@ def test_plot_gui_history_sash_caps_at_natural_width_when_under_half():
     except tk.TclError as exc:
         pytest.skip(f'Tk display unavailable: {exc}')
 
-    gui = PlotGUI(root, None, refresh_type=RefreshType.DISABLED)
+    gui = PlotGUI(
+        root, None, refresh_type=RefreshType.DISABLED, graph_options_store=GraphOptionsStore()
+    )
     try:
         root.update()
         main_frame = gui._view.plot_area.main_frame
@@ -668,6 +672,7 @@ def test_plot_gui_opens_capture_and_graph_options_simultaneously(tmp_path):
         FakeSpectrometer(str(spec_file)),
         refresh_type=RefreshType.NONE,
         graph_type=GraphType.LINE,
+        graph_options_store=GraphOptionsStore(),
     )
     try:
         root.geometry('960x720')
@@ -738,6 +743,7 @@ def test_plot_gui_startup_hidpi_map_without_clipping_or_layout_warnings(tmp_path
             },
             graph_type=GraphType.SPECTRUM,
             refresh_type=RefreshType.DISABLED,
+            graph_options_store=GraphOptionsStore(),
         )
         try:
             canvas = gui._view.plot_area.plot_canvas
