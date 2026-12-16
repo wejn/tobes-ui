@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, ttk
 
 from tobes_ui.app_settings import (
     AppSettings,
@@ -14,7 +14,15 @@ from tobes_ui.app_settings import (
     MIN_HISTORY_SIZE,
     TEMPLATE_PLACEHOLDERS,
 )
+from tobes_ui.rainbow_source import (
+    DEFAULT_RAINBOW_MODE,
+    RAINBOW_MODES,
+    validate_custom_rainbow_image,
+)
 from tobes_ui.tooltip import ToolTip
+
+_MODE_TO_LABEL = dict(RAINBOW_MODES)
+_LABEL_TO_MODE = {label: mode for mode, label in RAINBOW_MODES}
 
 
 class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-many-instance-attributes
@@ -44,12 +52,18 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._export_size_mode_var = tk.StringVar(value=settings.export_size_mode)
         self._export_width_var = tk.StringVar(value=str(settings.export_width))
         self._export_height_var = tk.StringVar(value=str(settings.export_height))
+        self._rainbow_label_var = tk.StringVar(
+            value=_MODE_TO_LABEL.get(settings.rainbow_mode, _MODE_TO_LABEL[DEFAULT_RAINBOW_MODE])
+        )
+        self._rainbow_image_var = tk.StringVar(value=settings.rainbow_image_path)
         self._error_var = tk.StringVar(value='')
 
         self._export_dim_widgets: list[ttk.Widget] = []
+        self._rainbow_custom_widgets: list[ttk.Widget] = []
         self._first_focus: tk.Widget | None = None
         self._build_ui(settings_path)
         self._sync_export_dim_state()
+        self._sync_rainbow_state()
 
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
         self.bind('<Escape>', self._on_cancel)
@@ -198,10 +212,63 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._export_dim_widgets = [width_spin, height_spin]
         return section
 
+    def _build_rainbow_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
+        section = ttk.LabelFrame(parent, text="Spectrum Rainbow", padding=8)
+        section.grid_columnconfigure(1, weight=1)
+
+        ttk.Label(section, text="Color strip:").grid(
+            row=0, column=0, sticky='w', padx=(0, 8), pady=3
+        )
+        combo = ttk.Combobox(
+            section,
+            textvariable=self._rainbow_label_var,
+            values=[label for _mode, label in RAINBOW_MODES],
+            state='readonly',
+            width=36,
+        )
+        combo.grid(row=0, column=1, columnspan=2, sticky='ew', pady=3)
+        combo.bind('<<ComboboxSelected>>', self._sync_rainbow_state)
+        ToolTip(combo, "Spectral color source for the Spectrum graph fill")
+
+        ttk.Label(section, text="Custom Nx1 image:").grid(
+            row=1, column=0, sticky='w', padx=(0, 8), pady=3
+        )
+        img_entry = ttk.Entry(section, textvariable=self._rainbow_image_var, width=32)
+        img_entry.grid(row=1, column=1, sticky='ew', pady=3)
+        browse_btn = ttk.Button(
+            section, text="Browse...", command=self._on_browse_rainbow_image
+        )
+        browse_btn.grid(row=1, column=2, sticky='e', padx=(6, 0), pady=3)
+        ToolTip(img_entry, "Path to an N×1 pixel image mapped across 380–780 nm")
+        ToolTip(browse_btn, "Choose an N×1 PNG/image file")
+        self._rainbow_custom_widgets = [img_entry, browse_btn]
+        return section
+
+    def _selected_rainbow_mode(self) -> str:
+        return _LABEL_TO_MODE.get(self._rainbow_label_var.get(), DEFAULT_RAINBOW_MODE)
+
     def _sync_export_dim_state(self) -> None:
         state = 'normal' if self._export_size_mode_var.get() == 'fixed' else 'disabled'
         for widget in self._export_dim_widgets:
             widget.configure(state=state)
+
+    def _sync_rainbow_state(self, _event=None) -> None:
+        state = 'normal' if self._selected_rainbow_mode() == 'custom' else 'disabled'
+        for widget in self._rainbow_custom_widgets:
+            widget.configure(state=state)
+
+    def _on_browse_rainbow_image(self) -> None:
+        chosen = filedialog.askopenfilename(
+            parent=self,
+            title="Select N×1 rainbow image",
+            filetypes=[
+                ('PNG images', '*.png'),
+                ('Image files', '*.png *.bmp *.gif *.tif *.tiff'),
+                ('All files', '*.*'),
+            ],
+        )
+        if chosen:
+            self._rainbow_image_var.set(chosen)
 
     def _build_ui(self, settings_path: Path | None) -> None:
         frame = ttk.Frame(self, padding=12)
@@ -211,7 +278,9 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         row = 0
         self._build_general_section(frame).grid(row=row, column=0, sticky='ew', pady=(0, 8))
         row += 1
-        self._build_saving_section(frame).grid(row=row, column=0, sticky='ew', pady=(0, 4))
+        self._build_saving_section(frame).grid(row=row, column=0, sticky='ew', pady=(0, 8))
+        row += 1
+        self._build_rainbow_section(frame).grid(row=row, column=0, sticky='ew', pady=(0, 4))
         row += 1
 
         if settings_path is not None:
@@ -256,6 +325,11 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
 
     def build_settings(self) -> AppSettings:
         """Parse widget values into a validated :class:`AppSettings` instance."""
+        rainbow_mode = self._selected_rainbow_mode()
+        rainbow_path = self._rainbow_image_var.get().strip()
+        if rainbow_mode == 'custom':
+            rainbow_path = validate_custom_rainbow_image(rainbow_path)
+
         return AppSettings(
             history_size=self._parse_int(self._history_size_var.get(), 'History size'),
             file_template=self._file_template_var.get().strip(),
@@ -266,6 +340,8 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             export_size_mode=self._export_size_mode_var.get(),
             export_width=self._parse_int(self._export_width_var.get(), 'Export width'),
             export_height=self._parse_int(self._export_height_var.get(), 'Export height'),
+            rainbow_mode=rainbow_mode,
+            rainbow_image_path=rainbow_path,
         )
 
     def validate(self) -> bool:
@@ -300,7 +376,10 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._export_size_mode_var.set(defaults.export_size_mode)
         self._export_width_var.set(str(defaults.export_width))
         self._export_height_var.set(str(defaults.export_height))
+        self._rainbow_label_var.set(_MODE_TO_LABEL[defaults.rainbow_mode])
+        self._rainbow_image_var.set(defaults.rainbow_image_path)
         self._sync_export_dim_state()
+        self._sync_rainbow_state()
         self._error_var.set('')
 
     def show_modal(self) -> AppSettings | None:

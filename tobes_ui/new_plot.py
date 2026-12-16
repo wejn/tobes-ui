@@ -101,6 +101,8 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             export_size_mode=loaded.export_size_mode,
             export_width=loaded.export_width,
             export_height=loaded.export_height,
+            rainbow_mode=loaded.rainbow_mode,
+            rainbow_image_path=loaded.rainbow_image_path,
         )
         self._state = PlotState(
             history_size=self._settings.history_size,
@@ -170,6 +172,8 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             export_size_mode=self._io.export_size_mode,
             export_width=self._io.export_width,
             export_height=self._io.export_height,
+            rainbow_mode=self._settings.rainbow_mode,
+            rainbow_image_path=self._settings.rainbow_image_path,
         )
 
     def apply_app_settings(
@@ -191,6 +195,15 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         if 'auto_capture_button' in self._ui_elements:
             self._ui_elements.auto_capture_button.set_state(settings.auto_capture)
         self._settings = settings
+
+        if (
+            self._graph is not None
+            and hasattr(self._graph, 'set_rainbow_source')
+            and self._graph.set_rainbow_source(
+                settings.rainbow_mode, settings.rainbow_image_path
+            )
+        ):
+            self._graph.redraw()
 
         if persist:
             try:
@@ -1072,6 +1085,10 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
                 spectrum=None,
                 additional_items=None,
                 options=initial_opts)
+        if hasattr(self._graph, 'set_rainbow_source'):
+            self._graph.set_rainbow_source(
+                self._settings.rainbow_mode, self._settings.rainbow_image_path
+            )
         if 'graph_options_inner_frame' in self._ui_elements:
             self._graph_options = GraphOptionsPanel(
                     parent=self._ui_elements.graph_options_inner_frame,

@@ -10,6 +10,7 @@ import tempfile
 from typing import Any
 
 from tobes_ui.logger import LOGGER
+from tobes_ui.rainbow_source import DEFAULT_RAINBOW_MODE, VALID_RAINBOW_MODES
 
 SCHEMA_VERSION = 1
 
@@ -94,6 +95,20 @@ def _validate_export_size_mode(value: Any) -> str:
     return value
 
 
+def _validate_rainbow_mode(value: Any) -> str:
+    if not isinstance(value, str) or value not in VALID_RAINBOW_MODES:
+        raise ValueError(
+            f'Rainbow mode must be one of {tuple(sorted(VALID_RAINBOW_MODES))}, got {value!r}'
+        )
+    return value
+
+
+def _validate_str(name: str, value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f'{name} must be a string, got {value!r}')
+    return value
+
+
 @dataclass(frozen=True)
 class AppSettings:  # pylint: disable=too-many-instance-attributes
     """Validated application-level configuration settings."""
@@ -107,6 +122,8 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
     export_size_mode: str = DEFAULT_EXPORT_SIZE_MODE
     export_width: int = DEFAULT_EXPORT_WIDTH
     export_height: int = DEFAULT_EXPORT_HEIGHT
+    rainbow_mode: str = DEFAULT_RAINBOW_MODE
+    rainbow_image_path: str = ''
 
     def __post_init__(self) -> None:
         _validate_int_range(
@@ -126,6 +143,8 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
         _validate_int_range(
             'Export height', self.export_height, MIN_EXPORT_DIM, MAX_EXPORT_DIM
         )
+        _validate_rainbow_mode(self.rainbow_mode)
+        _validate_str('Rainbow image path', self.rainbow_image_path)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize settings into a versioned JSON-compatible dictionary."""
@@ -140,6 +159,8 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             'export_size_mode': self.export_size_mode,
             'export_width': self.export_width,
             'export_height': self.export_height,
+            'rainbow_mode': self.rainbow_mode,
+            'rainbow_image_path': self.rainbow_image_path,
         }
 
     @classmethod
@@ -202,6 +223,15 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
                     'Export height', v, MIN_EXPORT_DIM, MAX_EXPORT_DIM
                 ),
                 defaults.export_height,
+            ),
+            rainbow_mode=_coerce_field(
+                raw, 'rainbow_mode', _validate_rainbow_mode, defaults.rainbow_mode
+            ),
+            rainbow_image_path=_coerce_field(
+                raw,
+                'rainbow_image_path',
+                lambda v: _validate_str('Rainbow image path', v),
+                defaults.rainbow_image_path,
             ),
         )
 

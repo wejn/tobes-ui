@@ -45,6 +45,8 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         export_size_mode='fixed',
         export_width=1366,
         export_height=768,
+        rainbow_mode='cie_1931_2',
+        rainbow_image_path='',
     )
     dlg = AppOptionsDialog(tk_root, initial, settings_path=tmp_path / 'settings.json')
     try:
@@ -58,6 +60,7 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         assert dlg._export_size_mode_var.get() == 'fixed'
         assert dlg._export_width_var.get() == '1366'
         assert dlg._export_height_var.get() == '768'
+        assert dlg._selected_rainbow_mode() == 'cie_1931_2'
         assert all(str(w.cget('state')) == 'normal' for w in dlg._export_dim_widgets)
 
         # Switching to 'current' disables dimension spinboxes
@@ -91,7 +94,7 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         assert dlg.build_settings() == AppSettings()
         assert all(str(w.cget('state')) == 'disabled' for w in dlg._export_dim_widgets)
 
-        # Modify all fields and confirm OK
+        # Modify fields and confirm OK
         dlg._history_size_var.set('30')
         dlg._file_template_var.set('{name}-{timestamp}')
         dlg._export_dpi_var.set('600')
@@ -127,6 +130,49 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
     finally:
         if cancel_dlg.winfo_exists():
             cancel_dlg.destroy()
+
+
+def test_app_options_dialog_rainbow_section_validation_and_browse(
+    tk_root, tmp_path, monkeypatch
+):
+    from PIL import Image  # pylint: disable=import-outside-toplevel
+
+    bad_2d = tmp_path / 'not_nx1.png'
+    Image.new('RGB', (10, 4)).save(bad_2d)
+    good_nx1 = tmp_path / 'strip_8x1.png'
+    Image.new('RGB', (8, 1)).save(good_nx1)
+
+    dlg = AppOptionsDialog(tk_root, AppSettings(rainbow_mode='cie_1931_2'))
+    try:
+        assert dlg._selected_rainbow_mode() == 'cie_1931_2'
+        assert all(str(w.cget('state')) == 'disabled' for w in dlg._rainbow_custom_widgets)
+
+        # Switching to custom enables entry + Browse and validates custom Nx1 image
+        dlg._rainbow_label_var.set('Custom image (N×1)')
+        dlg._sync_rainbow_state()
+        assert all(str(w.cget('state')) == 'normal' for w in dlg._rainbow_custom_widgets)
+        assert dlg.validate() is False
+        assert 'empty' in dlg._error_var.get()
+
+        dlg._rainbow_image_var.set(str(bad_2d))
+        assert dlg.validate() is False
+        assert 'Nx1' in dlg._error_var.get()
+
+        # Browse updates path variable and confirms valid custom image cleanly
+        monkeypatch.setattr(
+            'tobes_ui.app_options_dialog.filedialog.askopenfilename',
+            lambda **_kw: str(good_nx1),
+        )
+        dlg._on_browse_rainbow_image()
+        assert dlg._rainbow_image_var.get() == str(good_nx1)
+        dlg._on_ok()
+        assert dlg.result == AppSettings(
+            rainbow_mode='custom',
+            rainbow_image_path=str(good_nx1),
+        )
+    finally:
+        if dlg.winfo_exists():
+            dlg.destroy()
 
 
 def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, tmp_path):

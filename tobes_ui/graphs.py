@@ -32,7 +32,7 @@ from .graph_base import (
     item_key,
 )
 from .graph_overlay import GraphOverlay
-from .rainbow import get_rainbow_for_range
+from .rainbow_source import DEFAULT_RAINBOW_MODE, get_rainbow_strip
 from .tm30_cvg import (
     discover_tm30_cvg_handles,
     extract_tm30_cvg_data,
@@ -198,10 +198,21 @@ class GraphSpectrum(XYGraph):
     SUPPORTS_SPECTRUM_BANDS = False
     OPTION_PANELS = XYGraph.make_option_panels(show_bands_toggle=False)
 
-    def __init__(self, canvas, spectrum=None, additional_items=None, options=None):
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        canvas,
+        spectrum=None,
+        additional_items=None,
+        options=None,
+        *,
+        rainbow_mode: str = DEFAULT_RAINBOW_MODE,
+        rainbow_image_path: str = '',
+    ):
         super().__init__(canvas, spectrum, additional_items, options=options)
 
         self._range = None
+        self._rainbow_mode = rainbow_mode
+        self._rainbow_image_path = str(rainbow_image_path)
 
         self._im = self._axis.imshow(
                 [[0, 0, 0], [0, 0, 0]],
@@ -227,6 +238,23 @@ class GraphSpectrum(XYGraph):
 
         self.update(spectrum, additional_items)
 
+    def set_rainbow_source(self, mode: str, image_path: str = '') -> bool:
+        """Update rainbow strip preset/image and refresh active image data if changed."""
+        clean_path = str(image_path)
+        if mode == self._rainbow_mode and clean_path == self._rainbow_image_path:
+            return False
+        self._rainbow_mode = mode
+        self._rainbow_image_path = clean_path
+        if self._range is not None:
+            rainbow = get_rainbow_strip(
+                self._range.start,
+                self._range.stop,
+                mode=self._rainbow_mode,
+                image_path=self._rainbow_image_path,
+            )
+            self._im.set_data(rainbow)
+        return True
+
     def _clear(self):
         """Hide rainbow image, clear line/clip path, and restore defaults."""
         self._line.set_data([], [])
@@ -250,7 +278,12 @@ class GraphSpectrum(XYGraph):
 
         if self._range is None or self._range != wl_range:
             self._range = wl_range
-            rainbow = get_rainbow_for_range(self._range.start, self._range.stop)
+            rainbow = get_rainbow_strip(
+                self._range.start,
+                self._range.stop,
+                mode=self._rainbow_mode,
+                image_path=self._rainbow_image_path,
+            )
             self._im.set_data(rainbow)
 
         self._line.set_data(series.wavelengths, series.values)

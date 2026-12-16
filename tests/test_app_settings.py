@@ -32,6 +32,8 @@ from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.plot_state import PlotState
 from tobes_ui.spectrum_io import SpectrumIO
 
+from tobes_ui.rainbow_source import DEFAULT_RAINBOW_MODE
+
 from tests.test_graph_options import make_spectrum
 
 # pylint: disable=missing-function-docstring,too-few-public-methods
@@ -48,6 +50,8 @@ def test_app_settings_defaults_validation_and_template_checks():
     assert defaults.export_size_mode == DEFAULT_EXPORT_SIZE_MODE
     assert defaults.export_width == DEFAULT_EXPORT_WIDTH
     assert defaults.export_height == DEFAULT_EXPORT_HEIGHT
+    assert defaults.rainbow_mode == DEFAULT_RAINBOW_MODE
+    assert defaults.rainbow_image_path == ''
 
     custom = AppSettings(
         history_size=120,
@@ -59,6 +63,8 @@ def test_app_settings_defaults_validation_and_template_checks():
         export_size_mode='fixed',
         export_width=1600,
         export_height=900,
+        rainbow_mode='cie_1931_2',
+        rainbow_image_path='/tmp/custom.png',
     )
     assert AppSettings.from_dict(custom.to_dict()) == custom
     assert custom.to_dict()['version'] == SCHEMA_VERSION
@@ -95,6 +101,11 @@ def test_app_settings_defaults_validation_and_template_checks():
         with pytest.raises(ValueError, match='Export height'):
             AppSettings(export_height=bad_dim)
 
+    with pytest.raises(ValueError, match='Rainbow mode'):
+        AppSettings(rainbow_mode='ultraviolet')
+    with pytest.raises(ValueError, match='Rainbow image path'):
+        AppSettings(rainbow_image_path=123)  # type: ignore[arg-type]
+
 
 def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
     parsed = AppSettings.from_dict({
@@ -109,6 +120,8 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         'export_size_mode': 'bogus',  # invalid -> fallback
         'export_width': 50,  # invalid -> fallback
         'export_height': 2560,  # valid -> keep
+        'rainbow_mode': 'bogus_mode',  # invalid -> fallback
+        'rainbow_image_path': 99,  # invalid -> fallback
     })
     assert parsed == AppSettings(
         history_size=DEFAULT_HISTORY_SIZE,
@@ -120,6 +133,8 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         export_size_mode=DEFAULT_EXPORT_SIZE_MODE,
         export_width=DEFAULT_EXPORT_WIDTH,
         export_height=2560,
+        rainbow_mode=DEFAULT_RAINBOW_MODE,
+        rainbow_image_path='',
     )
 
 
