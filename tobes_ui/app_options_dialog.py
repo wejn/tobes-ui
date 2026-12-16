@@ -35,6 +35,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
 
         self._history_size_var = tk.StringVar(value=str(settings.history_size))
         self._auto_capture_var = tk.BooleanVar(value=settings.auto_capture)
+        self._confirm_unsaved_var = tk.BooleanVar(value=settings.confirm_unsaved)
         self._file_template_var = tk.StringVar(value=settings.file_template)
         self._export_dpi_var = tk.StringVar(value=str(settings.export_dpi))
         self._error_var = tk.StringVar(value='')
@@ -78,6 +79,21 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         )
         ToolTip(auto_cbox, "Automatically append incoming live captures into history on startup")
         auto_cbox.grid(row=row, column=1, sticky='w', pady=4)
+        row += 1
+
+        ttk.Label(frame, text="Unsaved changes:").grid(
+            row=row, column=0, sticky='w', padx=(0, 8), pady=4
+        )
+        confirm_cbox = ttk.Checkbutton(
+            frame,
+            text="Confirm before clearing all or quitting with unsaved spectra",
+            variable=self._confirm_unsaved_var,
+        )
+        ToolTip(
+            confirm_cbox,
+            "Prompt when clearing all spectra or closing the app if history has unsaved changes",
+        )
+        confirm_cbox.grid(row=row, column=1, sticky='w', pady=4)
         row += 1
 
         ttk.Label(frame, text="File template:").grid(
@@ -166,6 +182,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             file_template=self._file_template_var.get().strip(),
             export_dpi=export_dpi,
             auto_capture=bool(self._auto_capture_var.get()),
+            confirm_unsaved=bool(self._confirm_unsaved_var.get()),
         )
 
     def validate(self) -> bool:
@@ -193,6 +210,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         defaults = AppSettings()
         self._history_size_var.set(str(defaults.history_size))
         self._auto_capture_var.set(defaults.auto_capture)
+        self._confirm_unsaved_var.set(defaults.confirm_unsaved)
         self._file_template_var.set(defaults.file_template)
         self._export_dpi_var.set(str(defaults.export_dpi))
         self._error_var.set('')

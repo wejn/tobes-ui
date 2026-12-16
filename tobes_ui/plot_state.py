@@ -74,6 +74,11 @@ class PlotState:  # pylint: disable=too-many-public-methods
         return self._history.max_size
 
     @property
+    def dirty_count(self) -> int:
+        """Number of unsaved (dirty) entries currently stored in history."""
+        return sum(1 for entry in self._history.entries() if entry.dirty)
+
+    @property
     def live_item(self) -> LiveCapturedSpectrum:
         """Live capture wrapper entry."""
         return self._live_item

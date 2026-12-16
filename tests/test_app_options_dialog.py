@@ -39,6 +39,7 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         file_template='{name}-{graph_type}',
         export_dpi=150,
         auto_capture=False,
+        confirm_unsaved=False,
     )
     dlg = AppOptionsDialog(tk_root, initial, settings_path=tmp_path / 'settings.json')
     try:
@@ -47,6 +48,7 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         assert dlg._file_template_var.get() == '{name}-{graph_type}'
         assert dlg._export_dpi_var.get() == '150'
         assert dlg._auto_capture_var.get() is False
+        assert dlg._confirm_unsaved_var.get() is False
 
         # Invalid inputs populate inline error and block OK without destroying dialog
         for attr, bad_val in (
@@ -75,12 +77,14 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         dlg._file_template_var.set('{name}-{timestamp}')
         dlg._export_dpi_var.set('600')
         dlg._auto_capture_var.set(False)
+        dlg._confirm_unsaved_var.set(False)
         dlg._on_ok()
         assert dlg.result == AppSettings(
             history_size=30,
             file_template='{name}-{timestamp}',
             export_dpi=600,
             auto_capture=False,
+            confirm_unsaved=False,
         )
     finally:
         if dlg.winfo_exists():

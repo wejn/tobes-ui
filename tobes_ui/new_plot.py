@@ -7,7 +7,7 @@ from datetime import datetime
 import pprint # pylint: disable=unused-import
 import sys
 import tkinter as tk
-from tkinter import simpledialog, ttk
+from tkinter import messagebox, simpledialog, ttk
 from typing import Literal
 
 import matplotlib
@@ -82,6 +82,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         )
 
         super().__init__(root, spectrometer, self.APP_TITLE, refresh_type=initial_refresh)
+        self._root.protocol("WM_DELETE_WINDOW", self.action_quit)
         self._last_window_title: str | None = self.APP_TITLE
 
         self._settings_store = (
@@ -95,6 +96,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             ),
             export_dpi=loaded.export_dpi,
             auto_capture=loaded.auto_capture,
+            confirm_unsaved=loaded.confirm_unsaved,
         )
         self._state = PlotState(
             history_size=self._settings.history_size,
@@ -155,6 +157,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             ),
             export_dpi=self._io.dpi,
             auto_capture=self._state.auto_capture,
+            confirm_unsaved=self._settings.confirm_unsaved,
         )
 
     def apply_app_settings(
@@ -969,9 +972,25 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         self._cancel_pending_motion()
         super()._on_close()
 
+    def _confirm_discard_dirty(
+        self, title: str, action_phrase: str, dirty_count: int
+    ) -> bool:
+        noun = 'spectrum' if dirty_count == 1 else 'spectra'
+        msg = (
+            f"You have {dirty_count} unsaved {noun} in history.\n"
+            f"Discard unsaved changes and {action_phrase}?"
+        )
+        return bool(
+            messagebox.askyesno(title, msg, parent=self._root, icon='warning')
+        )
+
     def action_quit(self):
         """Quit button action handler"""
-        # FIXME: Maybe conditional (on unsaved spectra)?
+        dirty = self._state.dirty_count
+        if self._settings.confirm_unsaved and dirty > 0:
+            if not self._confirm_discard_dirty('Quit', 'quit', dirty):
+                self._update_status('Quit cancelled.')
+                return
         LOGGER.debug("Quitting...")
         self._update_status('Quitting...')
         self._on_close()
@@ -1170,7 +1189,11 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
 
     def action_delete(self, uids : list[int] | Literal['current', 'all']):
         """Delete given uids"""
-        # FIXME: "unsaved" dialog? (especially for > 1)
+        dirty = self._state.dirty_count
+        if uids == 'all' and self._settings.confirm_unsaved and dirty > 0:
+            if not self._confirm_discard_dirty('Clear history', 'clear all spectra', dirty):
+                self._update_status('Clear cancelled.')
+                return
         delta = self._state.delete(uids)
         if not delta.ok:
             self._update_status('Nothing to delete.')

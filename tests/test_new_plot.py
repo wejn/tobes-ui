@@ -1011,3 +1011,82 @@ def test_wavelength_calibration_gui_sets_window_title_suffix(monkeypatch):
     WavelengthCalibrationGUI(root, _WLCStubSpectrometer())
     assert root.title_value == 'Wavelength Calibration :: tobes-ui'
     assert prop_calls == [('max_fps', 0)]
+
+
+def test_confirm_unsaved_guards_clear_all_and_quit_when_enabled(monkeypatch):
+    from tobes_ui.app_settings import AppSettings  # pylint: disable=import-outside-toplevel
+
+    prompts: list[tuple[str, str, dict]] = []
+    answer = {'value': False}
+
+    def _askyesno(title, msg, **kw):
+        prompts.append((title, msg, kw))
+        return answer['value']
+
+    monkeypatch.setattr('tobes_ui.new_plot.messagebox.askyesno', _askyesno)
+
+    status_label = _LabelStub()
+    gui = make_headless_plot_gui(
+        graph=None,
+        graph_type=GraphType.LINE,
+        confirm_unsaved=True,
+        ui_elements={'status_label': status_label, 'history_table': _HistoryTableStub()},
+    )
+    wm_close = gui._root.protocols['WM_DELETE_WINDOW']
+    assert wm_close.__self__ is gui
+    assert wm_close.__func__ is type(gui).action_quit
+
+    # Empty or clean history never prompts
+    gui.action_delete('all')
+    assert not prompts
+    assert status_label.text == 'Nothing to delete.'
+
+    gui._state.add_loaded('json:clean.json', make_spectrum({500: 10.0}, name='clean'), dirty=False)
+    gui._state.add_loaded(None, make_spectrum({500: 20.0}, name='dirty1'), dirty=True)
+    assert gui._state.dirty_count == 1
+
+    # Single-item delete never prompts even when dirty
+    dirty_uid = gui._state.history[1].uid
+    gui.action_delete([dirty_uid])
+    assert not prompts
+    assert gui._state.dirty_count == 0
+
+    # Re-add 2 dirty spectra -> declining clear-all aborts safely
+    gui._state.add_loaded(None, make_spectrum({500: 20.0}, name='d1'), dirty=True)
+    gui._state.add_loaded(None, make_spectrum({500: 30.0}, name='d2'), dirty=True)
+    answer['value'] = False
+    gui.action_delete('all')
+    assert len(prompts) == 1
+    assert '2 unsaved spectra' in prompts[0][1]
+    assert status_label.text == 'Clear cancelled.'
+    assert len(gui._state.history) == 3
+
+    # Declining quit / WM_DELETE_WINDOW aborts closing
+    gui._root.protocols['WM_DELETE_WINDOW']()
+    assert len(prompts) == 2
+    assert status_label.text == 'Quit cancelled.'
+    assert gui._root.destroy_calls == 0
+
+    # Accepting clear-all wipes history and subsequent quit no longer prompts
+    answer['value'] = True
+    gui.action_delete('all')
+    assert len(prompts) == 3
+    assert len(gui._state.history) == 0
+
+    gui.action_quit()
+    assert len(prompts) == 3
+    assert gui._root.destroy_calls == 1
+
+    # Disabling confirm_unsaved bypasses prompts even with dirty spectra on quit
+    gui2 = make_headless_plot_gui(
+        graph=None,
+        graph_type=GraphType.LINE,
+        confirm_unsaved=True,
+        ui_elements={'status_label': _LabelStub(), 'history_table': _HistoryTableStub()},
+    )
+    gui2.apply_app_settings(AppSettings(confirm_unsaved=False))
+    gui2._state.add_loaded(None, make_spectrum({500: 50.0}, name='d3'), dirty=True)
+    prompts.clear()
+    gui2.action_quit()
+    assert not prompts
+    assert gui2._root.destroy_calls == 1

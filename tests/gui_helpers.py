@@ -123,6 +123,7 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-acce
     graph_type: GraphType | None = GraphType.LINE,
     history_size: int = 50,
     auto_capture: bool = True,
+    confirm_unsaved: bool = True,
     file_template: str | None = None,
     io: SpectrumIO | None = None,  # pylint: disable=invalid-name
     settings_store=None,
@@ -143,6 +144,7 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-acce
         PlotGUI.APP_TITLE,
         refresh_type=refresh_type,
     )
+    headless_root.protocol("WM_DELETE_WINDOW", gui.action_quit)
     gui._last_window_title = PlotGUI.APP_TITLE
     if refresh_type is not None:
         gui._refresh_type = refresh_type
@@ -153,6 +155,7 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-acce
     gui._settings = AppSettings(
         history_size=history_size,
         auto_capture=auto_capture,
+        confirm_unsaved=confirm_unsaved,
     )
     gui._state = PlotState(history_size=history_size, auto_capture=auto_capture)
     gui._graph_type = graph_type

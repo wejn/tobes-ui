@@ -947,3 +947,28 @@ def test_live_reference_and_rename_redraw_when_hidden():
     assert state.live_item.reference is False
     assert state.live_item in d_clr.updated
     assert state.reference is None
+
+
+def test_plot_state_dirty_count_tracks_history_entries():
+    state = PlotState(history_size=5, auto_capture=False)
+    assert state.dirty_count == 0
+
+    # Live item alone (not snapshotted) does not inflate history dirty_count
+    state.record_live(_spec('live'))
+    assert state.dirty_count == 0
+
+    d1 = state.add_loaded('json:a.json', _spec('a'), dirty=False)
+    d2 = state.add_loaded(None, _spec('b'), dirty=True)
+    assert state.dirty_count == 1
+
+    # Renaming a clean history item marks it dirty
+    a_uid = d1.added[0].uid
+    b_uid = d2.added[0].uid
+    state.rename(a_uid, 'a-renamed')
+    assert state.dirty_count == 2
+
+    state.mark_saved(b_uid, 'json:b.json')
+    assert state.dirty_count == 1
+
+    state.delete(a_uid)
+    assert state.dirty_count == 0
