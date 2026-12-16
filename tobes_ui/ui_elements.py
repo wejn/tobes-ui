@@ -241,41 +241,140 @@ def create_action_widget(
 class CollapsiblePanedWindow(tk.PanedWindow):
     """Paned window that can collapse (hide) first of its panels."""
 
-    def __init__(self, parent, orient="horizontal"):
+    def __init__(self, parent, orient="horizontal", max_collapsible_fraction: float | None = None):
+        if max_collapsible_fraction is not None and not 0.0 < max_collapsible_fraction < 1.0:
+            raise ValueError(
+                "max_collapsible_fraction must be between 0 and 1, "
+                f"got {max_collapsible_fraction!r}"
+            )
         super().__init__(parent, orient=orient, sashrelief=tk.RAISED)
         self._collapsible_panel = None
         self._main_panel = None
         self._last_pos = {}
+        self._max_collapsible_fraction = max_collapsible_fraction
+
+        if max_collapsible_fraction is not None:
+            self.bind('<Configure>', self._on_configure, add='+')
+
+    def _is_horizontal(self) -> bool:
+        return self["orient"] == "horizontal"
+
+    def _sash_metrics(self) -> tuple[int, int]:
+        """Return ``(borderwidth, total_frame_overhead)`` for sash bounds math."""
+        try:
+            bd = int(self.cget('bd'))
+            sashwidth = int(self.cget('sashwidth'))
+            sashpad = int(self.cget('sashpad'))
+            return bd, 2 * bd + sashwidth + 2 * sashpad
+        except (AttributeError, tk.TclError, ValueError, TypeError):
+            return 0, 0
+
+    def _pane_bounds(self, panel) -> tuple[int, int, int, int] | None:
+        """Return ``(bd, coll_min, max_coll, main_min)`` or ``None`` if unconstrained/unmapped."""
+        frac = getattr(self, '_max_collapsible_fraction', None)
+        if frac is None:
+            return None
+        horizontal = self._is_horizontal()
+        total = self.winfo_width() if horizontal else self.winfo_height()
+        if total <= 1:
+            return None
+        bd, overhead = self._sash_metrics()
+        max_coll = max(1, min(int(total * frac), total - overhead - 1))
+        main_min = max(1, total - max_coll - overhead)
+        req = panel.winfo_reqwidth() if horizontal else panel.winfo_reqheight()
+        coll_min = max(1, min(req, max_coll))
+        return bd, coll_min, max_coll, main_min
+
+    def _place_collapsible_size(self, target_size: int, bd: int) -> None:
+        x, y = self.sash_coord(0)
+        pos = bd + target_size
+        if self._is_horizontal():
+            self.sash_place(0, pos, y)
+        else:
+            self.sash_place(0, x, pos)
+
+    def _apply_fraction_constraints(self) -> None:
+        """Apply dynamic fractional minsizes and clamp sash into ``[coll_min, max_coll]``."""
+        if self._main_panel is None or self._collapsible_panel is None:
+            return
+        bounds = self._pane_bounds(self._collapsible_panel)
+        if bounds is None:
+            return
+        bd, coll_min, max_coll, main_min = bounds
+        self.paneconfigure(self._main_panel, minsize=main_min)
+        self.paneconfigure(self._collapsible_panel, minsize=coll_min)
+        sx, sy = self.sash_coord(0)
+        cur_size = (sx if self._is_horizontal() else sy) - bd
+        if cur_size > max_coll:
+            self._place_collapsible_size(max_coll, bd)
+        elif cur_size < coll_min:
+            self._place_collapsible_size(coll_min, bd)
+
+    def _on_configure(self, _event=None) -> None:
+        if getattr(self, '_max_collapsible_fraction', None) is None or self._main_panel is None:
+            return
+        try:
+            if self._collapsible_panel is None:
+                self.paneconfigure(self._main_panel, minsize=0)
+                return
+            self._apply_fraction_constraints()
+        except tk.TclError:
+            pass
+
+    def _after_show_collapsible(self, panel) -> None:
+        if panel != self._collapsible_panel or self._main_panel is None:
+            return
+        try:
+            self.update_idletasks()
+            bounds = self._pane_bounds(panel)
+            if bounds is None:
+                return
+            bd, coll_min, _max_coll, main_min = bounds
+            self.paneconfigure(self._main_panel, minsize=main_min)
+            self.paneconfigure(panel, minsize=coll_min)
+            if panel in self._last_pos:
+                self.sash_place(0, *self._last_pos[panel])
+            else:
+                self._place_collapsible_size(coll_min, bd)
+            self._apply_fraction_constraints()
+        except tk.TclError:
+            pass
+
+    def _forget_collapsible(self) -> None:
+        """Hide the active collapsible panel while preserving its last sash position."""
+        if not self._collapsible_panel:
+            return
+        if self._main_panel:
+            self._last_pos[self._collapsible_panel] = self.sash_coord(0)
+        self.forget(self._collapsible_panel)
+        self._collapsible_panel = None
 
     def set_collapsible(self, panel):
         """Sets collapsible panel. Replaces old if any."""
         if panel == self._collapsible_panel:
             return panel  # no-op
 
-        # Remove old, if any (remembering old pos).
-        if self._collapsible_panel:
-            if self._main_panel:
-                self._last_pos[self._collapsible_panel] = self.sash_coord(0)
-            self.forget(self._collapsible_panel)
-            self._collapsible_panel = None
+        frac = getattr(self, '_max_collapsible_fraction', None)
+        self._forget_collapsible()
 
-        # If no new panel, gtfo.
         if not panel:
+            if frac is not None and self._main_panel is not None:
+                self.paneconfigure(self._main_panel, minsize=0)
             return panel
 
-        # Add the new panel.
         if self._main_panel:
             self.add(panel, before=self._main_panel)
-            # Restore last position if it's known
-            old_last_pos = self._last_pos.get(panel, None)
-            if old_last_pos:
+            if frac is None and panel in self._last_pos:
+                old_last_pos = self._last_pos[panel]
                 self.after_idle(lambda: self.sash_place(0, *old_last_pos))
         else:
             self.add(panel)
         self._collapsible_panel = panel
 
-        # Set minsize, if needed (after idletasks)
-        self.after_idle(lambda: self._set_minsize(panel))
+        if frac is not None and self._main_panel is not None:
+            self.after_idle(lambda p=panel: self._after_show_collapsible(p))
+        else:
+            self.after_idle(lambda: self._set_minsize(panel))
 
         return panel
 
@@ -286,6 +385,16 @@ class CollapsiblePanedWindow(tk.PanedWindow):
         self.after_idle(lambda p=panel: self._set_minsize(p, move_sash=True))
 
     def _set_minsize(self, panel, *, move_sash=False):
+        if getattr(self, '_max_collapsible_fraction', None) is not None:
+            if panel != self._collapsible_panel:
+                return
+            try:
+                self.update_idletasks()
+                self._apply_fraction_constraints()
+            except tk.TclError:
+                pass
+            return
+
         if move_sash:
             if panel != self._collapsible_panel:
                 return
@@ -293,7 +402,7 @@ class CollapsiblePanedWindow(tk.PanedWindow):
             return
         try:
             self.update_idletasks()
-            horizontal = self["orient"] == "horizontal"
+            horizontal = self._is_horizontal()
             size = panel.winfo_reqwidth() if horizontal else panel.winfo_reqheight()
             self.paneconfigure(panel, minsize=size)
             if move_sash and self._main_panel:
@@ -310,7 +419,10 @@ class CollapsiblePanedWindow(tk.PanedWindow):
 
         super().add(panel)
         self._main_panel = panel
-        self.after_idle(lambda: self._set_minsize(panel))
+        if getattr(self, '_max_collapsible_fraction', None) is not None:
+            self.after_idle(self._on_configure)
+        else:
+            self.after_idle(lambda: self._set_minsize(panel))
 
         return panel
 

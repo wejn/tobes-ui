@@ -450,7 +450,9 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
 
 
     def _setup_main_frame(self, parent):
-        main_frame = CollapsiblePanedWindow(parent, orient="horizontal")
+        main_frame = CollapsiblePanedWindow(
+            parent, orient="horizontal", max_collapsible_fraction=0.5
+        )
         main_frame.grid(row=0, column=0, sticky="nsew")
 
         uie = self._ui_elements

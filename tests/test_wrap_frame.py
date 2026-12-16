@@ -6,6 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from tobes_ui.graph_options import GraphOptionsPanel, OptionSpec
+from tobes_ui.new_plot import PlotGUI
+from tobes_ui.types import RefreshType
 from tobes_ui.ui_elements import CollapsibleFrame, CollapsiblePanedWindow
 from tobes_ui.wrap_frame import WrapFrame, compute_wrap_layout
 
@@ -488,3 +490,61 @@ def test_collapsible_frame_live_tk_wrap_resize_without_sash():
         assert main.winfo_y() == 0
     finally:
         root.destroy()
+
+
+def test_collapsible_paned_window_invalid_max_fraction(monkeypatch):
+    monkeypatch.setattr(
+        tk.PanedWindow, '__init__', lambda self, parent, **_kw: setattr(self, 'parent', parent)
+    )
+    for bad in (0.0, -0.1, 1.0, 1.5):
+        with pytest.raises(ValueError, match='max_collapsible_fraction'):
+            CollapsiblePanedWindow(object(), orient='horizontal', max_collapsible_fraction=bad)
+
+
+def test_plot_gui_history_sash_is_movable_up_to_half_width():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+
+    gui = PlotGUI(root, None, refresh_type=RefreshType.DISABLED)
+    try:
+        root.update()
+        main_frame = gui._ui_elements.main_frame
+        history_frame = gui._ui_elements.history_frame
+        plot_and_opt = gui._ui_elements.plot_and_opt_frame
+
+        # Capture/graph options frame stays non-movable without sash controls
+        assert isinstance(plot_and_opt, CollapsibleFrame)
+        assert not hasattr(plot_and_opt, 'sash_coord')
+        assert isinstance(main_frame, CollapsiblePanedWindow)
+
+        gui.action_show_history_panel(True)
+        root.update()
+        total_w = main_frame.winfo_width()
+        initial_w = history_frame.winfo_width()
+        assert initial_w == history_frame.winfo_reqwidth()
+        assert initial_w < total_w // 2
+
+        # Real mouse drag across the sash moves history wider cleanly
+        sx, _sy = main_frame.sash_coord(0)
+        main_frame.event_generate('<ButtonPress-1>', x=sx + 1, y=40)
+        main_frame.event_generate('<B1-Motion>', x=430, y=40)
+        main_frame.event_generate('<ButtonRelease-1>', x=430, y=40)
+        root.update()
+        dragged_w = history_frame.winfo_width()
+        assert dragged_w > initial_w + 50
+        assert dragged_w <= total_w // 2
+
+        # Dragging past 50% stops at <= half window width
+        main_frame.sash_place(0, total_w - 50, 1)
+        root.update()
+        assert history_frame.winfo_width() <= total_w // 2
+
+        # Shrinking the outer window clamps an expanded history sash back to <= 50%
+        root.geometry('820x680')
+        root.update()
+        assert main_frame.winfo_width() <= 820
+        assert history_frame.winfo_width() <= main_frame.winfo_width() // 2
+    finally:
+        gui.close()
