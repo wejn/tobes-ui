@@ -106,18 +106,28 @@ class _Canvas:
             for i in range(steps + 1)
         ]
 
-    def arc_arrow(self, arc: ArcSpec, fill: Color, *, width: int = 15) -> None:
+    def arc_arrow(
+        self,
+        arc: ArcSpec,
+        fill: Color,
+        *,
+        width: int = 15,
+        head_scale: float = 2.5,
+        half_ratio: float = 0.52,
+    ) -> None:
         """Draw a circular arc ending with a tangent arrowhead at ``end_deg``."""
         _, _, start_deg, end_deg = arc
         pts = self.arc_points(arc)
         self.polyline(pts[:-1], fill=fill, width=width)
-        head_len = width * 2.5
+        head_len = width * head_scale
         ang = math.radians(end_deg)
         direction = 1.0 if end_deg >= start_deg else -1.0
         unit = (-math.sin(ang) * direction, math.cos(ang) * direction)
-        end_x, end_y = pts[-1]
-        tip = (end_x + unit[0] * (head_len * 0.35), end_y + unit[1] * (head_len * 0.35))
-        self.draw.polygon(_triangle_pts(tip, unit, head_len, half_ratio=0.52), fill=fill)
+        tip = (
+            pts[-1][0] + unit[0] * (head_len * 0.35),
+            pts[-1][1] + unit[1] * (head_len * 0.35),
+        )
+        self.draw.polygon(_triangle_pts(tip, unit, head_len, half_ratio=half_ratio), fill=fill)
 
     def punch_mask(self, draw_hole: Callable[[ImageDraw.ImageDraw], None]) -> None:
         """Subtract a drawn shape from this canvas's alpha channel."""
@@ -233,10 +243,15 @@ def _build_raw_save(canvas: _Canvas) -> None:
 
 
 def _build_history(canvas: _Canvas) -> None:
-    """Toolbar: circular clock face with counterclockwise history rewind arrow."""
-    canvas.circle((CENTER, CENTER), 62, fill=SURFACE)
-    canvas.arc_arrow(((CENTER, CENTER), 62, 135, -140), INK, width=14)
-    canvas.polyline([(CENTER, 56), (CENTER, CENTER), (126, 116)], fill=BLUE, width=13)
+    """Toolbar: circular clock hands with full counterclockwise history rewind arrow."""
+    canvas.arc_arrow(
+        ((CENTER, CENTER), 66, 175, -138),
+        INK,
+        width=15,
+        head_scale=3.0,
+        half_ratio=0.60,
+    )
+    canvas.polyline([(CENTER, 56), (CENTER, CENTER), (128, 114)], fill=BLUE, width=14)
 
 
 def _build_auto_capture(canvas: _Canvas) -> None:
