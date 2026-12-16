@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.test_graph_options import make_spectrum
 from tobes_ui.graph_options import GraphOptionsPanel, OptionSpec
 from tobes_ui.new_plot import PlotGUI
 from tobes_ui.types import RefreshType
@@ -519,6 +520,11 @@ def test_plot_gui_history_sash_is_movable_up_to_half_width():
         assert not hasattr(plot_and_opt, 'sash_coord')
         assert isinstance(main_frame, CollapsiblePanedWindow)
 
+        # Add a very long spectrum (>50% of 1024px); initial width must remain compact
+        extra_long = '2026-12-16_01-00-00_' + ('Extremely_Long_Spectrum_Label_' * 4)
+        extra_spec = make_spectrum({400: 10.0, 550: 100.0}, name=extra_long)
+        gui._apply_state_change(gui._state.add_loaded(None, extra_spec, dirty=False), 'load')
+
         gui.action_show_history_panel(True)
         root.update()
         total_w = main_frame.winfo_width()
@@ -526,25 +532,67 @@ def test_plot_gui_history_sash_is_movable_up_to_half_width():
         assert initial_w == history_frame.winfo_reqwidth()
         assert initial_w < total_w // 2
 
-        # Real mouse drag across the sash moves history wider cleanly
+        # Real mouse drag across the sash expands cleanly, capped at 50%
         sx, _sy = main_frame.sash_coord(0)
         main_frame.event_generate('<ButtonPress-1>', x=sx + 1, y=40)
-        main_frame.event_generate('<B1-Motion>', x=430, y=40)
-        main_frame.event_generate('<ButtonRelease-1>', x=430, y=40)
+        main_frame.event_generate('<B1-Motion>', x=total_w - 40, y=40)
+        main_frame.event_generate('<ButtonRelease-1>', x=total_w - 40, y=40)
         root.update()
         dragged_w = history_frame.winfo_width()
         assert dragged_w > initial_w + 50
         assert dragged_w <= total_w // 2
-
-        # Dragging past 50% stops at <= half window width
-        main_frame.sash_place(0, total_w - 50, 1)
-        root.update()
-        assert history_frame.winfo_width() <= total_w // 2
 
         # Shrinking the outer window clamps an expanded history sash back to <= 50%
         root.geometry('820x680')
         root.update()
         assert main_frame.winfo_width() <= 820
         assert history_frame.winfo_width() <= main_frame.winfo_width() // 2
+    finally:
+        gui.close()
+
+
+def test_plot_gui_history_sash_caps_at_natural_width_when_under_half():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+
+    gui = PlotGUI(root, None, refresh_type=RefreshType.DISABLED)
+    try:
+        root.update()
+        main_frame = gui._ui_elements.main_frame
+        history_frame = gui._ui_elements.history_frame
+        history_table = gui._ui_elements.history_table
+
+        # Empty/short history keeps initial width compact and doesn't expand past natural width
+        gui.action_show_history_panel(True)
+        root.update()
+        total_w = main_frame.winfo_width()
+        req_w = history_frame.winfo_reqwidth()
+        assert history_frame.winfo_width() == req_w
+
+        # Add a medium spectrum (~375px natural width: wider than req_w, narrower than 50%)
+        med_spec = make_spectrum({400: 10.0, 550: 100.0}, name='Sample_A')
+        med_delta = gui._state.add_loaded(None, med_spec, dirty=False)
+        gui._apply_state_change(med_delta, 'load')
+        root.update()
+
+        natural_target = gui._history_natural_width()
+        assert req_w + 20 < natural_target < total_w // 2 - 20
+        # Adding the item must NOT expand history automatically
+        assert history_frame.winfo_width() == req_w
+
+        # Dragging sash right expands to show the full name and stops at natural_target (< 50%)
+        main_frame.sash_place(0, total_w - 50, 1)
+        root.update()
+        expanded_w = history_frame.winfo_width()
+        assert expanded_w >= history_table.natural_width()
+        assert expanded_w == natural_target
+        assert expanded_w < total_w // 2
+
+        # Deleting the medium-long entry clamps the sash back down to req_w
+        gui._apply_state_change(gui._state.delete([med_delta.added[0].uid]), 'delete')
+        root.update()
+        assert history_frame.winfo_width() == history_frame.winfo_reqwidth()
     finally:
         gui.close()

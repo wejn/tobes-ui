@@ -252,6 +252,7 @@ class CollapsiblePanedWindow(tk.PanedWindow):
         self._main_panel = None
         self._last_pos = {}
         self._max_collapsible_fraction = max_collapsible_fraction
+        self._max_size_cb: dict[object, Callable[[], int]] = {}
 
         if max_collapsible_fraction is not None:
             self.bind('<Configure>', self._on_configure, add='+')
@@ -279,10 +280,19 @@ class CollapsiblePanedWindow(tk.PanedWindow):
         if total <= 1:
             return None
         bd, overhead = self._sash_metrics()
-        max_coll = max(1, min(int(total * frac), total - overhead - 1))
-        main_min = max(1, total - max_coll - overhead)
+        frac_limit = max(1, min(int(total * frac), total - overhead - 1))
         req = panel.winfo_reqwidth() if horizontal else panel.winfo_reqheight()
-        coll_min = max(1, min(req, max_coll))
+        coll_min = max(1, min(req, frac_limit))
+        cb = getattr(self, '_max_size_cb', {}).get(panel)
+        if cb is not None:
+            try:
+                natural = int(cb())
+            except (tk.TclError, ValueError, TypeError):
+                natural = frac_limit
+            max_coll = max(coll_min, min(natural, frac_limit))
+        else:
+            max_coll = frac_limit
+        main_min = max(1, total - max_coll - overhead)
         return bd, coll_min, max_coll, main_min
 
     def _place_collapsible_size(self, target_size: int, bd: int) -> None:
@@ -349,8 +359,11 @@ class CollapsiblePanedWindow(tk.PanedWindow):
         self.forget(self._collapsible_panel)
         self._collapsible_panel = None
 
-    def set_collapsible(self, panel):
+    def set_collapsible(self, panel, *, max_size: Callable[[], int] | None = None):
         """Sets collapsible panel. Replaces old if any."""
+        if panel and max_size is not None:
+            self._max_size_cb[panel] = max_size
+
         if panel == self._collapsible_panel:
             return panel  # no-op
 
@@ -377,6 +390,12 @@ class CollapsiblePanedWindow(tk.PanedWindow):
             self.after_idle(lambda: self._set_minsize(panel))
 
         return panel
+
+    def refresh_collapsible_bounds(self, panel) -> None:
+        """Recompute dynamic min/max sash bounds without expanding ``panel``."""
+        if panel is None or panel != self._collapsible_panel:
+            return
+        self.after_idle(self._on_configure)
 
     def update_collapsible_size(self, panel):
         """Refresh minsize and sash position for the active collapsible panel."""

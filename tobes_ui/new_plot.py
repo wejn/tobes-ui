@@ -250,6 +250,19 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             for item in delta.updated:
                 ht.update_item(item)
 
+        history_changed = any(
+            (delta.live_added, delta.added, delta.removed, delta.updated)
+        )
+        if (
+            history_changed
+            and 'main_frame' in self._ui_elements
+            and 'history_frame' in self._ui_elements
+            and hasattr(self._ui_elements.main_frame, 'refresh_collapsible_bounds')
+        ):
+            self._ui_elements.main_frame.refresh_collapsible_bounds(
+                self._ui_elements.history_frame
+            )
+
         if 'last_spectrum_button' in self._ui_elements:
             self._ui_elements.last_spectrum_button.disabled = not self._state.has_live
 
@@ -511,6 +524,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         tree.configure(yscrollcommand=scrollbar.set)
 
         self._ui_elements.history_table = tree
+        self._ui_elements.history_scrollbar = scrollbar
 
         tree.grid(row=0, column=0, sticky="nsew")
         scrollbar.grid(row=0, column=1, sticky="ns")
@@ -956,6 +970,17 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         if 'snap_button' in self._ui_elements:
             self._ui_elements.snap_button.disabled = capture
 
+    def _history_natural_width(self) -> int:
+        """Return panel width needed to show full history entry names without truncation."""
+        hf = self._ui_elements.get('history_frame')
+        ht = self._ui_elements.get('history_table')
+        sb = self._ui_elements.get('history_scrollbar')
+        base = hf.winfo_reqwidth() if hf is not None else 0
+        if ht is None:
+            return base
+        sb_w = sb.winfo_reqwidth() if sb is not None else 0
+        return max(base, ht.natural_width() + sb_w + 4)
+
     def action_show_history_panel(self, show):
         """Show/hide history panel."""
         if 'main_frame' not in self._ui_elements or 'history_frame' not in self._ui_elements:
@@ -963,7 +988,10 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             return
 
         if show:
-            self._ui_elements.main_frame.set_collapsible(self._ui_elements.history_frame)
+            self._ui_elements.main_frame.set_collapsible(
+                self._ui_elements.history_frame,
+                max_size=self._history_natural_width,
+            )
         else:
             self._ui_elements.main_frame.set_collapsible(None)
 

@@ -151,6 +151,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
             default_font,
         )
         measure_fonts = (default_font, bold_font, heading_font)
+        self._name_measure_fonts = (bold_font, heading_font)
 
         for col, config in self.HISTORY_COLUMNS.items():
             width, minwidth = _compute_column_width(config, measure_fonts)
@@ -189,6 +190,26 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
         self.bind('<Control-A>', self._on_focus_out)
 
         self._tooltip = DynamicToolTip(self, self._tooltip_for_event)
+
+    def natural_width(self) -> int:
+        """Return total width needed to show all columns and full entry names."""
+        fixed_w = sum(
+            int(self.column(col, 'width'))
+            for col, cfg in self.HISTORY_COLUMNS.items()
+            if not cfg.stretch
+        )
+        name_idx = list(self.HISTORY_COLUMNS.keys()).index('name')
+        texts = [self.HISTORY_COLUMNS['name'].text]
+        for iid in self.get_children():
+            vals = self.item(iid, 'values')
+            if vals and len(vals) > name_idx:
+                texts.append(str(vals[name_idx]))
+        max_text_w = max(
+            (font.measure(text) for font in self._name_measure_fonts for text in texts),
+            default=0,
+        )
+        name_w = max(int(self.column('name', 'minwidth')), max_text_w + 16)
+        return fixed_w + name_w + 4
 
     @classmethod
     def _column_key_from_id(cls, col_id: str) -> str | None:

@@ -126,3 +126,30 @@ def test_history_treeview_tooltip_text_for_all_regions_and_flags():
     assert 'Ref Sample' in ref_tip
     assert 'hidden, unlocked, saved, reference' in ref_tip
     assert 'Double-click R' in ref_tip
+
+
+def test_history_treeview_natural_width_tracks_longest_name(tk_root):
+    gui = make_headless_plot_gui(refresh_type=RefreshType.DISABLED)
+    tv = HistoryTreeview(tk_root, plot_window=gui)
+
+    base_w = tv.natural_width()
+    short_spec = make_spectrum({500: 100.0}, name='A')
+    short_item = gui._state.add_loaded(None, short_spec, dirty=False).added[0]
+    tv.add_item(short_item, select=True)
+    short_w = tv.natural_width()
+    assert short_w > base_w
+
+    long_name = '2026-12-16_01-00-00_Very_Long_Spectrum_Measurement_Name_XYZ'
+    long_spec = make_spectrum({500: 100.0}, name=long_name)
+    long_item = gui._state.add_loaded(None, long_spec, dirty=False).added[0]
+    tv.add_item(long_item, select=True)
+    long_w = tv.natural_width()
+    assert long_w > short_w + 150
+
+    bold_font = tkfont.nametofont('TkDefaultFont').copy()
+    bold_font.configure(weight='bold')
+    assert long_w > bold_font.measure(long_item.spectrum.graph_title()) + 70
+
+    # Removing the long entry shrinks natural_width back to short_w
+    tv.delete_item(long_item)
+    assert tv.natural_width() == short_w
