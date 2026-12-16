@@ -11,6 +11,7 @@ from matplotlib.figure import Figure
 
 from tobes_ui.common_gui import (
     AcquisitionRunner,
+    attach_tk_canvas_size_sync,
     configure_default_styles,
     set_status_label,
 )
@@ -293,7 +294,6 @@ class PlotView:  # pylint: disable=too-many-public-methods
         plot_and_opt_frame.register_collapsible(self.capture.frame)
         plot_and_opt_frame.register_collapsible(self.plot_area.graph_options_frame)
         plot_and_opt_frame.set_main(self.plot_area.plot_frame)
-        self.plot_area.plot_frame.update_idletasks()  # rightsizing.
         main_frame.set_main(plot_and_opt_frame)
 
         return main_frame
@@ -384,6 +384,7 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
         canvas = FigureCanvasTkAgg(fig, parent)
         fig.set_layout_engine('compressed')
+        attach_tk_canvas_size_sync(canvas)
 
         canvas.mpl_connect('scroll_event', canvas_callbacks.on_scroll)
         canvas.mpl_connect('motion_notify_event', canvas_callbacks.on_motion)

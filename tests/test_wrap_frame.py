@@ -702,3 +702,63 @@ def test_plot_gui_opens_capture_and_graph_options_simultaneously(tmp_path):
         assert bool(gopt_btn._var.get()) is True
     finally:
         gui.close()
+
+
+def _simulate_pre311_mpl_dpr(self, _event=None):
+    ratio = self._tkcanvas.winfo_fpixels('1i') / 96.0
+    if self._set_device_pixel_ratio(ratio):
+        pw, ph = self.get_width_height(physical=True)
+        self._tkcanvas.configure(width=pw, height=ph)
+
+
+def test_plot_gui_startup_hidpi_map_without_clipping_or_layout_warnings(tmp_path, monkeypatch):
+    import warnings  # pylint: disable=import-outside-toplevel
+    from matplotlib.backends._backend_tk import FigureCanvasTk  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import GraphType  # pylint: disable=import-outside-toplevel
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.withdraw()
+
+    monkeypatch.setattr(FigureCanvasTk, '_update_device_pixel_ratio', _simulate_pre311_mpl_dpr)
+    top = tk.Toplevel(root)
+    top.withdraw()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        gui = PlotGUI(
+            top,
+            None,
+            initial_data={
+                'sun.json': make_spectrum(
+                    {wl: 30.0 for wl in range(350, 801, 10)},
+                    name=f'sun-{tmp_path.name}',
+                )
+            },
+            graph_type=GraphType.SPECTRUM,
+            refresh_type=RefreshType.DISABLED,
+        )
+        try:
+            canvas = gui._view.plot_area.plot_canvas
+            tkc = canvas.get_tk_widget()
+            orig_fp = tkc.winfo_fpixels
+            monkeypatch.setattr(tkc, 'winfo_fpixels', lambda s: 138.0 if s == '1i' else orig_fp(s))
+
+            # Configure layout at 1278x958 BEFORE <Map>, then map under 138 DPI
+            top.geometry('1278x958')
+            top.update_idletasks()
+            top.deiconify()
+            top.update()
+            top.update_idletasks()
+            top.update()
+
+            actual_size = (tkc.winfo_width(), tkc.winfo_height())
+            assert actual_size[0] > 800 and actual_size[1] > 600
+            assert canvas.device_pixel_ratio == pytest.approx(138.0 / 96.0)
+            assert canvas.get_width_height(physical=True) == actual_size
+            assert (canvas._tkphoto.width(), canvas._tkphoto.height()) == actual_size
+            assert not any('constrained_layout' in str(w.message) for w in caught)
+        finally:
+            gui.close()
+            root.destroy()

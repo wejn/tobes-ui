@@ -3,6 +3,7 @@
 import logging
 import threading
 import time
+import tkinter as tk
 from types import SimpleNamespace
 
 import pytest
@@ -1406,3 +1407,156 @@ def test_oceanoptics_props_lock_interrupts_auto_hunting_and_preserves_manual_tim
     assert calls == [50000, 50000]  # threw away + measured initial once, then aborted cleanly
     assert oo.property_get('exposure_mode') == ExposureMode.MANUAL
     assert oo.property_get('exposure_time') == 12345
+
+
+def _make_canvas_sync_pair():
+    class _Photo:
+        def __init__(self, width, height):
+            self._w = width
+            self._h = height
+
+        def width(self):
+            return self._w
+
+        def height(self):
+            return self._h
+
+    class _Widget:
+        def __init__(self):
+            self.exists = True
+            self.width = 1
+            self.height = 1
+            self.raise_on_size = False
+            self.bindings: dict[str, list] = {}
+            self.idle_queue: list[tuple[str, object]] = []
+            self.cancelled: list[str] = []
+            self._next_id = 0
+
+        def winfo_exists(self):
+            return self.exists
+
+        def winfo_width(self):
+            if self.raise_on_size:
+                raise tk.TclError('destroyed')
+            return self.width
+
+        def winfo_height(self):
+            if self.raise_on_size:
+                raise tk.TclError('destroyed')
+            return self.height
+
+        def bind(self, seq, fn, add=None):
+            if add == '+':
+                self.bindings.setdefault(seq, []).append(fn)
+            else:
+                self.bindings[seq] = [fn]
+
+        def after_idle(self, fn):
+            self._next_id += 1
+            handle = f'idle-{self._next_id}'
+            self.idle_queue.append((handle, fn))
+            return handle
+
+        def after_cancel(self, handle):
+            self.cancelled.append(handle)
+            self.idle_queue = [(hid, fn) for hid, fn in self.idle_queue if hid != handle]
+
+        def fire(self, seq):
+            for fn in list(self.bindings.get(seq, ())):
+                fn(SimpleNamespace(widget=self))
+
+    class _Canvas:
+        def __init__(self):
+            self.widget = _Widget()
+            self.fig_size = (640, 480)
+            self._tkphoto = _Photo(640, 480)
+            self.resize_calls: list[tuple[int, int]] = []
+
+        def get_tk_widget(self):
+            return self.widget
+
+        def get_width_height(self, *, physical=False):
+            assert physical is True
+            return self.fig_size
+
+        def resize(self, event):
+            self.resize_calls.append((event.width, event.height))
+            self.fig_size = (event.width, event.height)
+            self._tkphoto._w = event.width
+            self._tkphoto._h = event.height
+
+    canvas = _Canvas()
+    return canvas, canvas.widget
+
+
+def test_sync_tk_canvas_size_handles_unmapped_match_mismatch_and_tclerror():
+    from tobes_ui.common_gui import sync_tk_canvas_size  # pylint: disable=import-outside-toplevel
+
+    canvas, widget = _make_canvas_sync_pair()
+
+    # Unmapped (<= 1px) is a no-op
+    assert sync_tk_canvas_size(canvas) is False
+    assert not canvas.resize_calls
+
+    # Matching physical + photo sizes is a no-op
+    widget.width, widget.height = 1276, 872
+    canvas.fig_size = (1276, 872)
+    canvas._tkphoto._w, canvas._tkphoto._h = 1276, 872
+    assert sync_tk_canvas_size(canvas) is False
+    assert not canvas.resize_calls
+
+    # HiDPI figure physical mismatch triggers resize()
+    canvas.fig_size = (1834, 1253)
+    assert sync_tk_canvas_size(canvas) is True
+    assert canvas.resize_calls == [(1276, 872)]
+    assert canvas.fig_size == (1276, 872)
+
+    # PhotoImage mismatch alone also triggers resize()
+    canvas._tkphoto._w, canvas._tkphoto._h = 640, 480
+    assert sync_tk_canvas_size(canvas) is True
+    assert canvas.resize_calls == [(1276, 872), (1276, 872)]
+
+    # Destroyed widget / TclError is safely ignored
+    widget.exists = False
+    assert sync_tk_canvas_size(canvas) is False
+    widget.exists = True
+    widget.raise_on_size = True
+    assert sync_tk_canvas_size(canvas) is False
+
+
+def test_attach_tk_canvas_size_sync_preserves_map_order_coalesces_and_cancels():
+    from tobes_ui.common_gui import attach_tk_canvas_size_sync  # pylint: disable=import-outside-toplevel
+
+    canvas, widget = _make_canvas_sync_pair()
+    widget.width, widget.height = 1276, 872
+    canvas.fig_size = (1276, 872)
+    canvas._tkphoto._w, canvas._tkphoto._h = 1276, 872
+
+    # Pre-existing <Map> handler simulates pre-3.11 Matplotlib DPR bump without resize()
+    mpl_calls = []
+
+    def _old_mpl_map(_event=None):
+        mpl_calls.append(True)
+        canvas.fig_size = (1834, 1253)
+
+    widget.bind('<Map>', _old_mpl_map)
+    sync_fn = attach_tk_canvas_size_sync(canvas)
+    assert len(widget.bindings['<Map>']) == 2
+    assert sync_fn() is False
+
+    # Firing <Map> runs Matplotlib handler first, then our add='+' sync resizes immediately
+    widget.fire('<Map>')
+    assert mpl_calls == [True]
+    assert canvas.resize_calls == [(1276, 872)]
+    assert len(widget.idle_queue) == 1
+
+    # Re-firing <Map> coalesces idle check and cancels cleanly on <Destroy>
+    widget.fire('<Map>')
+    assert len(widget.idle_queue) == 1
+    idle_handle = widget.idle_queue[0][0]
+    widget.fire('<Destroy>')
+    assert widget.cancelled == [idle_handle]
+    assert not widget.idle_queue
+
+    headless_canvas = SimpleNamespace(get_tk_widget=SimpleNamespace)
+    assert attach_tk_canvas_size_sync(headless_canvas)() is False

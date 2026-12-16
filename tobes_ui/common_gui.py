@@ -4,7 +4,9 @@ import atexit
 from collections import deque
 from dataclasses import dataclass, field
 import threading
+import tkinter as tk
 from tkinter import font as tkfont, ttk
+from types import SimpleNamespace
 from typing import Any, Callable
 
 import matplotlib.pyplot as plt
@@ -54,6 +56,69 @@ def close_matplotlib_figures() -> None:
         plt.close('all')
     except Exception:  # pylint: disable=broad-exception-caught
         pass
+
+
+def sync_tk_canvas_size(canvas) -> bool:
+    """Sync Figure/PhotoImage physical size to the Tk canvas widget when out of sync."""
+    tk_widget = canvas.get_tk_widget()
+    if not hasattr(tk_widget, 'winfo_exists'):
+        return False
+    try:
+        if not tk_widget.winfo_exists():
+            return False
+        width = tk_widget.winfo_width()
+        height = tk_widget.winfo_height()
+    except tk.TclError:
+        return False
+
+    if width <= 1 or height <= 1:
+        return False
+
+    fig_w, fig_h = canvas.get_width_height(physical=True)
+    photo = getattr(canvas, '_tkphoto', None)
+    photo_mismatch = (
+        photo is not None
+        and (photo.width() != width or photo.height() != height)
+    )
+    if (fig_w, fig_h) == (width, height) and not photo_mismatch:
+        return False
+
+    canvas.resize(SimpleNamespace(width=width, height=height))
+    return True
+
+
+def attach_tk_canvas_size_sync(canvas) -> Callable[[], bool]:
+    """Ensure Matplotlib Tk canvas syncs physical size after ``<Map>`` and DPI changes."""
+    tk_widget = canvas.get_tk_widget()
+    if not hasattr(tk_widget, 'bind'):
+        return lambda: False
+    pending_idle: list[str | None] = [None]
+
+    def _run_idle() -> None:
+        pending_idle[0] = None
+        sync_tk_canvas_size(canvas)
+
+    def _cancel_idle(_event=None) -> None:
+        after_id = pending_idle[0]
+        pending_idle[0] = None
+        if after_id is None:
+            return
+        try:
+            tk_widget.after_cancel(after_id)
+        except tk.TclError:
+            pass
+
+    def _on_map(_event=None) -> None:
+        sync_tk_canvas_size(canvas)
+        try:
+            if tk_widget.winfo_exists() and pending_idle[0] is None:
+                pending_idle[0] = tk_widget.after_idle(_run_idle)
+        except tk.TclError:
+            pass
+
+    tk_widget.bind('<Map>', _on_map, add='+')
+    tk_widget.bind('<Destroy>', _cancel_idle, add='+')
+    return lambda: sync_tk_canvas_size(canvas)
 
 
 def set_status_label(status_label, message: str) -> None:

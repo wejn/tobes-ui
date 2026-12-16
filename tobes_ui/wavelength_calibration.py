@@ -32,6 +32,7 @@ from tobes_ui.common_gui import (
     AcquisitionCallbacks,
     AcquisitionRunner,
     SpectrumPipeline,
+    attach_tk_canvas_size_sync,
     close_window,
     configure_default_styles,
     configure_window,
@@ -790,6 +791,7 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
         canvas.draw()
 
         fig.set_layout_engine('compressed')
+        attach_tk_canvas_size_sync(canvas)
 
         canvas.mpl_connect('pick_event', self._on_peak_pick)
         canvas.mpl_connect('scroll_event', self._on_plot_scroll)
