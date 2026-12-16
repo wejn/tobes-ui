@@ -317,6 +317,8 @@ def create_action_widget(
 class CollapsiblePanedWindow(tk.PanedWindow):
     """Paned window that can collapse (hide) first of its panels."""
 
+    _POST_SASH_BINDTAG = 'CollapsiblePanedWindowPostSash'
+
     def __init__(self, parent, orient="horizontal", max_collapsible_fraction: float | None = None):
         if max_collapsible_fraction is not None and not 0.0 < max_collapsible_fraction < 1.0:
             raise ValueError(
@@ -332,6 +334,40 @@ class CollapsiblePanedWindow(tk.PanedWindow):
 
         if max_collapsible_fraction is not None:
             self.bind('<Configure>', self._on_configure, add='+')
+        if getattr(self, '_w', None) is not None:
+            self._attach_post_sash_binding()
+
+    def _attach_post_sash_binding(self) -> None:
+        """Flush idle pane layout right after Tk's ``MarkSash`` press handler.
+
+        ``::tk::panedwindow::MarkSash`` triggers a zero-delta ``sash place`` on
+        ``<ButtonPress-1>``, leaving a stretched trailing pane at its requested
+        size until idle layout runs. Flushing idletasks immediately after
+        ``Panedwindow``'s class binding prevents immediate ``<B1-Motion>``
+        events from clamping against the stale unstretched pane width.
+        """
+        tags = list(self.bindtags())
+        if self._POST_SASH_BINDTAG not in tags:
+            idx = tags.index('Panedwindow') + 1 if 'Panedwindow' in tags else len(tags)
+            tags.insert(idx, self._POST_SASH_BINDTAG)
+            self.bindtags(tuple(tags))
+        if not self.bind_class(self._POST_SASH_BINDTAG, '<ButtonPress-1>'):
+            self.bind_class(
+                self._POST_SASH_BINDTAG,
+                '<ButtonPress-1>',
+                self._on_post_sash_press,
+            )
+
+    @staticmethod
+    def _on_post_sash_press(event) -> None:
+        widget = getattr(event, 'widget', None)
+        if not isinstance(widget, CollapsiblePanedWindow):
+            return
+        try:
+            if widget.identify(event.x, event.y):
+                widget.update_idletasks()
+        except tk.TclError:
+            pass
 
     def _is_horizontal(self) -> bool:
         return self["orient"] == "horizontal"

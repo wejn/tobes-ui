@@ -502,11 +502,20 @@ def test_collapsible_paned_window_invalid_max_fraction(monkeypatch):
             CollapsiblePanedWindow(object(), orient='horizontal', max_collapsible_fraction=bad)
 
 
+def _drag_sash_right(main_frame, root, target_x: int) -> None:
+    sx, _sy = main_frame.sash_coord(0)
+    main_frame.event_generate('<ButtonPress-1>', x=sx + 1, y=40)
+    main_frame.event_generate('<B1-Motion>', x=target_x, y=40)
+    main_frame.event_generate('<ButtonRelease-1>', x=target_x, y=40)
+    root.update()
+
+
 def test_plot_gui_history_sash_is_movable_up_to_half_width():
     try:
         root = tk.Tk()
     except tk.TclError as exc:
         pytest.skip(f'Tk display unavailable: {exc}')
+    root.overrideredirect(True)
 
     gui = PlotGUI(
         root, None, refresh_type=RefreshType.DISABLED, graph_options_store=GraphOptionsStore()
@@ -535,14 +544,23 @@ def test_plot_gui_history_sash_is_movable_up_to_half_width():
         assert initial_w < total_w // 2
 
         # Real mouse drag across the sash expands cleanly, capped at 50%
-        sx, _sy = main_frame.sash_coord(0)
-        main_frame.event_generate('<ButtonPress-1>', x=sx + 1, y=40)
-        main_frame.event_generate('<B1-Motion>', x=total_w - 40, y=40)
-        main_frame.event_generate('<ButtonRelease-1>', x=total_w - 40, y=40)
-        root.update()
+        _drag_sash_right(main_frame, root, total_w - 40)
         dragged_w = history_frame.winfo_width()
         assert dragged_w > initial_w + 50
         assert dragged_w <= total_w // 2
+        assert dragged_w == total_w // 2
+
+        # Regression: at wide window widths (e.g. 1278x958), back-to-back press+motion drag
+        # must still reach 50% rather than stalling against unstretched pane reqwidth
+        root.geometry('1278x958')
+        root.update()
+        wide_w = main_frame.winfo_width()
+        assert wide_w == 1278
+        main_frame.sash_place(0, initial_w + 1, 1)
+        root.update()
+        assert history_frame.winfo_width() == initial_w
+        _drag_sash_right(main_frame, root, wide_w - 40)
+        assert history_frame.winfo_width() == wide_w // 2
 
         # Shrinking the outer window clamps an expanded history sash back to <= 50%
         root.geometry('820x680')
@@ -558,6 +576,7 @@ def test_plot_gui_history_sash_caps_at_natural_width_when_under_half():
         root = tk.Tk()
     except tk.TclError as exc:
         pytest.skip(f'Tk display unavailable: {exc}')
+    root.overrideredirect(True)
 
     gui = PlotGUI(
         root, None, refresh_type=RefreshType.DISABLED, graph_options_store=GraphOptionsStore()
@@ -664,6 +683,7 @@ def test_plot_gui_opens_capture_and_graph_options_simultaneously(tmp_path):
         root = tk.Tk()
     except tk.TclError as exc:
         pytest.skip(f'Tk display unavailable: {exc}')
+    root.overrideredirect(True)
 
     spec_file = tmp_path / 'sample.json'
     spec_file.write_text(make_spectrum({400: 0.5, 550: 1.0, 700: 0.5}).to_json(), encoding='utf-8')
@@ -729,6 +749,7 @@ def test_plot_gui_startup_hidpi_map_without_clipping_or_layout_warnings(tmp_path
 
     monkeypatch.setattr(FigureCanvasTk, '_update_device_pixel_ratio', _simulate_pre311_mpl_dpr)
     top = tk.Toplevel(root)
+    top.overrideredirect(True)
     top.withdraw()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
