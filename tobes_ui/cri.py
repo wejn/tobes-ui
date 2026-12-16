@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 import math
-import warnings
 
 from colour.colorimetry import (
     MSDS_CMFS,
@@ -17,10 +16,10 @@ from colour.colorimetry import (
 from colour.models import UCS_to_uv, XYZ_to_UCS, XYZ_to_xyY
 from colour.quality import colour_rendering_index
 from colour.temperature import CCT_to_xy_CIE_D, uv_to_CCT_Robertson1968
-from colour.utilities import ColourRuntimeWarning, ColourUsageWarning, domain_range_scale
+from colour.utilities import domain_range_scale
 import numpy as np
 
-from .common import ColourBug1426Workaround
+from .common import safe_colour_eval, spectrum_to_sd_and_xyz
 
 CRI_LABELS: tuple[str, ...] = tuple(f'R{i}' for i in range(1, 16))
 
@@ -204,15 +203,10 @@ def _validate_cri_series(series) -> str | None:
 
 
 def _evaluate_cri_spd(spectrum) -> CRIMetrics | None:
-    spd = spectrum.to_spectral_distribution()
-    xyz = np.asarray(sd_to_XYZ(spd), dtype=np.float64)
-    if (
-        xyz.shape != (3,)
-        or not np.all(np.isfinite(xyz))
-        or xyz[1] <= 0.0
-        or np.any(xyz < 0.0)
-    ):
+    sd_xyz = spectrum_to_sd_and_xyz(spectrum)
+    if sd_xyz is None:
         return None
+    spd, xyz = sd_xyz
 
     cct_raw, duv_raw = uv_to_CCT_Robertson1968(UCS_to_uv(XYZ_to_UCS(xyz)))
     cct = float(cct_raw)
@@ -237,23 +231,7 @@ def evaluate_cri(spectrum) -> CRIEval:
     if series_err is not None:
         return CRIEval(metrics=None, error=series_err)
 
-    with warnings.catch_warnings(), ColourBug1426Workaround():
-        warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
-        warnings.filterwarnings('ignore', category=ColourUsageWarning)
-        warnings.filterwarnings(
-            'ignore', category=RuntimeWarning, module=r'^(colour|numpy)\b'
-        )
-        try:
-            metrics = _evaluate_cri_spd(spectrum)
-        except (
-            ValueError,
-            AssertionError,
-            IndexError,
-            TypeError,
-            ZeroDivisionError,
-            FloatingPointError,
-        ):
-            metrics = None
+    metrics = safe_colour_eval(lambda: _evaluate_cri_spd(spectrum))
     if metrics is None:
         return CRIEval(metrics=None, error='CRI unavailable for this spectrum')
     return CRIEval(metrics=metrics)

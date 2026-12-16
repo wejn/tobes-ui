@@ -4,7 +4,10 @@ from collections import deque
 from dataclasses import replace
 import time
 from typing import Literal
+import warnings
 
+from colour.colorimetry import sd_to_XYZ
+from colour.utilities import ColourRuntimeWarning, ColourUsageWarning
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.ndimage import convolve1d
@@ -545,6 +548,53 @@ class ColourBug1426Workaround:
             except Exception:  # pylint: disable=broad-except
                 LOGGER.debug("[CB1246W] Threw exception",
                              exc_info=(exc_type, exc_value, traceback), stacklevel=2)
+
+
+COLOUR_EVAL_EXCEPTIONS = (
+    ValueError,
+    AssertionError,
+    IndexError,
+    TypeError,
+    ZeroDivisionError,
+    FloatingPointError,
+)
+
+
+def safe_colour_eval(func):
+    """Run ``func()`` suppressing benign colour/numpy warnings and figure leaks.
+
+    Returns ``None`` if ``func`` raises any numeric/upstream evaluation error.
+    """
+    with warnings.catch_warnings(), ColourBug1426Workaround():
+        # Suppress benign alignment/domain/empty-bin warnings from upstream colour.
+        warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
+        warnings.filterwarnings('ignore', category=ColourUsageWarning)
+        warnings.filterwarnings(
+            'ignore', category=RuntimeWarning, module=r'^(colour|numpy)\b'
+        )
+        try:
+            return func()
+        except COLOUR_EVAL_EXCEPTIONS:
+            return None
+
+
+def spectrum_to_sd_and_xyz(
+    spectrum,
+    *,
+    strictly_positive: bool = False,
+):
+    """Convert ``spectrum`` to ``(SpectralDistribution, xyz)`` or ``None`` if invalid."""
+    spd = spectrum.to_spectral_distribution()
+    xyz = np.asarray(sd_to_XYZ(spd), dtype=np.float64)
+    if xyz.shape != (3,) or not np.all(np.isfinite(xyz)):
+        return None
+    if strictly_positive:
+        if not np.all(xyz > 0.0):
+            return None
+    elif xyz[1] <= 0.0 or np.any(xyz < 0.0):
+        return None
+    return spd, xyz
+
 
 class Timer:
     """Timer context manager, to measure how long a given block of code takes."""

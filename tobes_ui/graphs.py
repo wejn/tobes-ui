@@ -14,13 +14,13 @@ from colour.plotting import (
 from colour.plotting.tm3018.components import plot_colour_vector_graphic
 from colour.quality import colour_fidelity_index_ANSIIESTM3018
 from colour.temperature import uv_to_CCT
-from colour.utilities import ColourRuntimeWarning, ColourUsageWarning
+from colour.utilities import ColourRuntimeWarning
 from matplotlib.path import Path
 from matplotlib.patches import PathPatch
 import numpy as np
 
 from .artist_pool import ArtistPool
-from .common import ColourBug1426Workaround
+from .common import ColourBug1426Workaround, safe_colour_eval, spectrum_to_sd_and_xyz
 from .graph_base import (
     CursorReadout,
     Graph,
@@ -805,56 +805,40 @@ class GraphTM3018(Graph):
 
         return _TM30Eval(spec_full=spec_full, error=None)
 
-    def _evaluate_tm30(self, spectrum) -> _TM30Eval:
-        with warnings.catch_warnings(), ColourBug1426Workaround():
-            # Suppress benign alignment/domain/empty-bin warnings from upstream colour.
-            warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
-            warnings.filterwarnings('ignore', category=ColourUsageWarning)
-            warnings.filterwarnings(
-                'ignore', category=RuntimeWarning, module=r'^(colour|numpy)\b'
+    def _evaluate_tm30_inner(self, spectrum) -> _TM30Eval:
+        sd_xyz = spectrum_to_sd_and_xyz(spectrum, strictly_positive=True)
+        if sd_xyz is None:
+            return _TM30Eval(
+                spec_full=None,
+                error=self._format_tm30_threshold_error(None, None),
+            )
+        spd, xyz = sd_xyz
+
+        uv = UCS_to_uv(XYZ_to_UCS(xyz))
+        cct_val, _duv = uv_to_CCT(
+            uv, method='Ohno 2013', start=1000, end=25000
+        )
+        cct = float(cct_val)
+        if (
+            not math.isfinite(cct)
+            or cct < self._TM30_MIN_CCT
+            or cct > self._TM30_MAX_CCT
+        ):
+            return _TM30Eval(
+                spec_full=None,
+                error=self._format_tm30_threshold_error(None, cct),
             )
 
-            try:
-                spd = spectrum.to_spectral_distribution()
-                xyz = np.asarray(sd_to_XYZ(spd), dtype=np.float64)
-                if (
-                    xyz.shape != (3,)
-                    or not np.all(np.isfinite(xyz))
-                    or not np.all(xyz > 0.0)
-                ):
-                    return _TM30Eval(
-                        spec_full=None,
-                        error=self._format_tm30_threshold_error(None, None),
-                    )
+        spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
+        return self._validate_spec_full(spec_full, cct)
 
-                uv = UCS_to_uv(XYZ_to_UCS(xyz))
-                cct_val, _duv = uv_to_CCT(
-                    uv, method='Ohno 2013', start=1000, end=25000
-                )
-                cct = float(cct_val)
-                if (
-                    not math.isfinite(cct)
-                    or cct < self._TM30_MIN_CCT
-                    or cct > self._TM30_MAX_CCT
-                ):
-                    return _TM30Eval(
-                        spec_full=None,
-                        error=self._format_tm30_threshold_error(None, cct),
-                    )
-
-                spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
-                return self._validate_spec_full(spec_full, cct)
-            except (
-                ValueError,
-                AssertionError,
-                IndexError,
-                TypeError,
-                ZeroDivisionError,
-                FloatingPointError,
-            ):
-                return _TM30Eval(
-                    spec_full=None, error='TM-30 unavailable for this spectrum'
-                )
+    def _evaluate_tm30(self, spectrum) -> _TM30Eval:
+        result = safe_colour_eval(lambda: self._evaluate_tm30_inner(spectrum))
+        if result is None:
+            return _TM30Eval(
+                spec_full=None, error='TM-30 unavailable for this spectrum'
+            )
+        return result
 
     def _compute_tm30(self, spectrum) -> _TM30Eval:
         series = spectrum.series()
