@@ -616,19 +616,16 @@ def test_live_rename_survives_sampling_and_smoothing_controls(monkeypatch):
     gui.action_rename('current')
     assert gui._state.live_spectrum is not None
     assert gui._state.live_spectrum.name == 'My LED'
-    assert gui._spectrum is not None
-    assert gui._spectrum.name == 'My LED'
+    assert not hasattr(gui, '_spectrum')
 
     # Sampling control reprocesses via aggregator but preserves user name
     gui._apply_sampling_ctrl({'mode': 'avg', 'samples': 2})
     assert gui._state.live_spectrum.name == 'My LED'
-    assert gui._spectrum.name == 'My LED'
     assert 'agg:avg' in gui._state.live_spectrum.y_axis
 
     # Smoothing control reprocesses via smoother and still preserves user name
     gui._apply_smoothing_ctrl({'mode': 'boxcar', 'width': 1})
     assert gui._state.live_spectrum.name == 'My LED'
-    assert gui._spectrum.name == 'My LED'
     assert 'sm:boxcar' in gui._state.live_spectrum.y_axis
 
     # Snapshotting captures the preserved name
@@ -1007,7 +1004,11 @@ def test_wavelength_calibration_gui_sets_window_title_suffix(monkeypatch):
         def property_set(self, key, value):
             prop_calls.append((key, value))
 
-    monkeypatch.setattr(WavelengthCalibrationGUI, '_start', lambda _self: None)
+    from tobes_ui.common_gui import AcquisitionRunner  # pylint: disable=import-outside-toplevel
+
+    monkeypatch.setattr('tobes_ui.wavelength_calibration.configure_default_styles', lambda _r: None)
+    monkeypatch.setattr(WavelengthCalibrationGUI, '_setup_ui', lambda _self: None)
+    monkeypatch.setattr(AcquisitionRunner, 'start', lambda _self: None)
     WavelengthCalibrationGUI(root, _WLCStubSpectrometer())
     assert root.title_value == 'Wavelength Calibration :: tobes-ui'
     assert prop_calls == [('max_fps', 0)]

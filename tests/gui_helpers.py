@@ -3,7 +3,13 @@
 import threading
 
 from tobes_ui.app_settings import AppSettings
-from tobes_ui.common_gui import CommonGUI
+from tobes_ui.common import AttrDict
+from tobes_ui.common_gui import (
+    AcquisitionCallbacks,
+    AcquisitionRunner,
+    SpectrumPipeline,
+    configure_window,
+)
 from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.new_plot import PlotGUI
 from tobes_ui.plot_state import PlotState
@@ -129,25 +135,27 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-acce
     settings_store=None,
     ui_elements: dict | None = None,
 ) -> PlotGUI:
-    """Create a headless ``PlotGUI`` without Tk widgets or background threads.
-
-    Runs ``CommonGUI.__init__`` directly so locks, queues, spectrum processing
-    helpers, and lifecycle flags are genuinely initialized, then populates the
-    standard ``PlotGUI`` attributes.
-    """
+    """Create a headless ``PlotGUI`` without Tk widgets or background threads."""
     headless_root = HeadlessRoot() if root is None else root
     gui = object.__new__(PlotGUI)
-    CommonGUI.__init__(
-        gui,
+    gui._root = headless_root
+    gui._ui_elements = AttrDict()
+    gui._last_window_title = PlotGUI.APP_TITLE
+    gui._pipeline = SpectrumPipeline(raw_only=False)
+    gui._acquisition = AcquisitionRunner(
         headless_root,
         spectrometer,
-        PlotGUI.APP_TITLE,
+        AcquisitionCallbacks(
+            on_spectrum=gui._process_spectrum,
+            on_capture_stop=gui._on_capture_stop,
+            on_status=gui._update_status,
+            on_reset_pipeline=gui._pipeline.reset,
+        ),
         refresh_type=refresh_type,
     )
-    headless_root.protocol("WM_DELETE_WINDOW", gui.action_quit)
-    gui._last_window_title = PlotGUI.APP_TITLE
+    configure_window(headless_root, PlotGUI.APP_TITLE, gui.action_quit)
     if refresh_type is not None:
-        gui._refresh_type = refresh_type
+        gui._acquisition._state.refresh_type = refresh_type
 
     gui._settings_store = (
         _MemorySettingsStore() if settings_store is None else settings_store
@@ -168,7 +176,6 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-acce
     }
     gui._file_template = file_template
     gui._io = SpectrumIO(file_template=file_template) if io is None else io
-    gui._capture_flags = {}
     gui._pending_motion_event = None
     gui._motion_after_id = None
 

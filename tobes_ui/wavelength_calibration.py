@@ -3,7 +3,6 @@
 
 # pylint: disable=fixme,too-many-instance-attributes,too-many-locals,too-many-branches,too-many-statements
 
-from dataclasses import replace
 import pprint # pylint: disable=unused-import
 import sys
 import tkinter as tk
@@ -29,7 +28,15 @@ from tobes_ui.controls.peak_detection import PeakDetectionControl
 from tobes_ui.controls.reference_match import ReferenceMatchControl
 from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
 from tobes_ui.common import AttrDict, SlidingMax
-from tobes_ui.common_gui import CommonGUI
+from tobes_ui.common_gui import (
+    AcquisitionCallbacks,
+    AcquisitionRunner,
+    SpectrumPipeline,
+    close_window,
+    configure_default_styles,
+    configure_window,
+    set_status_label,
+)
 from tobes_ui.cursor_layout import place_annotation_in_axes
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import Spectrometer
@@ -38,7 +45,7 @@ from tobes_ui.types import RefreshType
 from tobes_ui.wrap_frame import WrapFrame
 
 
-class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-methods
+class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
     """GUI for Ocean spectrometer wavelength calibration."""
 
     WINDOW_TITLE = "Wavelength Calibration :: tobes-ui"
@@ -68,8 +75,41 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
 
         spectrometer.property_set('max_fps', 0)
 
-        super().__init__(root, spectrometer, self.WINDOW_TITLE)
-        self._start()
+        self._root = root
+        self._ui_elements = AttrDict()
+        self._spectrum = None
+        self._pipeline = SpectrumPipeline(raw_only=True)
+        callbacks = AcquisitionCallbacks(
+            self._process_spectrum,
+            self._on_capture_stop,
+            self._update_status,
+            self._pipeline.reset,
+        )
+        self._acquisition = AcquisitionRunner(root, spectrometer, callbacks)
+        configure_window(root, self.WINDOW_TITLE, self._on_close)
+        configure_default_styles(self._root)
+        self._setup_ui()
+        self._update_status('Ready.')
+        self._acquisition.start()
+
+    @property
+    def _spectrometer(self):
+        return self._acquisition.spectrometer
+
+    @property
+    def refresh_type(self) -> RefreshType:
+        """Current capture refresh mode."""
+        return self._acquisition.refresh_type
+
+    def _update_status(self, message):
+        set_status_label(self._ui_elements.get('status_label'), message)
+
+    def close(self):
+        """Public idempotent shutdown entry point."""
+        self._on_close()
+
+    def _on_close(self):
+        close_window(self._root, self._acquisition)
 
     def _setup_ui(self):
         self._root.grid_rowconfigure(0, weight=1)
@@ -375,14 +415,14 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
             case RefreshType.CONTINUOUS:
                 # Stop capture
                 LOGGER.debug("Stopping capture...")
-                self._set_refresh_type(RefreshType.NONE)
+                self._acquisition.set_refresh_type(RefreshType.NONE)
                 self._ui_elements.capture_button.config(text="Capture")
 
             case RefreshType.NONE:
                 # Start capture
                 LOGGER.debug("Starting capture...")
                 self._clear_peaks()
-                self._set_refresh_type(RefreshType.CONTINUOUS)
+                self._acquisition.set_refresh_type(RefreshType.CONTINUOUS)
                 self._ui_elements.capture_button.config(text="Freeze")
 
             case _:
@@ -392,9 +432,10 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
 
     def _process_spectrum(self, spectrum, usable):
         """Processes captured spectrum"""
-        # Optimization to save some time, because we don't use `spd`
-        spectrum = replace(spectrum, spd={1: 1})
-        super()._process_spectrum(spectrum, usable)
+        if 'integration_control' in self._ui_elements:
+            self._ui_elements.integration_control.integration_time = spectrum.time
+        if usable:
+            self._spectrum = self._pipeline.push(spectrum)
         self._update_plot(spectrum=True)
 
     PEAK_COLORS = AttrDict({
@@ -547,12 +588,15 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
         controls_frame = WrapFrame(right_frame, padx=5, pady=5)
         controls_frame.grid(row=0, column=0, sticky='nsew', padx=5, pady=5)
 
-        initial_ic, disabled_minmax = self._initial_integration_config()
+        initial_ic, disabled_minmax = self._acquisition.initial_integration_config()
         controls = {
-            'integration_control': IntegrationControl(controls_frame, data=initial_ic,
-                                                      disabled_minmax=disabled_minmax,
-                                                      exposure_limits=self._exposure_limits_ms(),
-                                                      on_change=self._apply_integration_ctrl),
+            'integration_control': IntegrationControl(
+                controls_frame,
+                data=initial_ic,
+                disabled_minmax=disabled_minmax,
+                exposure_limits=self._acquisition.exposure_limits_ms(),
+                on_change=self._acquisition.apply_integration_control,
+            ),
             'sampling_control': SamplingControl(controls_frame,
                                                 on_change=self._apply_sampling_ctrl),
             'reference_match_control': ReferenceMatchControl(controls_frame,
@@ -590,7 +634,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
     def _apply_sampling_ctrl(self, data):
         """Applies Sampling Control data"""
         LOGGER.debug(data)
-        super()._apply_sampling_ctrl(data)
+        self._spectrum = self._pipeline.apply_sampling(data)
 
         self._update_plot(spectrum=True)
         if self.refresh_type == RefreshType.NONE:
@@ -599,7 +643,7 @@ class WavelengthCalibrationGUI(CommonGUI): # pylint: disable=too-few-public-meth
     def _apply_smoothing_ctrl(self, data):
         """Applies Smoothing Control data"""
         LOGGER.debug(data)
-        super()._apply_smoothing_ctrl(data)
+        self._spectrum = self._pipeline.apply_smoothing(data)
 
         self._update_plot(spectrum=True)
         if self.refresh_type == RefreshType.NONE:

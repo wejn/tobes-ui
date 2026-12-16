@@ -258,18 +258,29 @@ class SpectrumProcessor:
     """Processes spectrum readings over given window_size with given func"""
 
     _VALID_FUNCS = {}
+    _VALID_FIELDS = frozenset({'spd', 'spd_raw'})
     _PROCESSOR = None  # Provide!
     _MIN_ACTIVE_WINDOW = 1  # min window with which the processing is active
     _WITH_STATUS = False
 
-    def __init__(self, window_size: int, func: str):
+    def __init__(
+        self,
+        window_size: int,
+        func: str,
+        *,
+        fields: tuple[str, ...] = ('spd', 'spd_raw'),
+    ):
         if func not in self._VALID_FUNCS:
             raise ValueError(f"Invalid func: {func!r}")
         if not callable(self._PROCESSOR):
             raise ValueError("no processor provided")
+        fields_tuple = tuple(dict.fromkeys(fields))
+        if not fields_tuple or not set(fields_tuple).issubset(self._VALID_FIELDS):
+            raise ValueError(f"Invalid fields: {fields!r}")
+        self._fields = fields_tuple
         self._buffers = {
-                'spd': self._PROCESSOR(window_size, func),  # pylint: disable=not-callable
-                'spd_raw': self._PROCESSOR(window_size, func),  # pylint: disable=not-callable
+            name: self._PROCESSOR(window_size, func)  # pylint: disable=not-callable
+            for name in self._fields
         }
         if self._WITH_STATUS:
             self._buffers.update({
@@ -342,11 +353,14 @@ class SpectrumProcessor:
         if not y_axis or y_axis == 'counts':
             y_axis = "Counts"
 
+        primary_field = 'spd' if 'spd' in self._buffers else self._fields[0]
         changes = {
-            'spd_raw': update['spd_raw'],
-            'spd': dict(zip(self._last.spd.keys(), update['spd'])),
-            'y_axis': f"{y_axis} {self._buffers['spd'].describe()}",
+            'y_axis': f"{y_axis} {self._buffers[primary_field].describe()}",
         }
+        if 'spd_raw' in update:
+            changes['spd_raw'] = update['spd_raw']
+        if 'spd' in update:
+            changes['spd'] = dict(zip(self._last.spd.keys(), update['spd']))
         if 'status' in update:
             changes['status'] = update['status']
         # pylint: disable-next=fixme
@@ -374,8 +388,14 @@ class SpectrumAggregator(SpectrumProcessor):
     _MIN_ACTIVE_WINDOW = 2
     _WITH_STATUS = True
 
-    def __init__(self, window_size: int, func: Literal["avg", "max", "mdn"] = "avg"):
-        super().__init__(window_size, func)
+    def __init__(
+        self,
+        window_size: int,
+        func: Literal["avg", "max", "mdn"] = "avg",
+        *,
+        fields: tuple[str, ...] = ('spd', 'spd_raw'),
+    ):
+        super().__init__(window_size, func, fields=fields)
 
 
 class Smoother:

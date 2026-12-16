@@ -25,8 +25,16 @@ from tobes_ui.controls.integration import IntegrationControl
 from tobes_ui.controls.sampling import SamplingControl
 from tobes_ui.controls.smoothing import SmoothingControl
 from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
-from tobes_ui.common import Timer
-from tobes_ui.common_gui import CommonGUI
+from tobes_ui.common import AttrDict, Timer
+from tobes_ui.common_gui import (
+    AcquisitionCallbacks,
+    AcquisitionRunner,
+    SpectrumPipeline,
+    close_window,
+    configure_default_styles,
+    configure_window,
+    set_status_label,
+)
 from tobes_ui.graph_options import GraphOptionsPanel, GraphOptionsStore
 from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.history_treeview import HistoryTreeview
@@ -47,7 +55,7 @@ from tobes_ui.ui_elements import (
 from tobes_ui.wrap_frame import WrapFrame
 
 
-class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-many-public-methods
+class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-methods
     """New plot GUI."""
 
     CURSOR_COALESCE_MS = 16
@@ -81,9 +89,22 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             else RefreshType.NONE
         )
 
-        super().__init__(root, spectrometer, self.APP_TITLE, refresh_type=initial_refresh)
-        self._root.protocol("WM_DELETE_WINDOW", self.action_quit)
+        self._root = root
+        self._ui_elements = AttrDict()
         self._last_window_title: str | None = self.APP_TITLE
+        self._pipeline = SpectrumPipeline(raw_only=False)
+        self._acquisition = AcquisitionRunner(
+            root,
+            spectrometer,
+            AcquisitionCallbacks(
+                on_spectrum=self._process_spectrum,
+                on_capture_stop=self._on_capture_stop,
+                on_status=self._update_status,
+                on_reset_pipeline=self._pipeline.reset,
+            ),
+            refresh_type=initial_refresh,
+        )
+        configure_window(root, self.APP_TITLE, self.action_quit)
 
         self._settings_store = (
             AppSettingsStore() if settings_store is None else settings_store
@@ -125,7 +146,6 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             export_width=self._settings.export_width,
             export_height=self._settings.export_height,
         )
-        self._capture_flags: dict[str, bool] = {}
         self._pending_motion_event = None
         self._motion_after_id = None
 
@@ -153,9 +173,22 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         if 'refresh_toggle_button' in self._ui_elements:
             self._ui_elements.refresh_toggle_button.set_state(
                     effective_refresh == RefreshType.CONTINUOUS)
-        self._set_refresh_type(effective_refresh)
+        self._acquisition.set_refresh_type(effective_refresh)
 
-        self._start_loop()
+        self._acquisition.start()
+
+    @property
+    def refresh_type(self) -> RefreshType:
+        """Current capture refresh mode."""
+        return self._acquisition.refresh_type
+
+    def _build_ui(self):
+        self._pre_setup_ui()
+        self._setup_ui()
+        self._update_status('Ready.')
+
+    def _update_status(self, message: str):
+        set_status_label(self._ui_elements.get('status_label'), message)
 
     def _current_app_settings(self) -> AppSettings:
         return AppSettings(
@@ -225,7 +258,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             self.apply_app_settings(updated)
 
     def _pre_setup_ui(self):
-        super()._pre_setup_ui()
+        configure_default_styles(self._root)
 
         # FIXME: I hate you, ttk
         style = ttk.Style(self._root)
@@ -591,7 +624,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
                 LOGGER.debug("after_cancel(%s) failed", after_id, exc_info=True)
 
     def _on_plot_motion(self, event):
-        if self._graph is None or self._closed:
+        if self._graph is None or self._acquisition.closed:
             return
         self._pending_motion_event = event
         if self._motion_after_id is None:
@@ -603,14 +636,14 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         self._motion_after_id = None
         event = self._pending_motion_event
         self._pending_motion_event = None
-        if event is None or self._graph is None or self._closed:
+        if event is None or self._graph is None or self._acquisition.closed:
             return
         if self._graph.on_motion(event):
             self._graph.redraw_cursor()
 
     def _on_plot_leave(self, event):
         self._cancel_pending_motion()
-        if self._graph is not None and not self._closed and self._graph.on_leave(event):
+        if self._graph is not None and not self._acquisition.closed and self._graph.on_leave(event):
             self._graph.redraw_cursor()
 
     def _setup_graph_options_frame(self, parent):
@@ -630,23 +663,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
 
         return outer
 
-    def _max_fps_limits(self, sm) -> tuple[float, float]:
-        """Return (min_fps, max_fps) from spectrometer metadata or CaptureControl defaults."""
-        default_min, default_max = CaptureControl.DEFAULT_MAX_FPS_LIMITS
-        if not hasattr(sm, 'property_info'):
-            return CaptureControl.DEFAULT_MAX_FPS_LIMITS
-        info = sm.property_info('max_fps')
-        if not info:
-            return CaptureControl.DEFAULT_MAX_FPS_LIMITS
-        raw_min = info.get('min')
-        raw_max = info.get('max')
-        min_fps = float(raw_min) if raw_min is not None else default_min
-        max_fps = float(raw_max) if raw_max is not None else default_max
-        if min_fps > max_fps:
-            return CaptureControl.DEFAULT_MAX_FPS_LIMITS
-        return (min_fps, max_fps)
-
-    def _setup_capture_options_frame(self, parent):  # pylint: disable=too-many-locals
+    def _setup_capture_options_frame(self, parent):
         cof_outer = tk.Frame(parent)
         # do NOT call grid(), this is managed by CollapsiblePanedWindow
         cof_outer.grid_columnconfigure(0, weight=1)
@@ -663,7 +680,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
 
             msg = (
                 "No spectrometer, no options."
-                if self._spectrometer is None
+                if self._acquisition.spectrometer is None
                 else "Capture disabled, no options."
             )
             l = ttk.Label(cof,
@@ -680,15 +697,14 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         cof = WrapFrame(cof_outer, padx=5, pady=5, on_height_change=_on_height_change)
         cof.grid(row=1, column=0, sticky='nsew', padx=5, pady=5)
 
-        sm = self._spectrometer
-        initial_ic, disabled_minmax = self._initial_integration_config()
+        initial_ic, disabled_minmax = self._acquisition.initial_integration_config()
         controls = {
             'integration_control': IntegrationControl(
                 cof,
                 data=initial_ic,
                 disabled_minmax=disabled_minmax,
-                exposure_limits=self._exposure_limits_ms(),
-                on_change=self._apply_integration_ctrl,
+                exposure_limits=self._acquisition.exposure_limits_ms(),
+                on_change=self._acquisition.apply_integration_control,
             ),
             'sampling_control': SamplingControl(cof,
                                                 on_change=self._apply_sampling_ctrl),
@@ -696,23 +712,18 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
                                                   on_change=self._apply_smoothing_ctrl),
         }
 
-        props = sm.properties()
-        capture_keys = ('correct_dark_counts', 'correct_nonlinearity', 'max_fps')
-        if any(k in props for k in capture_keys):
-            initial_cc = {
-                k: props[k] for k in capture_keys if k in props and props[k] is not None
-            }
-            self._capture_flags = {
-                k: bool(v) for k, v in initial_cc.items() if k != 'max_fps'
-            }
+        capture_cfg = self._acquisition.initial_capture_config()
+        if capture_cfg is not None:
+            initial_cc, _ = capture_cfg
+            props = self._acquisition.property_names()
             controls['capture_control'] = CaptureControl(
                 cof,
                 data=initial_cc,
                 show_dark_corr='correct_dark_counts' in props,
                 show_nl_corr='correct_nonlinearity' in props,
                 show_max_fps='max_fps' in props,
-                max_fps_limits=self._max_fps_limits(sm),
-                on_change=self._apply_capture_ctrl,
+                max_fps_limits=self._acquisition.max_fps_limits(),
+                on_change=self._acquisition.apply_capture_control,
             )
 
         self._ui_elements.update(controls)
@@ -759,10 +770,8 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
 
     def _process_spectrum(self, spectrum, usable):
         """Processes captured spectrum"""
-        super()._process_spectrum(spectrum, usable)
-
-        # Note: Don't use `spectrum` directly for graphing.
-        # Use this._spectrum (that was passed through agg).
+        if 'integration_control' in self._ui_elements:
+            self._ui_elements.integration_control.integration_time = spectrum.time
 
         now_str = str(datetime.now()).split(' ')[1]
         if not usable:
@@ -770,8 +779,10 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
                     f"[@{now_str}] Got unusable {spectrum.status} spectrum (exp: {spectrum.time}),"
                     " skip.")
             return
+
+        processed = self._pipeline.push(spectrum)
         self._update_status(f"[@{now_str}] A new {spectrum.status} spectra appears.")
-        delta = self._state.record_live(self._spectrum)
+        delta = self._state.record_live(processed)
         descriptor = '-> live' if self._state.is_live_current else '-> cached'
         self._apply_state_change(delta, descriptor)
 
@@ -871,40 +882,18 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             self._root.title(title)
             self._last_window_title = title
 
-    def _apply_capture_ctrl(self, data):
-        """Applies capture control data to spectrometer"""
-        LOGGER.debug(data)
-        if self._spectrometer is None:
-            return
-        prop_names = self._get_property_names()
-        updates = {k: v for k, v in data.items() if k in prop_names}
-        flags = getattr(self, '_capture_flags', None)
-        if flags is None:
-            flags = {}
-            self._capture_flags = flags
-        trash_agg_sm = False
-        for key, val in updates.items():
-            if key != 'max_fps':
-                new_val = bool(val)
-                if flags.get(key, False) != new_val:
-                    trash_agg_sm = True
-                flags[key] = new_val
-        self._set_spectrometer_properties(updates, reset_agg=trash_agg_sm)
-
     def _apply_sampling_ctrl(self, data):
         """Applies Sampling Control data"""
         LOGGER.debug(data)
-        super()._apply_sampling_ctrl(data)
-        delta = self._state.set_live_spectrum(self._spectrum)
-        self._spectrum = self._state.live_spectrum
+        processed = self._pipeline.apply_sampling(data)
+        delta = self._state.set_live_spectrum(processed)
         self._apply_state_change(delta, 'sampling ctrl')
 
     def _apply_smoothing_ctrl(self, data):
         """Applies Smoothing Control data"""
         LOGGER.debug(data)
-        super()._apply_smoothing_ctrl(data)
-        delta = self._state.set_live_spectrum(self._spectrum)
-        self._spectrum = self._state.live_spectrum
+        processed = self._pipeline.apply_smoothing(data)
+        delta = self._state.set_live_spectrum(processed)
         self._apply_state_change(delta, 'smoothing ctrl')
 
     def _on_capture_stop(self):
@@ -1027,9 +1016,12 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         else:
             self._ui_elements.plot_and_opt_frame.set_collapsible(None)
 
+    def close(self):
+        """Public idempotent shutdown entry point."""
+        self._on_close()
+
     def _on_close(self):
-        self._cancel_pending_motion()
-        super()._on_close()
+        close_window(self._root, self._acquisition, before_close=self._cancel_pending_motion)
 
     def _confirm_discard_dirty(
         self, title: str, action_phrase: str, dirty_count: int
@@ -1059,7 +1051,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
         if 'refresh_toggle_button' in self._ui_elements:
             self._ui_elements.refresh_toggle_button.set_state(
                     value == RefreshType.CONTINUOUS)
-        self._set_refresh_type(value)
+        self._acquisition.set_refresh_type(value)
 
     def action_switch_graph_type(self, prev):
         """Switch graph to previous/next type"""
@@ -1230,8 +1222,6 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
                                         initialvalue=item.spectrum.name)
         if result is not None:
             delta = self._state.rename(uid, result)
-            if uid == self._state.live_item.uid:
-                self._spectrum = self._state.live_spectrum
             self._apply_state_change(delta, 'name change')
 
     def action_select(self, uids : list[int]):

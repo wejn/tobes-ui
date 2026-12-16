@@ -325,7 +325,7 @@ def test_initial_integration_config_reads_spectrometer_auto_bounds():
             'auto_max_exposure_time': None,
         })
     )
-    cfg, disabled = gui._initial_integration_config()
+    cfg, disabled = gui._acquisition.initial_integration_config()
     assert cfg == {'mode': 'auto'}
     assert disabled is False
 
@@ -338,7 +338,7 @@ def test_initial_integration_config_reads_spectrometer_auto_bounds():
             'auto_max_exposure_time': 250000,
         })
     )
-    cfg, disabled = gui._initial_integration_config()
+    cfg, disabled = gui._acquisition.initial_integration_config()
     assert cfg == {'mode': 'auto', 'min': 5, 'max': 250}
     assert disabled is False
 
@@ -349,7 +349,7 @@ def test_initial_integration_config_reads_spectrometer_auto_bounds():
             'exposure_time': 75000,
         })
     )
-    cfg, disabled = gui._initial_integration_config()
+    cfg, disabled = gui._acquisition.initial_integration_config()
     assert cfg == {'mode': 'manual', 'value': 75.0}
     assert disabled is True
 
@@ -387,9 +387,10 @@ def test_setup_capture_options_frame_does_not_overwrite_spectrometer_properties(
     )
 
     frame = gui._setup_capture_options_frame(tk_root)
-    assert not gui._spectrometer.set_many_calls
-    assert gui._spectrometer.property_get('auto_min_exposure_time') is None
-    assert gui._spectrometer.property_get('auto_max_exposure_time') is None
+    sm = gui._acquisition.spectrometer
+    assert not sm.set_many_calls
+    assert sm.property_get('auto_min_exposure_time') is None
+    assert sm.property_get('auto_max_exposure_time') is None
     frame.destroy()
 
 
@@ -560,8 +561,8 @@ def test_initial_integration_config_and_setup_capture_options_capabilities(tk_ro
         {'exposure_time': {'name': 'exposure_time', 'min': 100, 'max': 5000000}},
     )
     tb_gui = make_headless_plot_gui(spectrometer=tb_sm, refresh_type=RefreshType.NONE)
-    assert tb_gui._exposure_limits_ms() == pytest.approx((0.1, 5000.0))
-    cfg, disabled = tb_gui._initial_integration_config()
+    assert tb_gui._acquisition.exposure_limits_ms() == pytest.approx((0.1, 5000.0))
+    cfg, disabled = tb_gui._acquisition.initial_integration_config()
     assert cfg == {'mode': 'manual', 'value': pytest.approx(0.5)}
     assert disabled is True
     tb_frame = tb_gui._setup_capture_options_frame(tk_root)

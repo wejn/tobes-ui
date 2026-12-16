@@ -1,4 +1,4 @@
-"""Headless unit tests for CommonGUI lifecycle, threading, and queue backpressure."""
+"""Headless unit tests for AcquisitionRunner, SpectrumPipeline, and GUI lifecycle."""
 
 import logging
 import threading
@@ -7,7 +7,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from tobes_ui.common_gui import CommonGUI
+from tobes_ui.common_gui import (
+    AcquisitionCallbacks,
+    AcquisitionRunner,
+    DEFAULT_GEOMETRY,
+    DEFAULT_MINSIZE,
+    SpectrumPipeline,
+    close_window,
+    configure_window,
+)
 from tobes_ui.logger import LOGGER
 from tobes_ui.new_plot import PlotGUI
 from tobes_ui.spectrometer import CaptureError, ExposureMode
@@ -22,7 +30,7 @@ from tests.test_graph_options import make_spectrum
 
 
 class _FakeSpectrometer:
-    """Configurable fake spectrometer for headless CommonGUI threading tests."""
+    """Configurable fake spectrometer for headless acquisition threading tests."""
 
     def __init__(self, props=None, stream_fn=None):
         self._props = dict(props) if props is not None else {
@@ -75,8 +83,8 @@ class _FakeSpectrometer:
         self.cleanup_calls += 1
 
 
-class _TestGUI(CommonGUI):
-    """Concrete headless CommonGUI subclass recording lifecycle and events."""
+class _TestGUI:
+    """Concrete headless window harness composing AcquisitionRunner and SpectrumPipeline."""
 
     def __init__(
         self,
@@ -88,31 +96,65 @@ class _TestGUI(CommonGUI):
         shutdown_timeout=2.0,
         auto_start=False,
         on_process_spectrum=None,
+        raw_only=False,
     ):
+        self._root = root
         self.lifecycle_log = []
         self.processed_spectra = []
         self.stop_calls = 0
         self.status_messages = []
+        self._spectrum = None
         self._on_process_spectrum = on_process_spectrum
-        super().__init__(
+        self._pipeline = SpectrumPipeline(raw_only=raw_only)
+        self._acquisition = AcquisitionRunner(
             root,
             spectrometer,
-            title,
+            AcquisitionCallbacks(
+                on_spectrum=self._dispatch_spectrum,
+                on_capture_stop=self._dispatch_capture_stop,
+                on_status=self._dispatch_status,
+                on_reset_pipeline=self._pipeline.reset,
+            ),
             refresh_type=refresh_type,
             shutdown_timeout=shutdown_timeout,
         )
+        configure_window(root, title, self._on_close)
         self._sub_state = 'initialized'
         if auto_start:
             self._start()
 
+    @property
+    def refresh_type(self):
+        return self._acquisition.refresh_type
+
     def _pre_setup_ui(self):
-        self.lifecycle_log.append(('pre_setup_ui', self._sub_state, self._worker_thread))
+        self.lifecycle_log.append(
+            ('pre_setup_ui', self._sub_state, self._acquisition.worker_thread)
+        )
 
     def _setup_ui(self):
-        self.lifecycle_log.append(('setup_ui', self._sub_state, self._worker_thread))
+        self.lifecycle_log.append(
+            ('setup_ui', self._sub_state, self._acquisition.worker_thread)
+        )
+
+    def _start(self):
+        self._pre_setup_ui()
+        self._setup_ui()
+        self._update_status('Ready.')
+        self._acquisition.start()
+
+    def _dispatch_spectrum(self, spectrum, usable):
+        self._process_spectrum(spectrum, usable)
+
+    def _dispatch_capture_stop(self):
+        self._on_capture_stop()
+
+    def _dispatch_status(self, message):
+        self._update_status(message)
 
     def _process_spectrum(self, spectrum, usable):
-        super()._process_spectrum(spectrum, usable)
+        if usable:
+            self._spectrum = self._pipeline.push(spectrum)
         self.processed_spectra.append((spectrum, usable))
         if self._on_process_spectrum is not None:
             self._on_process_spectrum(spectrum, usable)
@@ -122,6 +164,12 @@ class _TestGUI(CommonGUI):
 
     def _update_status(self, message):
         self.status_messages.append(message)
+
+    def close(self):
+        self._on_close()
+
+    def _on_close(self):
+        close_window(self._root, self._acquisition)
 
 
 def _wait_for(predicate, timeout=2.0, interval=0.005):
@@ -143,14 +191,14 @@ def test_common_gui_init_does_not_build_ui_or_start_loops():
     gui = _TestGUI(root, sm, auto_start=False)
 
     assert not gui.lifecycle_log
-    assert gui._worker_thread is None
+    assert gui._acquisition.worker_thread is None
     assert not root.after_calls
     assert gui.refresh_type == RefreshType.NONE
-    assert root.geometry_value == CommonGUI.DEFAULT_GEOMETRY == "1024x680"
-    assert root.minsize_value == CommonGUI.DEFAULT_MINSIZE == (800, 520)
+    assert root.geometry_value == DEFAULT_GEOMETRY == "1024x680"
+    assert root.minsize_value == DEFAULT_MINSIZE == (800, 520)
     wm_close = root.protocols["WM_DELETE_WINDOW"]
     assert wm_close.__self__ is gui
-    assert wm_close.__func__ is CommonGUI._on_close
+    assert wm_close.__func__ is _TestGUI._on_close
 
     gui._on_close()
     assert sm.cleanup_calls == 1
@@ -166,8 +214,8 @@ def test_subclass_state_initialized_before_setup_ui_and_worker_start():
             ('pre_setup_ui', 'initialized', None),
             ('setup_ui', 'initialized', None),
         ]
-        assert gui._worker_thread is not None
-        assert gui._worker_thread.is_alive()
+        assert gui._acquisition.worker_thread is not None
+        assert gui._acquisition.worker_thread.is_alive()
         assert len(root.after_calls) == 1
         assert root.after_calls[0][1] == 0
         assert 'Ready.' in gui.status_messages
@@ -203,12 +251,12 @@ def test_plot_gui_initializes_state_before_ui_and_handles_disabled_with_spectrom
         observed_in_setup['pre_has_store'] = hasattr(self, '_graph_options_store')
         observed_in_setup['pre_file_template'] = self._file_template
         observed_in_setup['pre_refresh_type'] = self.refresh_type
-        observed_in_setup['pre_worker'] = self._worker_thread
+        observed_in_setup['pre_worker'] = self._acquisition.worker_thread
 
     def fake_setup_ui(self):
         observed_in_setup['setup_has_state'] = hasattr(self, '_state')
         observed_in_setup['setup_refresh_type'] = self.refresh_type
-        observed_in_setup['setup_worker'] = self._worker_thread
+        observed_in_setup['setup_worker'] = self._acquisition.worker_thread
         self._ui_elements.plot_canvas = SimpleNamespace()
 
     monkeypatch.setattr(PlotGUI, '_pre_setup_ui', fake_pre_setup)
@@ -235,8 +283,9 @@ def test_plot_gui_initializes_state_before_ui_and_handles_disabled_with_spectrom
             'setup_worker': None,
         }
         assert gui.refresh_type == RefreshType.DISABLED
+        assert not hasattr(gui, '_spectrum')
         # Disabled capture with a spectrometer must not spin up a worker thread
-        assert gui._worker_thread is None
+        assert gui._acquisition.worker_thread is None
         assert len(root.after_calls) == 1
     finally:
         gui._on_close()
@@ -351,29 +400,29 @@ def test_wavelength_calibration_gui_initializes_before_start(monkeypatch):
         def read_wavelength_calibration(self):
             return [0.0, 0.0, 1.0, 380.0]
 
-    def fake_pre_setup(self):
-        observed['pre_polyfit'] = self._initial_polyfit.tolist()
-        observed['pre_worker'] = self._worker_thread
+    def fake_styles(_root):
+        observed['pre_worker'] = None
 
     def fake_setup_ui(self):
+        observed['pre_polyfit'] = self._initial_polyfit.tolist()
         observed['setup_refresh'] = self.refresh_type
-        observed['setup_worker'] = self._worker_thread
+        observed['setup_worker'] = self._acquisition.worker_thread
 
-    monkeypatch.setattr(WavelengthCalibrationGUI, '_pre_setup_ui', fake_pre_setup)
+    monkeypatch.setattr('tobes_ui.wavelength_calibration.configure_default_styles', fake_styles)
     monkeypatch.setattr(WavelengthCalibrationGUI, '_setup_ui', fake_setup_ui)
 
     sm = _CalSM()
     gui = WavelengthCalibrationGUI(root, sm)
     try:
         assert observed == {
-            'pre_polyfit': [0.0, 0.0, 1.0, 380.0],
             'pre_worker': None,
+            'pre_polyfit': [0.0, 0.0, 1.0, 380.0],
             'setup_refresh': RefreshType.NONE,
             'setup_worker': None,
         }
         assert sm.property_get('max_fps') == 0
-        assert gui._worker_thread is not None
-        assert gui._worker_thread.is_alive()
+        assert gui._acquisition.worker_thread is not None
+        assert gui._acquisition.worker_thread.is_alive()
     finally:
         gui._on_close()
 
@@ -401,36 +450,37 @@ def test_refresh_type_transitions_wake_worker_immediately_and_handle_capture_err
 
     sm = _FakeSpectrometer(stream_fn=stream_fn)
     gui = _TestGUI(root, sm, auto_start=True)
+    runner = gui._acquisition
     try:
         assert gui.refresh_type == RefreshType.NONE
         # Transition NONE -> CONTINUOUS wakes worker via Condition without 100ms sleep
         t0 = time.monotonic()
-        gui._set_refresh_type(RefreshType.CONTINUOUS)
+        runner.set_refresh_type(RefreshType.CONTINUOUS)
         assert sm.stream_entered.wait(timeout=1.0)
         assert time.monotonic() - t0 < 0.5
 
         # Stop back to NONE
-        gui._set_refresh_type(RefreshType.NONE)
+        runner.set_refresh_type(RefreshType.NONE)
         release_stream.set()
         assert stream_exited.wait(timeout=1.0)
-        gui._process_event_queue()
+        runner.process_event_queue()
         assert gui.stop_calls >= 1
 
         # CaptureError transitions back to NONE and worker remains alive
         sm.stream_entered.clear()
         stream_exited.clear()
         raise_next['flag'] = True
-        gui._set_refresh_type(RefreshType.ONESHOT)
+        runner.set_refresh_type(RefreshType.ONESHOT)
         assert stream_exited.wait(timeout=1.0)
         assert _wait_for(lambda: gui.refresh_type == RefreshType.NONE)
-        gui._process_event_queue()
+        runner.process_event_queue()
         assert any('Capture error: usb glitch' in msg for msg in gui.status_messages)
-        assert gui._worker_thread.is_alive()
+        assert runner.worker_thread.is_alive()
 
         # DISABLED is terminal
-        gui._set_refresh_type(RefreshType.DISABLED)
-        assert _wait_for(lambda: not gui._worker_thread.is_alive())
-        gui._set_refresh_type(RefreshType.CONTINUOUS)
+        runner.set_refresh_type(RefreshType.DISABLED)
+        assert _wait_for(lambda: not runner.worker_thread.is_alive())
+        runner.set_refresh_type(RefreshType.CONTINUOUS)
         assert gui.refresh_type == RefreshType.DISABLED
     finally:
         release_stream.set()
@@ -447,7 +497,7 @@ def test_property_updates_applied_directly_when_worker_idle():
     gui = _TestGUI(root, sm, auto_start=True)
     caller_ident = threading.get_ident()
     try:
-        gui._set_spectrometer_properties({'exposure_time': 25000})
+        gui._acquisition.set_properties({'exposure_time': 25000})
         assert sm.set_many_event.is_set()
         assert sm.set_many_calls == [(caller_ident, {'exposure_time': 25000})]
         assert sm.property_get('exposure_time') == 25000
@@ -470,12 +520,12 @@ def test_property_updates_do_not_block_on_slow_stream_data():
     sm = _FakeSpectrometer(stream_fn=stream_fn)
     gui = _TestGUI(root, sm, auto_start=True)
     try:
-        gui._set_refresh_type(RefreshType.CONTINUOUS)
+        gui._acquisition.set_refresh_type(RefreshType.CONTINUOUS)
         assert in_hw_read.wait(timeout=1.0)
 
         # Direct thread-safe update takes effect immediately even mid-frame without waiting
-        gui._set_spectrometer_properties({'exposure_time': 10000, 'max_fps': 5.0})
-        gui._set_spectrometer_properties({'exposure_time': 42000})
+        gui._acquisition.set_properties({'exposure_time': 10000, 'max_fps': 5.0})
+        gui._acquisition.set_properties({'exposure_time': 42000})
 
         assert sm.set_many_calls == [
             (caller_ident, {'exposure_time': 10000, 'max_fps': 5.0}),
@@ -493,7 +543,7 @@ def test_property_updates_applied_directly_before_worker_starts():
     sm = _FakeSpectrometer()
     gui = _TestGUI(root, sm, auto_start=False)
     try:
-        gui._apply_integration_ctrl({'mode': 'manual', 'value': 15})
+        gui._acquisition.apply_integration_control({'mode': 'manual', 'value': 15})
         assert sm.set_many_calls == [
             (
                 threading.get_ident(),
@@ -508,44 +558,45 @@ def test_apply_controls_use_cached_properties_without_querying_spectrometer():
     root = _FakeRoot()
     sm = _FakeSpectrometer()
     gui = _TestGUI(root, sm, auto_start=True)
+    runner = gui._acquisition
     try:
-        # _start_loop snapshotted property names once before starting worker thread
+        # start() snapshotted property names once before starting worker thread
         assert sm.properties_calls == 1
-        assert isinstance(gui._property_names, frozenset)
+        prop_names = runner.property_names()
+        assert isinstance(prop_names, frozenset)
         assert {'auto_min_exposure_time', 'auto_max_exposure_time', 'max_fps'}.issubset(
-            gui._property_names
+            prop_names
         )
 
-        gui._apply_integration_ctrl({'mode': 'auto', 'min': 2, 'max': 100})
+        runner.apply_integration_control({'mode': 'auto', 'min': 2, 'max': 100})
         assert sm.properties_calls == 1  # No extra properties() calls during worker lifetime
         assert sm.property_get('auto_min_exposure_time') == 2000
         assert sm.property_get('auto_max_exposure_time') == 100000
         assert sm.property_get('exposure_mode') == ExposureMode.AUTOMATIC
 
-        # Also test PlotGUI._apply_capture_ctrl cached diffing (dark counts clears agg/sm)
+        # Also test apply_capture_control cached diffing (dark counts clears pipeline)
         cleared = []
-        gui._spectrum_agg_sm = SimpleNamespace(clear=lambda: cleared.append(True))
+        gui._pipeline._chain = SimpleNamespace(clear=lambda: cleared.append(True))
 
-        # Changing only max_fps does NOT clear aggregator/smoother
-        PlotGUI._apply_capture_ctrl(
-            gui,
+        # Changing only max_fps does NOT reset pipeline
+        runner.apply_capture_control(
             {
                 'max_fps': 20.0,
                 'correct_dark_counts': False,
                 'correct_nonlinearity': False,
                 'unknown_prop': 123,
-            },
+            }
         )
         assert not cleared
         assert sm.properties_calls == 1
         assert 'unknown_prop' not in sm._props
 
-        # Toggling correct_dark_counts False -> True resets agg/sm right after apply succeeds
-        PlotGUI._apply_capture_ctrl(gui, {'correct_dark_counts': True})
+        # Toggling correct_dark_counts False -> True resets pipeline right after apply succeeds
+        runner.apply_capture_control({'correct_dark_counts': True})
         assert len(cleared) == 1
 
         # Re-applying correct_dark_counts=True sees updated cache -> does NOT clear again
-        PlotGUI._apply_capture_ctrl(gui, {'correct_dark_counts': True})
+        runner.apply_capture_control({'correct_dark_counts': True})
         assert len(cleared) == 1
         assert sm.properties_calls == 1
     finally:
@@ -558,9 +609,9 @@ def test_property_update_error_keeps_worker_alive_and_reports_status():
     sm.set_many_error = ValueError('out of range')
     gui = _TestGUI(root, sm, auto_start=True)
     try:
-        gui._set_spectrometer_properties({'exposure_time': 99999999})
+        gui._acquisition.set_properties({'exposure_time': 99999999})
         assert any('Property update error: out of range' in msg for msg in gui.status_messages)
-        assert gui._worker_thread.is_alive()
+        assert gui._acquisition.worker_thread.is_alive()
     finally:
         gui._on_close()
 
@@ -572,16 +623,17 @@ def test_property_update_error_keeps_worker_alive_and_reports_status():
 def test_spectrum_burst_coalesced_and_control_events_preserved():
     root = _FakeRoot()
     gui = _TestGUI(root, spectrometer=None, auto_start=False)
+    runner = gui._acquisition
     order = []
 
-    gui._push_event(lambda: order.append('start'))
+    runner.push_event(lambda: order.append('start'))
     frames = [make_spectrum({500: float(i)}, name=f'f{i}') for i in range(10)]
     for frame in frames:
-        gui._push_spectrum(frame, True)
-    gui._push_event(lambda: order.append('end'))
+        runner.push_spectrum(frame, True)
+    runner.push_event(lambda: order.append('end'))
     gui._on_process_spectrum = lambda spec, usable: order.append((spec.name, usable))
 
-    gui._process_event_queue()
+    runner.process_event_queue()
 
     assert order == ['start', ('f9', True), 'end']
     assert gui._spectrum is frames[-1]
@@ -590,6 +642,7 @@ def test_spectrum_burst_coalesced_and_control_events_preserved():
 def test_at_most_one_spectrum_frame_per_tick_and_reschedules_fast_on_backlog():
     root = _FakeRoot()
     gui = _TestGUI(root, spectrometer=_FakeSpectrometer(), auto_start=False)
+    runner = gui._acquisition
     order = []
     gui._on_process_spectrum = lambda spec, usable: order.append((spec.name, usable))
 
@@ -597,20 +650,20 @@ def test_at_most_one_spectrum_frame_per_tick_and_reschedules_fast_on_backlog():
     s2 = make_spectrum({500: 2.0}, name='s2')
     s3 = make_spectrum({500: 3.0}, name='s3')
 
-    gui._push_event(lambda: order.append('c1'))
-    gui._push_spectrum(s1, True)
-    gui._push_event(lambda: order.append('c2'))
-    gui._push_spectrum(s2, True)
-    gui._push_spectrum(s3, True)  # squashes s2
-    gui._push_event(lambda: order.append('c3'))
+    runner.push_event(lambda: order.append('c1'))
+    runner.push_spectrum(s1, True)
+    runner.push_event(lambda: order.append('c2'))
+    runner.push_spectrum(s2, True)
+    runner.push_spectrum(s3, True)  # squashes s2
+    runner.push_event(lambda: order.append('c3'))
 
     # Tick 1: processes c1, s1, c2, stops before s3, reschedules with 20ms fast delay
-    gui._process_event_queue()
+    runner.process_event_queue()
     assert order == ['c1', ('s1', True), 'c2']
     assert root.after_calls[-1][1] == 20
 
     # Tick 2: processes s3 and c3, queue now empty -> reschedules with 100ms idle delay
-    gui._process_event_queue()
+    runner.process_event_queue()
     assert order == ['c1', ('s1', True), 'c2', ('s3', True), 'c3']
     assert root.after_calls[-1][1] == 100
 
@@ -618,48 +671,50 @@ def test_at_most_one_spectrum_frame_per_tick_and_reschedules_fast_on_backlog():
 def test_slow_process_spectrum_does_not_starve_tk_loop():
     root = _FakeRoot()
     gui = _TestGUI(root, spectrometer=None, auto_start=False)
+    runner = gui._acquisition
     s1 = make_spectrum({500: 1.0}, name='s1')
     burst = [make_spectrum({500: float(i)}, name=f'b{i}') for i in range(5)]
 
     def slow_handler(spec, _usable):
         if spec is s1:
             for item in burst:
-                gui._push_spectrum(item, True)
+                runner.push_spectrum(item, True)
 
     gui._on_process_spectrum = slow_handler
-    gui._push_spectrum(s1, True)
+    runner.push_spectrum(s1, True)
 
     # Tick 1 handles only s1 despite 5 new frames arriving mid-render
-    gui._process_event_queue()
+    runner.process_event_queue()
     assert [s.name for s, _u in gui.processed_spectra] == ['s1']
     assert root.after_calls[-1][1] == 20
 
     # Tick 2 receives only the latest coalesced burst frame b4
-    gui._process_event_queue()
+    runner.process_event_queue()
     assert [s.name for s, _u in gui.processed_spectra] == ['s1', 'b4']
 
 
 def test_control_queued_oneshot_frame_not_erased_by_subsequent_unusable_frame():
     root = _FakeRoot()
     gui = _TestGUI(root, spectrometer=None, auto_start=False)
+    runner = gui._acquisition
 
     u1 = make_spectrum({500: 1.0}, name='u1')
     u2 = make_spectrum({500: 2.0}, name='u2')
     good = make_spectrum({500: 500.0}, name='good')
     bad = make_spectrum({500: 999.0}, name='bad')
 
-    gui._push_spectrum(u1, False)
-    gui._push_spectrum(u2, False)
-    gui._push_event(lambda v=good, u=True: gui._process_spectrum(v, u))
-    gui._push_spectrum(bad, False)
+    runner.push_spectrum(u1, False)
+    runner.push_spectrum(u2, False)
+    runner.push_event(lambda v=good, u=True: gui._process_spectrum(v, u))
+    runner.push_spectrum(bad, False)
 
     # Tick 1 delivers coalesced u2 and the control-queued usable ONESHOT frame, never overwritten
-    gui._process_event_queue()
+    runner.process_event_queue()
     assert gui.processed_spectra == [(u2, False), (good, True)]
     assert gui._spectrum is good
 
     # Tick 2 delivers bad (unusable), which does not overwrite gui._spectrum
-    gui._process_event_queue()
+    runner.process_event_queue()
     assert gui.processed_spectra == [(u2, False), (good, True), (bad, False)]
     assert gui._spectrum is good
 
@@ -698,12 +753,12 @@ def test_oneshot_end_to_end_delivers_usable_frame_before_on_capture_stop():
 
     gui._on_capture_stop = record_stop
     try:
-        gui._set_refresh_type(RefreshType.ONESHOT)
+        gui._acquisition.set_refresh_type(RefreshType.ONESHOT)
         assert stream_done.wait(timeout=1.0)
         assert gui.refresh_type == RefreshType.NONE
 
         # Tick 1 must process 'good' BEFORE '_on_capture_stop' runs
-        gui._process_event_queue()
+        gui._acquisition.process_event_queue()
         assert ('spectrum', 'good', True) in events
         assert ('stop', 'good') in events
         assert events.index(('spectrum', 'good', True)) < events.index(('stop', 'good'))
@@ -720,12 +775,13 @@ def test_on_close_is_idempotent_cancels_after_and_cleans_up_once():
     root = _FakeRoot()
     sm = _FakeSpectrometer()
     gui = _TestGUI(root, sm, auto_start=True)
+    runner = gui._acquisition
 
     assert len(root.after_calls) == 1
     first_after_id = root.after_calls[0][0]
-    assert gui._after_id == first_after_id
+    assert runner._queue.after_id == first_after_id
 
-    worker = gui._worker_thread
+    worker = runner.worker_thread
     assert worker.is_alive()
 
     gui._on_close()
@@ -737,10 +793,10 @@ def test_on_close_is_idempotent_cancels_after_and_cleans_up_once():
     assert root.destroy_calls == 1
     assert gui.refresh_type == RefreshType.DISABLED
 
-    # Calling _process_event_queue after close must not reschedule after()
+    # Calling process_event_queue after close must not reschedule after()
     after_count = len(root.after_calls)
-    gui._push_event(lambda: pytest.fail('event should not run after close'))
-    gui._process_event_queue()
+    runner.push_event(lambda: pytest.fail('event should not run after close'))
+    runner.process_event_queue()
     assert len(root.after_calls) == after_count
 
 
@@ -753,9 +809,9 @@ def test_on_close_bounded_timeout_on_wedged_spectrometer(caplog):
 
     sm = _FakeSpectrometer(stream_fn=wedged_stream)
     gui = _TestGUI(root, sm, shutdown_timeout=0.05, auto_start=True)
-    worker = gui._worker_thread
+    worker = gui._acquisition.worker_thread
     try:
-        gui._set_refresh_type(RefreshType.CONTINUOUS)
+        gui._acquisition.set_refresh_type(RefreshType.CONTINUOUS)
         assert sm.stream_entered.wait(timeout=1.0)
 
         t0 = time.monotonic()
@@ -779,10 +835,10 @@ def test_on_close_inside_event_queue_aborts_remaining_events_and_reschedule():
     gui = _TestGUI(root, spectrometer=None, auto_start=False)
     ran = []
 
-    gui._push_event(lambda: (ran.append('closing'), gui._on_close()))
-    gui._push_event(lambda: ran.append('after_close'))
+    gui._acquisition.push_event(lambda: (ran.append('closing'), gui._on_close()))
+    gui._acquisition.push_event(lambda: ran.append('after_close'))
 
-    gui._process_event_queue()
+    gui._acquisition.process_event_queue()
     assert ran == ['closing']
     assert not root.after_calls
     assert root.destroy_calls == 1
@@ -800,8 +856,8 @@ def test_on_close_calls_stop_stream_before_join_so_cleanup_runs_promptly():
     setattr(sm, 'stop_stream', lambda: (stop_calls.append(1), stopped.set()))
 
     gui = _TestGUI(root, sm, shutdown_timeout=2.0, auto_start=True)
-    worker = gui._worker_thread
-    gui._set_refresh_type(RefreshType.CONTINUOUS)
+    worker = gui._acquisition.worker_thread
+    gui._acquisition.set_refresh_type(RefreshType.CONTINUOUS)
     assert sm.stream_entered.wait(timeout=1.0)
 
     t0 = time.monotonic()
@@ -840,8 +896,8 @@ def test_fake_spectrometer_stop_stream_interrupts_slow_sleep_on_close(tmp_path):
 
     sm.stream_data = tracking_stream
     gui = _TestGUI(root, sm, shutdown_timeout=2.0, auto_start=True)
-    worker = gui._worker_thread
-    gui._set_refresh_type(RefreshType.CONTINUOUS)
+    worker = gui._acquisition.worker_thread
+    gui._acquisition.set_refresh_type(RefreshType.CONTINUOUS)
     assert first_frame.wait(timeout=2.0)
 
     t0 = time.monotonic()
@@ -856,30 +912,31 @@ def test_fake_spectrometer_stop_stream_interrupts_slow_sleep_on_close(tmp_path):
 def test_push_spectrum_unusable_never_overwrites_pending_usable_and_stays_bounded():
     root = _FakeRoot()
     gui = _TestGUI(root, spectrometer=None, auto_start=False)
+    runner = gui._acquisition
 
     u1 = make_spectrum({500: 100.0}, name='u1')
     b1 = make_spectrum({500: 1.0}, name='b1')
     b2 = make_spectrum({500: 2.0}, name='b2')
     b3 = make_spectrum({500: 3.0}, name='b3')
 
-    gui._push_spectrum(u1, True)
-    gui._push_spectrum(b1, False)
-    gui._push_spectrum(b2, False)
-    gui._push_spectrum(b3, False)
+    runner.push_spectrum(u1, True)
+    runner.push_spectrum(b1, False)
+    runner.push_spectrum(b2, False)
+    runner.push_spectrum(b3, False)
 
     # Queue must stay bounded at 2: pending usable frame + latest coalesced unusable frame
-    assert len(gui._events) == 2
-    assert gui._events[0] == ('spectrum', u1, True)
-    assert gui._events[1] == ('spectrum', b3, False)
+    assert len(runner._queue.events) == 2
+    assert runner._queue.events[0] == ('spectrum', u1, True)
+    assert runner._queue.events[1] == ('spectrum', b3, False)
 
     # Tick 1 delivers u1 (usable), reschedules fast for remaining b3
-    gui._process_event_queue()
+    runner.process_event_queue()
     assert gui.processed_spectra == [(u1, True)]
     assert gui._spectrum is u1
     assert root.after_calls[-1][1] == 20
 
     # Tick 2 delivers latest unusable b3 without overwriting gui._spectrum
-    gui._process_event_queue()
+    runner.process_event_queue()
     assert gui.processed_spectra == [(u1, True), (b3, False)]
     assert gui._spectrum is u1
 
@@ -887,6 +944,7 @@ def test_push_spectrum_unusable_never_overwrites_pending_usable_and_stays_bounde
 def test_push_spectrum_usable_collapses_trailing_frames_and_respects_control_barriers():
     root = _FakeRoot()
     gui = _TestGUI(root, spectrometer=None, auto_start=False)
+    runner = gui._acquisition
 
     u1 = make_spectrum({500: 10.0}, name='u1')
     u2 = make_spectrum({500: 20.0}, name='u2')
@@ -895,24 +953,24 @@ def test_push_spectrum_usable_collapses_trailing_frames_and_respects_control_bar
     b2 = make_spectrum({500: 2.0}, name='b2')
 
     # Leading unusable frames collapsed by incoming usable frame
-    gui._push_spectrum(b1, False)
-    gui._push_spectrum(b2, False)
-    gui._push_spectrum(u1, True)
-    assert list(gui._events) == [('spectrum', u1, True)]
+    runner.push_spectrum(b1, False)
+    runner.push_spectrum(b2, False)
+    runner.push_spectrum(u1, True)
+    assert list(runner._queue.events) == [('spectrum', u1, True)]
 
     # Pending usable + trailing unusable frames collapsed by newer usable frame
-    gui._push_spectrum(b1, False)
-    gui._push_spectrum(b2, False)
-    gui._push_spectrum(u2, True)
-    assert list(gui._events) == [('spectrum', u2, True)]
+    runner.push_spectrum(b1, False)
+    runner.push_spectrum(b2, False)
+    runner.push_spectrum(u2, True)
+    assert list(runner._queue.events) == [('spectrum', u2, True)]
 
     # Control event acts as a barrier that later usable frames must not cross
     marker = lambda: None  # noqa: E731  # pylint: disable=unnecessary-lambda-assignment
-    gui._push_spectrum(b1, False)
-    gui._push_event(marker)
-    gui._push_spectrum(b2, False)
-    gui._push_spectrum(u3, True)
-    assert list(gui._events) == [
+    runner.push_spectrum(b1, False)
+    runner.push_event(marker)
+    runner.push_spectrum(b2, False)
+    runner.push_spectrum(u3, True)
+    assert list(runner._queue.events) == [
         ('spectrum', u2, True),
         ('spectrum', b1, False),
         ('control', marker),
@@ -946,9 +1004,9 @@ def test_on_close_unregisters_atexit_cleanup_on_normal_and_wedged_shutdown(monke
     sm_wedged = _FakeSpectrometer(stream_fn=lambda _cb: unwedge.wait(timeout=5.0))
     atexit_cbs.append(sm_wedged.cleanup)
     gui_wedged = _TestGUI(root_wedged, sm_wedged, shutdown_timeout=0.05, auto_start=True)
-    worker = gui_wedged._worker_thread
+    worker = gui_wedged._acquisition.worker_thread
     try:
-        gui_wedged._set_refresh_type(RefreshType.CONTINUOUS)
+        gui_wedged._acquisition.set_refresh_type(RefreshType.CONTINUOUS)
         assert sm_wedged.stream_entered.wait(timeout=1.0)
         gui_wedged.close()
         assert worker.is_alive()
@@ -990,15 +1048,15 @@ def test_apply_integration_ctrl_converts_sub_ms_floats_to_int_us():
     sm = _TypedSM()
     gui = _TestGUI(_FakeRoot(), sm, auto_start=False)
     try:
-        gui._apply_integration_ctrl({'mode': 'manual', 'value': 0.1})
+        gui._acquisition.apply_integration_control({'mode': 'manual', 'value': 0.1})
         assert sm._props.exposure_time == 100
         assert isinstance(sm._props.exposure_time, int)
 
-        gui._apply_integration_ctrl({'mode': 'manual', 'value': 0.29})
+        gui._acquisition.apply_integration_control({'mode': 'manual', 'value': 0.29})
         assert sm._props.exposure_time == 290
         assert isinstance(sm._props.exposure_time, int)
 
-        gui._apply_integration_ctrl({'mode': 'auto', 'min': 0.5, 'max': 250.5})
+        gui._acquisition.apply_integration_control({'mode': 'auto', 'min': 0.5, 'max': 250.5})
         assert sm._props.auto_min_exposure_time == 500
         assert sm._props.auto_max_exposure_time == 250500
         assert isinstance(sm._props.auto_min_exposure_time, int)
@@ -1012,21 +1070,21 @@ def test_agg_reset_on_direct_property_update_and_skipped_on_error():
     sm = _FakeSpectrometer()
     gui = _TestGUI(root, sm, auto_start=True)
     try:
-        gui._spectrum_agg.func = 'avg'
-        gui._spectrum_agg.window_size = 4
+        gui._pipeline.aggregator.func = 'avg'
+        gui._pipeline.aggregator.window_size = 4
 
         gui._process_spectrum(make_spectrum({500: 100.0}, name='f1'), True)
-        assert gui._spectrum_agg._items == 1
+        assert gui._pipeline.aggregator._items == 1
 
-        # Dark-counts toggle resets aggregator immediately after properties_set_many succeeds
-        PlotGUI._apply_capture_ctrl(gui, {'correct_dark_counts': True})
+        # Dark-counts toggle resets pipeline immediately after properties_set_many succeeds
+        gui._acquisition.apply_capture_control({'correct_dark_counts': True})
         assert sm.property_get('correct_dark_counts') is True
-        assert gui._spectrum_agg._items == 0
+        assert gui._pipeline.aggregator._items == 0
 
         # New frame starts fresh average cleanly
         gui._process_spectrum(make_spectrum({500: 500.0}, name='f2'), True)
         assert gui._spectrum.spd[500] == pytest.approx(500.0)
-        assert gui._spectrum_agg._items == 1
+        assert gui._pipeline.aggregator._items == 1
     finally:
         gui._on_close()
 
@@ -1038,8 +1096,8 @@ def test_failed_property_update_does_not_reset_aggregator():
     gui = _TestGUI(root, sm, auto_start=True)
     cleared = []
     try:
-        gui._spectrum_agg_sm = SimpleNamespace(clear=lambda: cleared.append(True))
-        gui._apply_integration_ctrl({'mode': 'manual', 'value': 25})
+        gui._pipeline._chain = SimpleNamespace(clear=lambda: cleared.append(True))
+        gui._acquisition.apply_integration_control({'mode': 'manual', 'value': 25})
         assert any('Property update error: rejected' in msg for msg in gui.status_messages)
         assert not cleared
     finally:
@@ -1051,8 +1109,8 @@ def test_process_spectrum_resets_aggregator_when_exposure_time_changes():
 
     gui = _TestGUI(_FakeRoot(), _FakeSpectrometer(), auto_start=False)
     try:
-        gui._spectrum_agg.func = 'avg'
-        gui._spectrum_agg.window_size = 4
+        gui._pipeline.aggregator.func = 'avg'
+        gui._pipeline.aggregator.window_size = 4
 
         f1 = replace(make_spectrum({500: 100.0}, name='f1'), time=10.0)
         f2 = replace(make_spectrum({500: 200.0}, name='f2'), time=10.0)
@@ -1063,7 +1121,7 @@ def test_process_spectrum_resets_aggregator_when_exposure_time_changes():
         gui._process_spectrum(f2, True)
         assert gui._spectrum.spd[500] == pytest.approx(150.0)
 
-        # Exposure time jump (10 -> 25 ms) resets aggregator automatically
+        # Exposure time jump (10 -> 25 ms) resets pipeline automatically
         gui._process_spectrum(f3, True)
         assert gui._spectrum.spd[500] == pytest.approx(500.0)
 
@@ -1084,24 +1142,27 @@ def test_capture_error_transitions_refresh_type_before_pushing_stop_callback():
 
     sm = _FakeSpectrometer(stream_fn=failing_stream)
     gui = _TestGUI(root, sm, auto_start=True)
-    orig_push = gui._push_event
+    runner = gui._acquisition
+    orig_push = runner.push_event
     orig_stop = gui._on_capture_stop
 
     def spy_push(event):
-        if event is spy_stop:
-            observed_rt_at_push.append(gui.refresh_type)
+        if event is runner._callbacks.on_capture_stop:
+            observed_rt_at_push.append(runner.refresh_type)
         orig_push(event)
 
     def spy_stop():
-        observed_rt_in_stop.append(gui.refresh_type)
+        observed_rt_in_stop.append(runner.refresh_type)
         orig_stop()
 
-    gui._push_event = spy_push
+    runner.push_event = spy_push
     gui._on_capture_stop = spy_stop
     try:
-        gui._set_refresh_type(RefreshType.CONTINUOUS)
-        assert _wait_for(lambda: gui.refresh_type == RefreshType.NONE and bool(observed_rt_at_push))
-        gui._process_event_queue()
+        runner.set_refresh_type(RefreshType.CONTINUOUS)
+        assert _wait_for(
+            lambda: runner.refresh_type == RefreshType.NONE and bool(observed_rt_at_push)
+        )
+        runner.process_event_queue()
         assert observed_rt_at_push == [RefreshType.NONE]
         assert observed_rt_in_stop == [RefreshType.NONE]
     finally:
@@ -1125,9 +1186,9 @@ def test_oneshot_completion_preserves_spectrum_status_without_stop_clobber():
         on_process_spectrum=lambda s, u: gui._update_status(f'Got {s.name} ({u})'),
     )
     try:
-        gui._set_refresh_type(RefreshType.ONESHOT)
+        gui._acquisition.set_refresh_type(RefreshType.ONESHOT)
         assert stream_done.wait(timeout=1.0)
-        gui._process_event_queue()
+        gui._acquisition.process_event_queue()
         assert 'Got good (True)' in gui.status_messages
         assert 'Capture stopped.' not in gui.status_messages
         assert gui.stop_calls == 1
@@ -1138,21 +1199,80 @@ def test_oneshot_completion_preserves_spectrum_status_without_stop_clobber():
 def test_idle_polling_skipped_when_no_spectrometer_and_disabled():
     root = _FakeRoot()
     gui = _TestGUI(root, spectrometer=None, auto_start=True)
+    runner = gui._acquisition
     try:
         assert gui.refresh_type == RefreshType.DISABLED
-        assert gui._worker_thread is None
-        assert gui._after_id is None
+        assert runner.worker_thread is None
+        assert runner._queue.after_id is None
         assert not root.after_calls
 
         # Even if an event is pushed manually, draining it stops without rescheduling 100ms timer
         ran = []
-        gui._push_event(lambda: ran.append('drained'))
-        gui._process_event_queue()
+        runner.push_event(lambda: ran.append('drained'))
+        runner.process_event_queue()
         assert ran == ['drained']
-        assert gui._after_id is None
+        assert runner._queue.after_id is None
         assert not root.after_calls
     finally:
         gui._on_close()
+
+
+def test_spectrum_pipeline_raw_only_preserves_spd_without_fake_hack():
+    from dataclasses import replace  # pylint: disable=import-outside-toplevel
+
+    pipeline = SpectrumPipeline(raw_only=True)
+    pipeline.aggregator.func = 'avg'
+    pipeline.aggregator.window_size = 2
+
+    s1 = replace(make_spectrum({500: 111.0}, name='w1'), spd_raw=[10.0, 20.0], time=5.0)
+    s2 = replace(make_spectrum({500: 222.0}, name='w2'), spd_raw=[30.0, 40.0], time=5.0)
+
+    out1 = pipeline.push(s1)
+    assert out1.spd is s1.spd
+    out2 = pipeline.push(s2)
+    assert out2.spd is s2.spd
+    assert list(out2.spd_raw) == pytest.approx([20.0, 30.0])
+
+    # WavelengthCalibrationGUI._process_spectrum must not overwrite spectrum.spd with {1: 1}
+    class _CalStub:
+        def __init__(self):
+            self._ui_elements = {}
+            self._pipeline = SpectrumPipeline(raw_only=True)
+            self._spectrum = None
+            self.plotted = []
+
+        def _update_plot(self, spectrum=False):
+            self.plotted.append(spectrum)
+
+    stub = _CalStub()
+    WavelengthCalibrationGUI._process_spectrum(stub, s1, True)
+    assert stub._spectrum.spd is s1.spd
+    assert stub._spectrum.spd != {1: 1}
+    assert stub.plotted == [True]
+
+
+def test_plot_gui_plot_state_single_ownership_across_pipeline_and_rename(monkeypatch):
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.simpledialog.askstring', lambda *_a, **_kw: 'RenamedLive'
+    )
+    gui = make_headless_plot_gui(refresh_type=RefreshType.NONE, auto_capture=False)
+    assert not hasattr(gui, '_spectrum')
+
+    gui._apply_sampling_ctrl({'mode': 'avg', 'samples': 2})
+    f1 = make_spectrum({500: 100.0}, name='live1')
+    f2 = make_spectrum({500: 300.0}, name='live2')
+    gui._process_spectrum(f1, True)
+    assert not hasattr(gui, '_spectrum')
+    assert gui._state.live_spectrum.spd[500] == pytest.approx(100.0)
+
+    gui._process_spectrum(f2, True)
+    assert gui._state.live_spectrum.spd[500] == pytest.approx(200.0)
+    gui._apply_sampling_ctrl({'mode': 'max', 'samples': 2})
+    assert gui._state.live_spectrum.spd[500] == pytest.approx(300.0)
+
+    gui.action_rename('current')
+    assert gui._state.live_spectrum.name == 'RenamedLive'
+    assert not hasattr(gui, '_spectrum')
 
 
 def test_spectrometer_properties_set_many_is_atomic_and_thread_safe():
