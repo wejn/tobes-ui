@@ -2,14 +2,12 @@
 
 from dataclasses import FrozenInstanceError
 from importlib import resources
-from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 
 import pytest
 
 from tobes_ui.icon_dropdown import IconDropdown
-from tobes_ui.tools import _icon_path
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
     ActionSpec,
@@ -896,7 +894,5 @@ def test_load_icon_loads_all_packaged_ui_and_tool_icons():
             img = entry['icon']()
             assert isinstance(img, tk.PhotoImage)
             assert img.width() > 0 and img.height() > 0
-
-        assert Path(f'{_icon_path("line_graph")}.png').is_file()
     finally:
         root.destroy()

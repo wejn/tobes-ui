@@ -15,13 +15,11 @@ import sys
 import tkinter as tk
 
 import matplotlib
-from matplotlib.backend_tools import default_toolbar_tools
 
 from tobes_ui.app_settings import DEFAULT_FILE_TEMPLATE, DEFAULT_HISTORY_SIZE
 from tobes_ui.loader import Loader
 import tobes_ui.loaders
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER
-from tobes_ui.plot import RefreshableSpectralPlot
 from tobes_ui.spectrometer import ExposureMode, Spectrometer
 import tobes_ui.spectrometers
 from tobes_ui.types import GraphType, RefreshType
@@ -30,15 +28,11 @@ from tobes_ui.new_plot import PlotGUI
 
 # pylint: disable=broad-exception-caught
 
-# Remove all tools by default (ouch)
-default_toolbar_tools.clear()
-
 
 class ToolMode(Enum):
     """ToolMode in which to operate"""
     PLOT = "Plot spectrum"
     WLC = "Wavelength Calibration"
-    PLOT_NEW = "Plot spectrum (new)"
 
     def __init__(self, desc: str):
         self.desc = desc
@@ -395,22 +389,15 @@ def main():  # pylint: disable=too-many-locals
 
     match argv.mode:
         case ToolMode.PLOT:
-            app = RefreshableSpectralPlot(
-                    data,
-                    refresh_func=meter.stream_data if meter else None,
-                    graph_type=GraphType.LINE if argv.quick_graph else argv.graph_type,
-                    refresh_type=refresh,
-                    file_template=(
-                        DEFAULT_FILE_TEMPLATE
-                        if argv.file_template is None
-                        else argv.file_template
-                    ),
-                    history_size=(
-                        DEFAULT_HISTORY_SIZE
-                        if argv.history_size is None
-                        else argv.history_size
-                    ))
-            app.start_plot()
+            root = tk.Tk()
+            gui = PlotGUI(root,
+                          spectrometer=meter,
+                          initial_data=data,
+                          graph_type=GraphType.LINE if argv.quick_graph else argv.graph_type,
+                          refresh_type=refresh,
+                          file_template=argv.file_template,
+                          history_size=argv.history_size)
+            _run_tk_gui(root, gui, meter=meter)
         case ToolMode.WLC:
             if meter is None:
                 print('Wavelength calibration requires an input device (spectrometer).')
@@ -420,16 +407,6 @@ def main():  # pylint: disable=too-many-locals
                 sys.exit(2)
             root = tk.Tk()
             gui = WavelengthCalibrationGUI(root, meter)
-            _run_tk_gui(root, gui, meter=meter)
-        case ToolMode.PLOT_NEW:
-            root = tk.Tk()
-            gui = PlotGUI(root,
-                          spectrometer=meter,
-                          initial_data=data,
-                          graph_type=GraphType.LINE if argv.quick_graph else argv.graph_type,
-                          refresh_type=refresh,
-                          file_template=argv.file_template,
-                          history_size=argv.history_size)
             _run_tk_gui(root, gui, meter=meter)
         case _:
             print(f"Unsupported mode: {argv.mode}")

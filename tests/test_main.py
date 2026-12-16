@@ -156,13 +156,6 @@ def _setup_main_atexit_case(monkeypatch, argv, *, plot_gui_exc=None):
         def close(self):
             gui_closed.append(True)
 
-    class _DummyLegacyPlot:
-        def __init__(self, *_a, **_kw):
-            pass
-
-        def start_plot(self):
-            return None
-
     meter = _FakeMeter()
     atexit_cbs = []
     gui_closed = []
@@ -182,7 +175,6 @@ def _setup_main_atexit_case(monkeypatch, argv, *, plot_gui_exc=None):
     monkeypatch.setattr(main_mod.tk, 'Tk', _DummyRoot)
     monkeypatch.setattr(main_mod, 'PlotGUI', _DummyGui)
     monkeypatch.setattr(main_mod, 'WavelengthCalibrationGUI', _DummyGui)
-    monkeypatch.setattr(main_mod, 'RefreshableSpectralPlot', _DummyLegacyPlot)
     return main_mod, meter, atexit_cbs, gui_closed
 
 
@@ -210,7 +202,7 @@ def test_main_atexit_preserved_on_early_exit_and_handed_off_to_tk_gui(monkeypatc
             'graph_type': GraphType.LINE,
             'file_template': None,
             'history_size': 10,
-            'mode': main_mod.ToolMode.PLOT_NEW,
+            'mode': main_mod.ToolMode.PLOT,
         }
         defaults.update(overrides)
         return SimpleNamespace(**defaults)
@@ -224,32 +216,25 @@ def test_main_atexit_preserved_on_early_exit_and_handed_off_to_tk_gui(monkeypatc
     assert exc_info.value.code == 0
     assert atexit_cbs == [meter.cleanup]
 
-    # 2. Legacy ToolMode.PLOT: atexit retains meter.cleanup
-    mod, meter, atexit_cbs, _closed = _setup_main_atexit_case(
-        monkeypatch, _base_args(mode=main_mod.ToolMode.PLOT)
-    )
-    mod.main()
-    assert atexit_cbs == [meter.cleanup]
-
-    # 3. Error constructing PlotGUI before _run_tk_gui: atexit retains meter.cleanup
+    # 2. Error constructing PlotGUI before _run_tk_gui: atexit retains meter.cleanup
     mod, meter, atexit_cbs, _closed = _setup_main_atexit_case(
         monkeypatch,
-        _base_args(mode=main_mod.ToolMode.PLOT_NEW),
+        _base_args(mode=main_mod.ToolMode.PLOT),
         plot_gui_exc=RuntimeError('tk init failed'),
     )
     with pytest.raises(RuntimeError, match='tk init failed'):
         mod.main()
     assert atexit_cbs == [meter.cleanup]
 
-    # 4. Normal ToolMode.PLOT_NEW: _run_tk_gui unregisters atexit and closes GUI
+    # 3. Normal ToolMode.PLOT: _run_tk_gui unregisters atexit and closes GUI
     mod, meter, atexit_cbs, gui_closed = _setup_main_atexit_case(
-        monkeypatch, _base_args(mode=main_mod.ToolMode.PLOT_NEW)
+        monkeypatch, _base_args(mode=main_mod.ToolMode.PLOT)
     )
     mod.main()
     assert not atexit_cbs
     assert gui_closed == [True]
 
-    # 5. Normal ToolMode.WLC: _run_tk_gui unregisters atexit and closes GUI
+    # 4. Normal ToolMode.WLC: _run_tk_gui unregisters atexit and closes GUI
     mod, meter, atexit_cbs, gui_closed = _setup_main_atexit_case(
         monkeypatch, _base_args(mode=main_mod.ToolMode.WLC)
     )

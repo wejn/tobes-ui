@@ -366,7 +366,7 @@ if __name__ == "__main__":
             {"name": "CIE1931", "icon": icons / "cie1931_graph.png", "key_shortcuts": ["a"]},
             {"name": "Spectrum", "icon": icons / "spectrum_graph.png", "key_shortcuts": ["b"]},
             {"name": "TM30", "icon": icons / "tm30_graph.png", "key_shortcuts": ["c"]},
-            {"name": "Spec ovl", "icon": icons / "spec_ovl.png", "key_shortcuts": ["d"]},
+            {"name": "Overlay", "icon": icons / "overlay_graph.png", "key_shortcuts": ["d"]},
         ]
 
         dropdown = IconDropdown(
