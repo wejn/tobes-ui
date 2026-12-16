@@ -723,18 +723,21 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
         lambda relative=None, absolute=None: events.append(('move', relative, absolute)),
     )
 
-    gui._view.build_icon_frame(
+    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
+
+    view = PlotView(gui._root)
+    view.build_icon_frame(
         _FrameStub(gui._root), gui._toolbar_action_groups(), gui._navigation_action_specs()
     )
-    hist_created = gui._view.create_button_groups(
+    hist_created = view.create_button_groups(
         _FrameStub(gui._root), gui._history_action_groups(), stretch_sep_last=False
     )
 
     tooltip_by_widget = dict(tooltips)
-    assert tooltip_by_widget[gui._view.toolbar.refresh_toggle_button] == (
+    assert tooltip_by_widget[view.toolbar.refresh_toggle_button] == (
         'Keep refreshing data\n(key: Ctrl+R)'
     )
-    assert tooltip_by_widget[gui._view.toolbar.buttons['power_button']] == (
+    assert tooltip_by_widget[view.toolbar.buttons['power_button']] == (
         'Quit application\n(keys: Ctrl+Esc, Ctrl+Q)'
     )
     assert tooltip_by_widget[hist_created['history_back_button']] == (
@@ -798,8 +801,10 @@ def test_setup_icon_frame_replay_mode_omits_double_separator(monkeypatch):
         GraphTypeDropdown, 'grid', lambda _s, **kw: gridded.append(('dropdown', kw['column']))
     )
 
+    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
+
     gui = _make_action_probe_gui(refresh_type=RefreshType.DISABLED)
-    gui._view.build_icon_frame(
+    PlotView(gui._root).build_icon_frame(
         _FrameStub(gui._root), gui._toolbar_action_groups(), gui._navigation_action_specs()
     )
 
@@ -820,6 +825,8 @@ def test_setup_icon_frame_replay_mode_omits_double_separator(monkeypatch):
 
 
 def test_create_button_groups_skips_empty_groups_at_all_positions(monkeypatch):
+    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
+
     gui = _make_action_probe_gui(refresh_type=RefreshType.DISABLED)
 
     def _run_case(groups, *, stretch_sep_last=True):
@@ -858,7 +865,7 @@ def test_create_button_groups_skips_empty_groups_at_all_positions(monkeypatch):
             return (name, lambda _parent, n=name: _ItemStub(n))
 
         tool_groups = [[_make_tool(name) for name in group] for group in groups]
-        gui._view.create_button_groups(
+        PlotView(gui._root).create_button_groups(
             _FrameStub(), tool_groups, stretch_sep_last=stretch_sep_last
         )
         return gridded, stretch_cols

@@ -21,16 +21,18 @@ from tobes_ui.controls.smoothing import SmoothingControl
 from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
 from tobes_ui.graph_options import GraphOptionsPanel
 from tobes_ui.history_treeview import HistoryCallbacks, HistoryTreeview
-from tobes_ui.logger import LOGGER
 from tobes_ui.plot_state import StateChange
 from tobes_ui.tooltip import ToolTip
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
     ActionSpec,
+    Button,
     CollapsibleFrame,
     CollapsiblePanedWindow,
+    GraphTypeDropdown,
     Separator,
     ShortcutRegistry,
+    ToggleButton,
     create_action_widget,
 )
 from tobes_ui.wrap_frame import WrapFrame
@@ -40,58 +42,58 @@ from tobes_ui.wrap_frame import WrapFrame
 class ToolbarWidgets:
     """Typed references to main toolbar widgets."""
 
-    refresh_toggle_button: Any = None
-    auto_capture_button: Any = None
-    snap_button: Any = None
-    graph_type_dropdown: Any = None
-    capture_options_toggle_button: Any = None
-    graph_options_toggle_button: Any = None
-    buttons: dict[str, Any] = field(default_factory=dict)
+    refresh_toggle_button: ToggleButton | None = None
+    auto_capture_button: ToggleButton | None = None
+    snap_button: Button | None = None
+    graph_type_dropdown: GraphTypeDropdown | None = None
+    capture_options_toggle_button: ToggleButton | None = None
+    graph_options_toggle_button: ToggleButton | None = None
+    buttons: dict[str, tk.Widget] = field(default_factory=dict)
 
 
 @dataclass
 class HistoryWidgets:
     """Typed references to history panel widgets."""
 
-    frame: Any = None
-    table: Any = None
-    scrollbar: Any = None
-    last_spectrum_button: Any = None
-    buttons: dict[str, Any] = field(default_factory=dict)
+    frame: tk.Frame | None = None
+    table: HistoryTreeview | None = None
+    scrollbar: ttk.Scrollbar | None = None
+    last_spectrum_button: Button | None = None
+    buttons: dict[str, tk.Widget] = field(default_factory=dict)
 
 
 @dataclass
 class CaptureWidgets:
     """Typed references to capture options widgets."""
 
-    frame: Any = None
-    integration_control: Any = None
-    sampling_control: Any = None
-    smoothing_control: Any = None
-    capture_control: Any = None
+    frame: tk.Frame | None = None
+    integration_control: IntegrationControl | None = None
+    sampling_control: SamplingControl | None = None
+    smoothing_control: SmoothingControl | None = None
+    capture_control: CaptureControl | None = None
 
 
 @dataclass
 class PlotAreaWidgets:
     """Typed references to main paned containers, plot canvas, zoom bar, and graph options."""
 
-    main_frame: Any = None
-    plot_and_opt_frame: Any = None
-    plot_frame: Any = None
-    plot_canvas: Any = None
-    xaxis_zoom: Any = None
-    graph_options_frame: Any = None
-    graph_options_inner_frame: Any = None
+    main_frame: CollapsiblePanedWindow | None = None
+    plot_and_opt_frame: CollapsibleFrame | None = None
+    plot_frame: tk.Frame | None = None
+    plot_canvas: FigureCanvasTkAgg | None = None
+    xaxis_zoom: XAxisZoomControl | None = None
+    graph_options_frame: tk.Frame | None = None
+    graph_options_inner_frame: tk.Frame | None = None
 
 
 @dataclass
 class StatusBarWidgets:
     """Typed references to bottom status bar labels."""
 
-    status_label: Any = None
-    acquisition_label: Any = None
-    integration_label: Any = None
-    history_label: Any = None
+    status_label: ttk.Label | None = None
+    acquisition_label: ttk.Label | None = None
+    integration_label: ttk.Label | None = None
+    history_label: ttk.Label | None = None
     last_window_title: str | None = None
 
 
@@ -154,35 +156,6 @@ class PlotView:  # pylint: disable=too-many-public-methods
         self.capture = CaptureWidgets()
         self.plot_area = PlotAreaWidgets()
         self.status_bar = StatusBarWidgets(last_window_title=initial_title)
-
-    @classmethod
-    def headless(
-        cls,
-        root,
-        *,
-        toolbar: ToolbarWidgets | None = None,
-        history: HistoryWidgets | None = None,
-        capture: CaptureWidgets | None = None,
-        plot_area: PlotAreaWidgets | None = None,
-        status_bar: StatusBarWidgets | None = None,
-        initial_title: str | None = None,
-    ) -> 'PlotView':
-        """Create a pre-wired PlotView for headless tests without building Tk widgets."""
-        # pylint: disable=too-many-arguments
-        view = cls(root, initial_title=initial_title)
-        if toolbar is not None:
-            view.toolbar = toolbar
-        if history is not None:
-            view.history = history
-        if capture is not None:
-            view.capture = capture
-        if plot_area is not None:
-            view.plot_area = plot_area
-        if status_bar is not None:
-            view.status_bar = status_bar
-            if view.status_bar.last_window_title is None:
-                view.status_bar.last_window_title = initial_title
-        return view
 
     def configure_styles(self) -> None:
         """Configure shared Treeview and flat toolbar button styles."""
@@ -565,18 +538,13 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
     def set_bottom_labels(self, history_label: str, spectrum) -> None:
         """Synchronize bottom bar history/acquisition/integration labels."""
-        if self.status_bar.history_label is None:
-            return
         self.status_bar.history_label.config(text=history_label)
-
-        if self.status_bar.acquisition_label is not None:
-            self.status_bar.acquisition_label.config(
-                text=spectrum.status if spectrum and spectrum.status is not None else 'n/a'
-            )
-        if self.status_bar.integration_label is not None:
-            self.status_bar.integration_label.config(
-                text=f'{spectrum.time} ms' if spectrum and spectrum.time is not None else 'n/a'
-            )
+        self.status_bar.acquisition_label.config(
+            text=spectrum.status if spectrum and spectrum.status is not None else 'n/a'
+        )
+        self.status_bar.integration_label.config(
+            text=f'{spectrum.time} ms' if spectrum and spectrum.time is not None else 'n/a'
+        )
 
     def set_auto_capture_state(self, enabled: bool) -> None:
         """Sync auto-capture toggle button and snapshot button availability."""
@@ -592,8 +560,7 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
     def set_has_live(self, has_live: bool) -> None:
         """Enable or disable go-to-live button based on live-spectrum presence."""
-        if self.history.last_spectrum_button is not None:
-            self.history.last_spectrum_button.disabled = not has_live
+        self.history.last_spectrum_button.disabled = not has_live
 
     def set_integration_time(self, integration_time) -> None:
         """Update IntegrationControl readout when mounted."""
@@ -602,65 +569,44 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
     def set_active_graph_type(self, graph_type: GraphType) -> None:
         """Select active entry in the graph type dropdown."""
-        if self.toolbar.graph_type_dropdown is not None:
-            self.toolbar.graph_type_dropdown.set_active(graph_type)
+        self.toolbar.graph_type_dropdown.set_active(graph_type)
 
     def sync_history_delta(
         self, delta: StateChange, live_item, has_live: bool
     ) -> None:
         """Apply a PlotState delta to HistoryTreeview rows, bounds, and live button."""
         table = self.history.table
-        if table is not None:
-            if delta.live_added:
-                table.add_item(live_item, position=0, select=False)
-            for item in delta.removed:
-                table.delete_item(item)
-            for item in delta.added:
-                table.add_item(item, select=False)
-            for item in delta.updated:
-                table.update_item(item)
+        if delta.live_added:
+            table.add_item(live_item, position=0, select=False)
+        for item in delta.removed:
+            table.delete_item(item)
+        for item in delta.added:
+            table.add_item(item, select=False)
+        for item in delta.updated:
+            table.update_item(item)
 
-        history_changed = any(
-            (delta.live_added, delta.added, delta.removed, delta.updated)
-        )
-        main_frame = self.plot_area.main_frame
-        if (
-            history_changed
-            and main_frame is not None
-            and self.history.frame is not None
-            and hasattr(main_frame, 'refresh_collapsible_bounds')
-        ):
-            main_frame.refresh_collapsible_bounds(self.history.frame)
+        if any((delta.live_added, delta.added, delta.removed, delta.updated)):
+            self.plot_area.main_frame.refresh_collapsible_bounds(self.history.frame)
 
         self.set_has_live(has_live)
 
     def select_history_item(self, item) -> None:
-        """Select ``item`` in HistoryTreeview when mounted."""
-        if self.history.table is not None:
-            self.history.table.select_item(item)
+        """Select ``item`` in HistoryTreeview."""
+        self.history.table.select_item(item)
 
     def update_history_item(self, item) -> None:
-        """Update ``item`` row in HistoryTreeview when mounted."""
-        if self.history.table is not None:
-            self.history.table.update_item(item)
+        """Update ``item`` row in HistoryTreeview."""
+        self.history.table.update_item(item)
 
     def history_natural_width(self) -> int:
         """Return width needed to show full history entry names without truncation."""
-        hf = self.history.frame
-        ht = self.history.table
-        sb = self.history.scrollbar
-        base = hf.winfo_reqwidth() if hf is not None else 0
-        if ht is None:
-            return base
-        sb_w = sb.winfo_reqwidth() if sb is not None else 0
-        return max(base, ht.natural_width() + sb_w + 4)
+        base = self.history.frame.winfo_reqwidth()
+        sb_w = self.history.scrollbar.winfo_reqwidth()
+        return max(base, self.history.table.natural_width() + sb_w + 4)
 
     def show_history_panel(self, show: bool) -> None:
         """Show or hide the collapsible history panel."""
         main_frame = self.plot_area.main_frame
-        if main_frame is None or self.history.frame is None:
-            LOGGER.debug("no main frame / history frame")
-            return
         if show:
             main_frame.set_collapsible(
                 self.history.frame, max_size=self.history_natural_width
@@ -670,38 +616,28 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
     def show_capture_options_panel(self, show: bool) -> None:
         """Show or hide the capture options panel independently of graph options."""
-        paned = self.plot_area.plot_and_opt_frame
-        panel = self.capture.frame
-        if paned is None or panel is None:
-            LOGGER.debug("no plot+opt frame / capture options frame")
-            return
-        paned.show_collapsible(panel, bool(show))
+        self.plot_area.plot_and_opt_frame.show_collapsible(
+            self.capture.frame, bool(show)
+        )
 
     def show_graph_options_panel(self, show: bool) -> None:
         """Show or hide the graph options panel independently of capture options."""
-        paned = self.plot_area.plot_and_opt_frame
-        panel = self.plot_area.graph_options_frame
-        if paned is None or panel is None:
-            LOGGER.debug("no plot+opt frame / graph options frame")
-            return
-        paned.show_collapsible(panel, bool(show))
+        self.plot_area.plot_and_opt_frame.show_collapsible(
+            self.plot_area.graph_options_frame, bool(show)
+        )
 
     def update_graph_options_height(self, _height: int = 0) -> None:
         """Update collapsible pane size when graph options height changes."""
-        paned = self.plot_area.plot_and_opt_frame
-        panel = self.plot_area.graph_options_frame
-        if paned is not None and panel is not None and hasattr(paned, 'update_collapsible_size'):
-            paned.update_collapsible_size(panel)
+        self.plot_area.plot_and_opt_frame.update_collapsible_size(
+            self.plot_area.graph_options_frame
+        )
 
     def mount_graph_options(
         self, specs, initial_options, on_change, lim_fetchers
-    ) -> GraphOptionsPanel | None:
-        """Mount a GraphOptionsPanel inside the graph-options inner container if present."""
-        inner = self.plot_area.graph_options_inner_frame
-        if inner is None:
-            return None
+    ) -> GraphOptionsPanel:
+        """Mount a GraphOptionsPanel inside the graph-options inner container."""
         panel = GraphOptionsPanel(
-            parent=inner,
+            parent=self.plot_area.graph_options_inner_frame,
             specs=specs,
             initial_options=initial_options,
             on_change=on_change,
@@ -712,22 +648,17 @@ class PlotView:  # pylint: disable=too-many-public-methods
         return panel
 
     def set_zoom_disabled(self, disabled: bool) -> None:
-        """Enable or disable X-axis zoom control if mounted."""
-        if self.plot_area.xaxis_zoom is not None:
-            self.plot_area.xaxis_zoom.disabled = disabled
+        """Enable or disable X-axis zoom control."""
+        self.plot_area.xaxis_zoom.disabled = disabled
 
     def sync_zoom_limits(self, xlim, *, reset_zoom: bool) -> None:
-        """Synchronize zoom controller limits when zoom control is mounted."""
-        xaz = self.plot_area.xaxis_zoom
-        if xaz is not None:
-            xaz.update_limits(xlim=xlim, reset_zoom=reset_zoom)
+        """Synchronize zoom controller limits."""
+        self.plot_area.xaxis_zoom.update_limits(xlim=xlim, reset_zoom=reset_zoom)
 
     def zoom_showing_all(self) -> bool:
         """Whether zoom controller is currently showing full X-axis range."""
-        xaz = self.plot_area.xaxis_zoom
-        return bool(xaz.showing_all) if xaz is not None else False
+        return bool(self.plot_area.xaxis_zoom.showing_all)
 
     def handle_plot_scroll(self, event) -> None:
         """Delegate Matplotlib canvas scroll event to X-axis zoom control."""
-        if self.plot_area.xaxis_zoom is not None:
-            self.plot_area.xaxis_zoom.scroll_handler(event)
+        self.plot_area.xaxis_zoom.scroll_handler(event)

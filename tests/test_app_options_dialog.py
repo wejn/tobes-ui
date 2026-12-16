@@ -307,7 +307,7 @@ def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, t
         def destroy(self):
             pass
 
-    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
+    from tests.gui_helpers import FakePlotView  # pylint: disable=import-outside-toplevel
 
     monkeypatch.setattr('tobes_ui.new_plot.graph_class_for_type', lambda _t: _DummyGraph)
 
@@ -320,7 +320,7 @@ def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, t
         graph_type=GraphType.LINE,
         settings_store=store,
         graph_options_store=GraphOptionsStore(),
-        view=PlotView.headless(root),
+        view=FakePlotView(root),
     )
     try:
         assert gui._state.history_size == 12
@@ -343,7 +343,7 @@ def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, t
         history_size=33,
         settings_store=store,
         graph_options_store=GraphOptionsStore(),
-        view=PlotView.headless(root_override),
+        view=FakePlotView(root_override),
     )
     try:
         assert gui_override._state.history_size == 33

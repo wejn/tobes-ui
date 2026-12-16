@@ -153,6 +153,9 @@ def _setup_main_atexit_case(monkeypatch, argv, *, plot_gui_exc=None):
             if plot_gui_exc is not None:
                 raise plot_gui_exc
 
+        def start(self):
+            return None
+
         def close(self):
             gui_closed.append(True)
 

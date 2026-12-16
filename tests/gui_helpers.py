@@ -1,27 +1,23 @@
 """Shared headless test helpers for PlotGUI and CommonGUI unit tests."""
 
 import threading
+from types import SimpleNamespace
 
 from tobes_ui.app_settings import AppSettings
-from tobes_ui.common_gui import (
-    AcquisitionCallbacks,
-    AcquisitionRunner,
-    SpectrumPipeline,
-    configure_window,
-)
+from tobes_ui.common_gui import AcquisitionCallbacks, AcquisitionRunner
 from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.new_plot import PlotGUI
-from tobes_ui.plot_state import PlotState
+from tobes_ui.plot_state import StateChange
 from tobes_ui.plot_view import (
     CaptureWidgets,
     HistoryWidgets,
     PlotAreaWidgets,
-    PlotView,
     StatusBarWidgets,
     ToolbarWidgets,
 )
 from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.types import GraphType, RefreshType
+from tobes_ui.ui_elements import ShortcutRegistry
 
 
 class _MemorySettingsStore:
@@ -127,7 +123,292 @@ class HeadlessRoot:  # pylint: disable=too-many-instance-attributes
         self.destroy_calls += 1
 
 
-def make_headless_plot_gui(  # pylint: disable=too-many-arguments,too-many-locals,protected-access
+class _FakeGraphOptionsPanel:  # pylint: disable=too-few-public-methods
+    """Headless GraphOptionsPanel double recording mounted specs and handlers."""
+
+    def __init__(self, specs, initial_options, on_change, lim_fetchers):
+        self.specs = specs
+        self.initial_options = initial_options
+        self.on_change = on_change
+        self.lim_fetchers = lim_fetchers
+        self.destroyed = False
+
+    def destroy(self) -> None:
+        """Mark panel destroyed."""
+        self.destroyed = True
+
+
+class FakeAcquisitionRunner(AcquisitionRunner):
+    """Non-threaded AcquisitionRunner test double supporting headless refresh modes."""
+
+    def __init__(
+        self,
+        root,
+        spectrometer=None,
+        callbacks: AcquisitionCallbacks | None = None,
+        *,
+        refresh_type: RefreshType = RefreshType.DISABLED,
+    ):
+        if callbacks is None:
+            callbacks = AcquisitionCallbacks(
+                on_spectrum=lambda *_a: None,
+                on_capture_stop=lambda: None,
+                on_status=lambda _m: None,
+            )
+        super().__init__(root, spectrometer, callbacks, refresh_type=refresh_type)
+        self._fake_refresh_type = refresh_type
+
+    @property
+    def refresh_type(self) -> RefreshType:
+        """Configured headless refresh mode without requiring a hardware spectrometer."""
+        return self._fake_refresh_type
+
+    def set_refresh_type(self, rt: RefreshType) -> None:
+        """Update headless refresh mode without spawning threads or event polling."""
+        self._fake_refresh_type = rt
+
+    def start(self) -> None:
+        """No-op start in headless test double."""
+
+    def close(self, timeout: float | None = None) -> None:
+        """Mark runner closed without joining worker threads."""
+        del timeout
+        self._state.closed = True
+
+
+class FakePlotView:  # pylint: disable=too-many-public-methods
+    """Headless PlotView test double mirroring the full PlotView surface."""
+
+    def __init__(
+        self,
+        root,
+        *,
+        toolbar: ToolbarWidgets | None = None,
+        history: HistoryWidgets | None = None,
+        capture: CaptureWidgets | None = None,
+        plot_area: PlotAreaWidgets | None = None,
+        status_bar: StatusBarWidgets | None = None,
+        initial_title: str | None = None,
+    ):  # pylint: disable=too-many-arguments
+        self.root = root
+        self.shortcuts = ShortcutRegistry()
+        self.toolbar = ToolbarWidgets() if toolbar is None else toolbar
+        self.history = HistoryWidgets() if history is None else history
+        self.capture = CaptureWidgets() if capture is None else capture
+        self.plot_area = PlotAreaWidgets() if plot_area is None else plot_area
+        self.status_bar = (
+            StatusBarWidgets(last_window_title=initial_title)
+            if status_bar is None
+            else status_bar
+        )
+        if self.status_bar.last_window_title is None:
+            self.status_bar.last_window_title = initial_title
+
+    def build(self, _config) -> None:
+        """Accept config cleanly without creating Tk widgets."""
+
+    def set_status(self, message: str) -> None:
+        """Update status label stub when present."""
+        if self.status_bar.status_label is not None:
+            self.status_bar.status_label.config(text=message)
+
+    def set_window_title(self, title: str) -> None:
+        """Update root window title if it changed."""
+        if title != self.status_bar.last_window_title:
+            self.root.title(title)
+            self.status_bar.last_window_title = title
+
+    def set_bottom_labels(self, history_label: str, spectrum) -> None:
+        """Synchronize bottom bar label stubs when provided."""
+        sb = self.status_bar
+        if sb.history_label is not None:
+            sb.history_label.config(text=history_label)
+        if sb.acquisition_label is not None:
+            status_txt = (
+                spectrum.status
+                if spectrum is not None and spectrum.status is not None
+                else 'n/a'
+            )
+            sb.acquisition_label.config(text=status_txt)
+        if sb.integration_label is not None:
+            int_txt = (
+                f'{spectrum.time} ms'
+                if spectrum is not None and spectrum.time is not None
+                else 'n/a'
+            )
+            sb.integration_label.config(text=int_txt)
+
+    def set_auto_capture_state(self, enabled: bool) -> None:
+        """Sync auto-capture and snap button stubs when provided."""
+        tb = self.toolbar
+        if tb.auto_capture_button is not None:
+            tb.auto_capture_button.set_state(enabled)
+        if tb.snap_button is not None:
+            tb.snap_button.disabled = enabled
+
+    def set_refresh_state(self, active: bool) -> None:
+        """Sync refresh toggle button stub when provided."""
+        btn = self.toolbar.refresh_toggle_button
+        if btn is not None:
+            btn.set_state(active)
+
+    def set_has_live(self, has_live: bool) -> None:
+        """Sync go-to-live button stub when provided."""
+        btn = self.history.last_spectrum_button
+        if btn is not None:
+            btn.disabled = not has_live
+
+    def set_integration_time(self, integration_time) -> None:
+        """Sync integration readout stub when provided."""
+        ctrl = self.capture.integration_control
+        if ctrl is not None:
+            ctrl.integration_time = integration_time
+
+    def set_active_graph_type(self, graph_type: GraphType) -> None:
+        """Sync graph type dropdown stub when provided."""
+        dd = self.toolbar.graph_type_dropdown
+        if dd is not None:
+            dd.set_active(graph_type)
+
+    def sync_history_delta(
+        self, delta: StateChange, live_item, has_live: bool
+    ) -> None:
+        """Apply a PlotState delta to optional HistoryTreeview stub and live button."""
+        table = self.history.table
+        if table is not None:
+            if delta.live_added:
+                table.add_item(live_item, position=0, select=False)
+            for item in delta.removed:
+                table.delete_item(item)
+            for op_name, group in (('add_item', delta.added), ('update_item', delta.updated)):
+                handler = getattr(table, op_name)
+                for item in group:
+                    if op_name == 'add_item':
+                        handler(item, select=False)
+                    else:
+                        handler(item)
+        if (
+            self.plot_area.main_frame is not None
+            and self.history.frame is not None
+            and any((delta.live_added, delta.added, delta.removed, delta.updated))
+        ):
+            self.plot_area.main_frame.refresh_collapsible_bounds(self.history.frame)
+        self.set_has_live(has_live)
+
+    def select_history_item(self, item) -> None:
+        """Forward selection to optional HistoryTreeview stub."""
+        if self.history.table is not None:
+            self.history.table.select_item(item)
+
+    def update_history_item(self, item) -> None:
+        """Forward item update to optional HistoryTreeview stub."""
+        if self.history.table is not None:
+            self.history.table.update_item(item)
+
+    def history_natural_width(self) -> int:
+        """Compute natural history panel width from optional stubs."""
+        base = self.history.frame.winfo_reqwidth() if self.history.frame is not None else 0
+        if self.history.table is None:
+            return base
+        sb_w = (
+            self.history.scrollbar.winfo_reqwidth()
+            if self.history.scrollbar is not None
+            else 0
+        )
+        return max(base, self.history.table.natural_width() + sb_w + 4)
+
+    def show_history_panel(self, show: bool) -> None:
+        """Show/hide optional history container stub."""
+        if self.plot_area.main_frame is not None and self.history.frame is not None:
+            if show:
+                self.plot_area.main_frame.set_collapsible(
+                    self.history.frame, max_size=self.history_natural_width
+                )
+            else:
+                self.plot_area.main_frame.set_collapsible(None)
+
+    def show_capture_options_panel(self, show: bool) -> None:
+        """Show/hide optional capture panel stub."""
+        if self.plot_area.plot_and_opt_frame is not None and self.capture.frame is not None:
+            self.plot_area.plot_and_opt_frame.show_collapsible(
+                self.capture.frame, bool(show)
+            )
+
+    def show_graph_options_panel(self, show: bool) -> None:
+        """Show/hide optional graph options panel stub."""
+        if (
+            self.plot_area.plot_and_opt_frame is not None
+            and self.plot_area.graph_options_frame is not None
+        ):
+            self.plot_area.plot_and_opt_frame.show_collapsible(
+                self.plot_area.graph_options_frame, bool(show)
+            )
+
+    def update_graph_options_height(self, _height: int = 0) -> None:
+        """Update optional collapsible pane size stub."""
+        if (
+            self.plot_area.plot_and_opt_frame is not None
+            and self.plot_area.graph_options_frame is not None
+        ):
+            self.plot_area.plot_and_opt_frame.update_collapsible_size(
+                self.plot_area.graph_options_frame
+            )
+
+    def mount_graph_options(
+        self, specs, initial_options, on_change, lim_fetchers
+    ) -> _FakeGraphOptionsPanel:
+        """Return headless graph options panel stub without building Tk widgets."""
+        return _FakeGraphOptionsPanel(specs, initial_options, on_change, lim_fetchers)
+
+    def set_zoom_disabled(self, disabled: bool) -> None:
+        """Update optional X-axis zoom stub disabled flag."""
+        if self.plot_area.xaxis_zoom is not None:
+            self.plot_area.xaxis_zoom.disabled = disabled
+
+    def sync_zoom_limits(self, xlim, *, reset_zoom: bool) -> None:
+        """Forward zoom limits to optional X-axis zoom stub."""
+        if self.plot_area.xaxis_zoom is not None:
+            self.plot_area.xaxis_zoom.update_limits(xlim=xlim, reset_zoom=reset_zoom)
+
+    def zoom_showing_all(self) -> bool:
+        """Return showing_all from optional X-axis zoom stub."""
+        if self.plot_area.xaxis_zoom is not None:
+            return bool(self.plot_area.xaxis_zoom.showing_all)
+        return False
+
+    def handle_plot_scroll(self, event) -> None:
+        """Forward scroll event to optional X-axis zoom stub."""
+        if self.plot_area.xaxis_zoom is not None:
+            self.plot_area.xaxis_zoom.scroll_handler(event)
+
+
+def attach_fake_view_widgets(view) -> None:
+    """Populate lightweight non-Tk stubs on a real PlotView when build() is monkeypatched."""
+    view.toolbar.refresh_toggle_button = SimpleNamespace(set_state=lambda _v: None)
+    view.toolbar.auto_capture_button = SimpleNamespace(set_state=lambda _v: None)
+    view.toolbar.snap_button = SimpleNamespace(disabled=False)
+    view.toolbar.graph_type_dropdown = SimpleNamespace(set_active=lambda _g: None)
+    view.history.last_spectrum_button = SimpleNamespace(disabled=False)
+    view.history.table = SimpleNamespace(
+        add_item=lambda *_a, **_kw: None,
+        delete_item=lambda *_a, **_kw: None,
+        update_item=lambda *_a, **_kw: None,
+        select_item=lambda *_a, **_kw: None,
+    )
+    view.plot_area.plot_canvas = SimpleNamespace()
+    view.plot_area.xaxis_zoom = SimpleNamespace(
+        disabled=False,
+        showing_all=False,
+        update_limits=lambda *_a, **_kw: None,
+        scroll_handler=lambda *_a, **_kw: None,
+    )
+    view.status_bar.status_label = SimpleNamespace(config=lambda **_kw: None)
+    view.status_bar.acquisition_label = SimpleNamespace(config=lambda **_kw: None)
+    view.status_bar.integration_label = SimpleNamespace(config=lambda **_kw: None)
+    view.status_bar.history_label = SimpleNamespace(config=lambda **_kw: None)
+
+
+def make_headless_plot_gui(  # pylint: disable=too-many-arguments,too-many-locals
     *,
     root=None,
     spectrometer=None,
@@ -146,54 +427,21 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,too-many-local
     plot_area: PlotAreaWidgets | None = None,
     status_bar: StatusBarWidgets | None = None,
 ) -> PlotGUI:
-    """Create a headless ``PlotGUI`` backed by ``PlotView.headless`` without Tk widgets."""
+    """Create a headless ``PlotGUI`` via real dependency injection without Tk widgets."""
     headless_root = HeadlessRoot() if root is None else root
-    gui = object.__new__(PlotGUI)
-    gui._root = headless_root
-    gui._pipeline = SpectrumPipeline(raw_only=False)
-    gui._acquisition = AcquisitionRunner(
-        headless_root,
-        spectrometer,
-        AcquisitionCallbacks(
-            on_spectrum=gui._process_spectrum,
-            on_capture_stop=gui._on_capture_stop,
-            on_status=gui._update_status,
-            on_reset_pipeline=gui._pipeline.reset,
-        ),
-        refresh_type=refresh_type,
-    )
-    configure_window(headless_root, PlotGUI.APP_TITLE, gui.action_quit)
-    if refresh_type is not None:
-        gui._acquisition._state.refresh_type = refresh_type
-
-    gui._settings_store = (
-        _MemorySettingsStore() if settings_store is None else settings_store
-    )
-    app_settings_kwargs = {
-        'history_size': history_size,
-        'auto_capture': auto_capture,
-        'confirm_unsaved': confirm_unsaved,
-    }
-    if file_template is not None:
-        app_settings_kwargs['file_template'] = file_template
-    gui._settings = AppSettings(**app_settings_kwargs)
-    gui._state = PlotState(history_size=history_size, auto_capture=auto_capture)
-    gui._graph_type = graph_type
-    gui._graph = graph
-    gui._graph_options = None
-    gui._graph_options_store = GraphOptionsStore()
-    gui._graph_lim_fetchers = {
-        'xlim': gui._xlim,
-        'ylim': gui._ylim,
-    }
-    if io is None:
-        gui._io = SpectrumIO()
-        gui._sync_io_from_settings()
-    else:
-        gui._io = io
-    gui._pending_motion_event = None
-    gui._motion_after_id = None
-    gui._view = PlotView.headless(
+    store = _MemorySettingsStore(
+        AppSettings(
+            history_size=history_size,
+            auto_capture=auto_capture,
+            confirm_unsaved=confirm_unsaved,
+            **(
+                {'file_template': file_template}
+                if file_template is not None
+                else {}
+            ),
+        )
+    ) if settings_store is None else settings_store
+    fake_view = FakePlotView(
         headless_root,
         toolbar=toolbar,
         history=history,
@@ -202,5 +450,22 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,too-many-local
         status_bar=status_bar,
         initial_title=PlotGUI.APP_TITLE,
     )
-
-    return gui
+    acquisition = (
+        FakeAcquisitionRunner(headless_root, None, refresh_type=refresh_type)
+        if spectrometer is None
+        else None
+    )
+    return PlotGUI(
+        headless_root,
+        spectrometer,
+        graph_type=graph_type,
+        refresh_type=refresh_type,
+        file_template=file_template,
+        history_size=history_size,
+        settings_store=store,
+        graph_options_store=GraphOptionsStore(),
+        view=fake_view,
+        acquisition=acquisition,
+        io=io,
+        initial_graph=graph,
+    )

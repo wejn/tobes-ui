@@ -304,9 +304,11 @@ def test_plot_gui_wires_motion_and_leave_callbacks(monkeypatch):
         def get_tk_widget(self):
             return self._widget
 
+    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
+
     monkeypatch.setattr('tobes_ui.plot_view.FigureCanvasTkAgg', _FakeFigCanvas)
     stub_gui = make_headless_plot_gui()
-    stub_gui._view.build_plot(object(), stub_gui._make_view_config().canvas_callbacks)
+    PlotView(stub_gui._root).build_plot(object(), stub_gui._make_view_config().canvas_callbacks)
     assert 'motion_notify_event' in mpl_callbacks
     assert 'axes_leave_event' in mpl_callbacks
 

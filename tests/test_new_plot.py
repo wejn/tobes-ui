@@ -853,6 +853,8 @@ def test_action_switch_graph_type_uses_explicit_ordered_enum_cycling(monkeypatch
         graph_type=GraphType.LINE,
         toolbar=ToolbarWidgets(graph_type_dropdown=_DropdownStub()),
     )
+    assert dropdown_calls == [GraphType.LINE]
+    dropdown_calls.clear()
 
     def _fake_set_graph_type(gt):
         set_calls.append(gt)
@@ -1126,13 +1128,15 @@ def _make_probe_graph_map(update_calls, redraw_calls):
 
 def test_plot_gui_startup_and_switch_render_once_without_churn(monkeypatch):
     from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
-    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
     from tobes_ui.types import RefreshType  # pylint: disable=import-outside-toplevel
-    from tests.gui_helpers import HeadlessRoot  # pylint: disable=import-outside-toplevel
+    from tests.gui_helpers import (  # pylint: disable=import-outside-toplevel
+        FakePlotView,
+        HeadlessRoot,
+    )
 
     spec = make_spectrum({400: 10.0, 550: 100.0, 700: 20.0}, name='Startup Sample')
     root = HeadlessRoot()
-    view = PlotView.headless(
+    view = FakePlotView(
         root,
         plot_area=PlotAreaWidgets(plot_canvas=make_canvas()),
         initial_title=PlotGUI.APP_TITLE,

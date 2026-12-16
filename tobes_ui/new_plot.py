@@ -6,7 +6,7 @@ from datetime import datetime
 import sys
 import tkinter as tk
 from tkinter import messagebox, simpledialog
-from typing import Literal
+from typing import Any, Literal
 
 import matplotlib
 
@@ -41,6 +41,8 @@ from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import ActionSpec, GraphTypeDropdown
 
+_UNSET = object()
+
 
 class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-methods
     """Main plot GUI presenter coordinating PlotState, graphs, acquisition, and PlotView."""
@@ -67,29 +69,14 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         settings_store: AppSettingsStore | None = None,
         graph_options_store: GraphOptionsStore | None = None,
         view: PlotView | None = None,
+        acquisition: AcquisitionRunner | None = None,
+        io: SpectrumIO | None = None,
+        initial_graph: Any = _UNSET,
     ):
-        if not initial_data:
-            initial_data = {}
-
-        effective_refresh = refresh_type if spectrometer else RefreshType.DISABLED
-        initial_refresh = (
-            RefreshType.DISABLED
-            if effective_refresh == RefreshType.DISABLED
-            else RefreshType.NONE
-        )
-
         self._root = root
         self._pipeline = SpectrumPipeline(raw_only=False)
-        self._acquisition = AcquisitionRunner(
-            root,
-            spectrometer,
-            AcquisitionCallbacks(
-                on_spectrum=self._process_spectrum,
-                on_capture_stop=self._on_capture_stop,
-                on_status=self._update_status,
-                on_reset_pipeline=self._pipeline.reset,
-            ),
-            refresh_type=initial_refresh,
+        effective_refresh = self._init_acquisition(
+            root, spectrometer, refresh_type, acquisition
         )
         configure_window(root, self.APP_TITLE, self.action_quit)
 
@@ -118,8 +105,11 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             'xlim': self._xlim,
             'ylim': self._ylim,
         }
-        self._io = SpectrumIO()
-        self._sync_io_from_settings()
+        if io is None:
+            self._io = SpectrumIO()
+            self._sync_io_from_settings()
+        else:
+            self._io = io
         self._pending_motion_event = None
         self._motion_after_id = None
 
@@ -131,18 +121,59 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._view.set_has_live(self._state.has_live)
 
         if initial_data:
-            delta = self._state.add_loaded_many(initial_data.items())
             self._view.sync_history_delta(
-                delta, self._state.live_item, self._state.has_live
+                self._state.add_loaded_many(initial_data.items()),
+                self._state.live_item,
+                self._state.has_live,
             )
             LOGGER.debug("Initial data: %s", self._state.history)
 
-        self._view.set_active_graph_type(graph_type)
-        self.action_set_graph_type(graph_type)
+        if graph_type is not None:
+            self._view.set_active_graph_type(graph_type)
+        if initial_graph is _UNSET:
+            self.action_set_graph_type(graph_type)
+        else:
+            self._graph_type = graph_type
+            self._graph = initial_graph
+            if self._graph is not None:
+                self._view.set_zoom_disabled(not self._graph.zoomable)
+            self._update_bottom_labels()
+            self._update_window_title()
 
         self._view.set_refresh_state(effective_refresh == RefreshType.CONTINUOUS)
         self._acquisition.set_refresh_type(effective_refresh)
 
+    def _init_acquisition(
+        self,
+        root,
+        spectrometer,
+        refresh_type: RefreshType,
+        acquisition: AcquisitionRunner | None,
+    ) -> RefreshType:
+        if acquisition is not None:
+            self._acquisition = acquisition
+            return acquisition.refresh_type
+        effective_refresh = refresh_type if spectrometer else RefreshType.DISABLED
+        initial_refresh = (
+            RefreshType.DISABLED
+            if effective_refresh == RefreshType.DISABLED
+            else RefreshType.NONE
+        )
+        self._acquisition = AcquisitionRunner(
+            root,
+            spectrometer,
+            AcquisitionCallbacks(
+                on_spectrum=self._process_spectrum,
+                on_capture_stop=self._on_capture_stop,
+                on_status=self._update_status,
+                on_reset_pipeline=self._pipeline.reset,
+            ),
+            refresh_type=initial_refresh,
+        )
+        return effective_refresh
+
+    def start(self) -> None:
+        """Start background acquisition and Tk event queue polling."""
         self._acquisition.start()
 
     @property
@@ -912,13 +943,14 @@ if __name__ == "__main__":  # pylint: disable=duplicate-code
             sys.exit(1)
 
         root = tk.Tk()
-        PlotGUI(
+        gui = PlotGUI(
             root,
             spectrometer=spectrometer,
             initial_data={},
             graph_type=GraphType.LINE,
             refresh_type=RefreshType.ONESHOT,
         )
+        gui.start()
         root.mainloop()
 
     main()

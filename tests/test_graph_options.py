@@ -16,11 +16,16 @@ from tobes_ui.graphs import (
     GraphCIE1931, GraphLine, GraphSpectrum, GraphTM3018, OptionApplyResult, XYGraph,
 )
 from tobes_ui.new_plot import PlotGUI
-from tobes_ui.plot_view import PlotAreaWidgets, PlotView
+from tobes_ui.plot_view import PlotAreaWidgets
 from tobes_ui.spectrometer import ExposureMode, ExposureStatus, Spectrum
 from tobes_ui.types import GraphType, RefreshType
 
-from tests.gui_helpers import HeadlessRoot, _MemorySettingsStore, make_headless_plot_gui
+from tests.gui_helpers import (
+    FakePlotView,
+    HeadlessRoot,
+    _MemorySettingsStore,
+    make_headless_plot_gui,
+)
 
 matplotlib.use('Agg')
 
@@ -1102,7 +1107,7 @@ def test_plot_gui_persists_and_reloads_graph_options(tmp_path, monkeypatch):
             refresh_type=RefreshType.DISABLED,
             settings_store=_MemorySettingsStore(),
             graph_options_store=store,
-            view=PlotView.headless(
+            view=FakePlotView(
                 root,
                 plot_area=PlotAreaWidgets(plot_canvas=make_canvas()),
                 initial_title=PlotGUI.APP_TITLE,

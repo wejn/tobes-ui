@@ -398,6 +398,7 @@ def main():  # pylint: disable=too-many-locals
                           refresh_type=refresh,
                           file_template=argv.file_template,
                           history_size=argv.history_size)
+            gui.start()
             _run_tk_gui(root, gui, meter=meter)
         case ToolMode.WLC:
             if meter is None:

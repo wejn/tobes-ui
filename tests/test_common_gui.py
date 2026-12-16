@@ -253,13 +253,15 @@ def test_plot_gui_initializes_state_before_ui_and_handles_disabled_with_spectrom
         def destroy(self):
             pass
 
+    from tests.gui_helpers import attach_fake_view_widgets  # pylint: disable=import-outside-toplevel
+
     def fake_build(self, _config):
         observed_in_build['has_state'] = hasattr(gui_holder['self'], '_state')
         observed_in_build['has_store'] = hasattr(gui_holder['self'], '_graph_options_store')
         observed_in_build['file_template'] = gui_holder['self']._settings.file_template
         observed_in_build['refresh_type'] = gui_holder['self'].refresh_type
         observed_in_build['worker'] = gui_holder['self']._acquisition.worker_thread
-        self.plot_area.plot_canvas = SimpleNamespace()
+        attach_fake_view_widgets(self)
 
     gui_holder = {}
     orig_init = PlotGUI.__init__
@@ -269,6 +271,7 @@ def test_plot_gui_initializes_state_before_ui_and_handles_disabled_with_spectrom
         orig_init(self, *args, **kwargs)
 
     monkeypatch.setattr(PlotView, 'build', fake_build)
+    monkeypatch.setattr(PlotView, 'mount_graph_options', lambda *_a, **_kw: None)
     monkeypatch.setattr(PlotGUI, '__init__', wrapped_init)
     monkeypatch.setattr('tobes_ui.new_plot.graph_class_for_type', lambda _t: _DummyGraph)
 
@@ -292,7 +295,11 @@ def test_plot_gui_initializes_state_before_ui_and_handles_disabled_with_spectrom
         assert gui.refresh_type == RefreshType.DISABLED
         assert not hasattr(gui, '_spectrum')
         assert not hasattr(gui, '_ui_elements')
-        # Disabled capture with a spectrometer must not spin up a worker thread
+        # Construction must not spawn threads or schedule polling until start()
+        assert gui._acquisition.worker_thread is None
+        assert not root.after_calls
+
+        gui.start()
         assert gui._acquisition.worker_thread is None
         assert len(root.after_calls) == 1
     finally:
@@ -300,6 +307,8 @@ def test_plot_gui_initializes_state_before_ui_and_handles_disabled_with_spectrom
 
 
 def test_plot_gui_disabled_with_spectrometer_creates_no_capture_ui(monkeypatch):
+    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
+
     created_widgets = []
 
     class _WidgetStub:
@@ -325,15 +334,16 @@ def test_plot_gui_disabled_with_spectrometer_creates_no_capture_ui(monkeypatch):
         spectrometer=_FakeSpectrometer(),
         refresh_type=RefreshType.DISABLED,
     )
+    view = PlotView(gui._root)
 
     # build_capture_options_frame must not create capture/integration controls
-    gui._view.build_capture_options_frame(
+    view.build_capture_options_frame(
         None,
         gui._build_capture_panel_config(),
         gui._make_view_config().capture_callbacks,
     )
-    assert gui._view.capture.integration_control is None
-    assert gui._view.capture.capture_control is None
+    assert view.capture.integration_control is None
+    assert view.capture.capture_control is None
     assert any(
         kwargs.get('text') == 'Capture disabled, no options.'
         for _cls, kwargs in created_widgets
@@ -342,11 +352,11 @@ def test_plot_gui_disabled_with_spectrometer_creates_no_capture_ui(monkeypatch):
     # build_icon_frame must not include capture_group or history capture buttons
     recorded_groups = []
     monkeypatch.setattr(
-        gui._view,
+        view,
         'create_button_groups',
         lambda _frame, groups, **_kw: (recorded_groups.extend(groups), {})[1],
     )
-    gui._view.build_icon_frame(
+    view.build_icon_frame(
         None, gui._toolbar_action_groups(), gui._navigation_action_specs()
     )
     flat_names = [
@@ -362,6 +372,8 @@ def test_plot_gui_disabled_with_spectrometer_creates_no_capture_ui(monkeypatch):
 
 
 def test_plot_gui_pre_setup_ui_configures_flat_ttk_styles(monkeypatch):
+    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
+
     configured = []
     mapped = []
     layouts = []
@@ -391,7 +403,7 @@ def test_plot_gui_pre_setup_ui_configures_flat_ttk_styles(monkeypatch):
     monkeypatch.setattr('tobes_ui.plot_view.ttk.Style', _StyleStub)
 
     gui = make_headless_plot_gui()
-    gui._view.configure_styles()
+    PlotView(gui._root).configure_styles()
 
     style_names = [name for name, _kw in configured]
     assert 'Treeview' in style_names
