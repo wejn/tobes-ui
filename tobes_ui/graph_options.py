@@ -8,6 +8,9 @@ from tkinter import ttk
 from typing import Any, Literal
 
 
+from tobes_ui.controls.axis_control import AxisControl
+from tobes_ui.controls.display import DisplayControl
+from tobes_ui.controls.overlays import OverlaysControl
 from tobes_ui.wrap_frame import WrapFrame
 
 
@@ -29,6 +32,95 @@ class OptionSpec:  # pylint: disable=too-many-instance-attributes
         """Return a deep-copied default option dictionary for this spec."""
         base = self.default if self.default is not None else self.control_cls.DEFAULT_DATA
         return copy.deepcopy(dict(base))
+
+
+def build_y_axis_option_spec(*, show_log: bool = False) -> OptionSpec:
+    """Build a shared Y-Axis OptionSpec with optional logarithmic scale toggle."""
+    kwargs: dict[str, object] = {
+        'absolute_limits': (-1e6, 1e9),
+        'spinbox_width': 7,
+    }
+    managed = {'mode', 'min', 'max'}
+    default: dict[str, object] = {
+        'mode': AxisControl.DEFAULT_MODE,
+        'min': 0.0,
+        'max': 65535.0,
+    }
+    if show_log:
+        kwargs['show_log'] = True
+        managed.add('scale')
+        default['scale'] = AxisControl.DEFAULT_SCALE
+    return OptionSpec(
+        key='y_axis',
+        control_cls=AxisControl,
+        title='Y-Axis',
+        kwargs=kwargs,
+        lim_fetcher='ylim',
+        shared=True,
+        managed_keys=frozenset(managed),
+        default=default,
+    )
+
+
+def build_display_option_spec(
+    *,
+    show_raw_data_toggle: bool = True,
+    show_legend_toggle: bool = False,
+    show_shadows_toggle: bool = False,
+) -> OptionSpec:
+    """Build a shared DisplayControl OptionSpec with scoped managed_keys."""
+    kwargs: dict[str, bool] = {}
+    managed: set[str] = set()
+    default: dict[str, bool] = {}
+    if show_raw_data_toggle:
+        managed.add('raw_data')
+        default['raw_data'] = DisplayControl.INITIAL_RAW_DATA
+    else:
+        kwargs['show_raw_data_toggle'] = False
+    if show_legend_toggle:
+        kwargs['show_legend_toggle'] = True
+        managed.add('show_legend')
+        default['show_legend'] = DisplayControl.INITIAL_SHOW_LEGEND
+    if show_shadows_toggle:
+        kwargs['show_shadows_toggle'] = True
+        managed.add('show_shadows')
+        default['show_shadows'] = DisplayControl.INITIAL_SHOW_SHADOWS
+    return OptionSpec(
+        key='display',
+        control_cls=DisplayControl,
+        title='Display',
+        kwargs=kwargs,
+        shared=True,
+        managed_keys=frozenset(managed),
+        default=default,
+    )
+
+
+def build_overlays_option_spec(*, show_bands_toggle: bool = True) -> OptionSpec:
+    """Build a shared OverlaysControl OptionSpec with scoped managed_keys."""
+    kwargs: dict[str, bool] = {}
+    managed = {'photopic', 'scotopic', 'melanopic', 'blackbody', 'blackbody_temp'}
+    default = {
+        'photopic': False,
+        'scotopic': False,
+        'melanopic': False,
+        'blackbody': False,
+        'blackbody_temp': OverlaysControl.DEFAULT_BLACKBODY_TEMP,
+    }
+    if show_bands_toggle:
+        managed.add('spectrum_bands')
+        default['spectrum_bands'] = False
+    else:
+        kwargs['show_bands_toggle'] = False
+    return OptionSpec(
+        key='overlays',
+        control_cls=OverlaysControl,
+        title='Overlays',
+        kwargs=kwargs,
+        shared=True,
+        managed_keys=frozenset(managed),
+        default=default,
+    )
 
 
 class GraphOptionsStore:
