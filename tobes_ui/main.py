@@ -39,7 +39,7 @@ class ToolMode(Enum):
 
     def __str__(self):
         """Convert to readable string"""
-        return f'{self.name.lower()} ({self.desc}'
+        return f'{self.name.lower()} ({self.desc})'
 
 
 def parse_args():

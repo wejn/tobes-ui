@@ -395,7 +395,14 @@ class Spectrometer(ABC):
             return self._props.get(name)
 
     def property_set(self, name, value):
-        """Set property of given name to value."""
+        """Set property of given name to value.
+
+        Calls may arrive directly from the GUI thread while ``stream_data()``
+        is active on a worker thread. Implementations must be thread-safe and
+        must not perform blocking device I/O during streaming (either update
+        in-memory ``_props`` under ``_get_props_lock()`` or stage pending changes
+        for worker-thread application).
+        """
         with self._get_props_lock():
             LOGGER.debug("%s -> %s", name, value)
             self._props.set(name, value)
@@ -418,7 +425,14 @@ class Spectrometer(ABC):
                 None)
 
     def properties_set_many(self, props):
-        """Set many properties atomically in a single call using name:value hash"""
+        """Set many properties atomically in a single call using name:value hash.
+
+        Threading & latency contract: calls may arrive directly from the GUI
+        thread while ``stream_data()`` is active on the acquisition worker.
+        Implementations must be thread-safe and non-blocking while streaming
+        (e.g., mutate ``_props`` under ``_get_props_lock()`` or enqueue pending
+        updates for the worker loop rather than blocking the UI on device I/O).
+        """
         if not props:
             return
         with self._get_props_lock():

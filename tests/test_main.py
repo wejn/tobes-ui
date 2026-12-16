@@ -283,3 +283,10 @@ def test_main_wlc_requires_input_device(monkeypatch, capsys):
     assert exc_info.value.code == 1
     out = capsys.readouterr().out
     assert 'Wavelength calibration requires an input device' in out
+
+
+def test_tool_mode_str_closes_parentheses():
+    from tobes_ui.main import ToolMode  # pylint: disable=import-outside-toplevel
+
+    assert str(ToolMode.PLOT) == 'plot (Plot spectrum)'
+    assert str(ToolMode.WLC) == 'wlc (Wavelength Calibration)'
