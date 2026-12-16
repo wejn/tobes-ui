@@ -93,8 +93,14 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
                 )
                 self._worker_thread.start()
 
-        # Kick off event Q processing...
-        if self._after_id is None and not self._closed:
+        # Kick off event Q processing only when polling or draining queued events
+        with self._event_lock:
+            has_events = bool(self._events)
+        if (
+            self._after_id is None
+            and not self._closed
+            and (has_events or self._needs_event_polling())
+        ):
             self._after_id = self._root.after(0, self._process_event_queue)
 
     def _start(self):
@@ -224,6 +230,9 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
                 return None
             return self._events.popleft()
 
+    def _needs_event_polling(self) -> bool:
+        return not (self._spectrometer is None and self.refresh_type == RefreshType.DISABLED)
+
     def _process_event_queue(self):
         self._after_id = None
         if self._closed:
@@ -246,6 +255,8 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
 
         with self._event_lock:
             has_more = bool(self._events)
+        if not has_more and not self._needs_event_polling():
+            return
         delay = (
             20 if has_more or self.refresh_type in (RefreshType.ONESHOT, RefreshType.CONTINUOUS)
             else 100
@@ -334,11 +345,12 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
             # rt is ONESHOT or CONTINUOUS
             stop_notified = False
 
-            def notify_stop():
+            def notify_stop(*, announce_stop: bool = True):
                 nonlocal stop_notified
                 if not stop_notified:
                     stop_notified = True
-                    self._push_event(lambda: self._update_status('Capture stopped.'))
+                    if announce_stop:
+                        self._push_event(lambda: self._update_status('Capture stopped.'))
                     self._push_event(self._on_capture_stop)
 
             def handle_spectrum(value, usable):
@@ -354,7 +366,7 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
 
                 if oneshot_completed:
                     self._push_event(lambda v=value, u=usable: self._process_spectrum(v, u))
-                    notify_stop()
+                    notify_stop(announce_stop=False)
                     return False
 
                 self._push_spectrum(value, usable)
@@ -370,12 +382,12 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
                 self._spectrometer.stream_data(handle_spectrum)
             except CaptureError as ex:
                 LOGGER.debug("exception", exc_info=True)
-                self._push_event(self._on_capture_stop)
-                self._push_event(lambda ex=ex: self._update_status(f'Capture error: {ex}'))
                 with self._refresh_cond:
                     if self._refresh_type != RefreshType.DISABLED:
                         self._refresh_type = RefreshType.NONE
                         self._refresh_cond.notify_all()
+                self._push_event(self._on_capture_stop)
+                self._push_event(lambda ex=ex: self._update_status(f'Capture error: {ex}'))
                 continue
 
             if self.refresh_type == RefreshType.NONE:

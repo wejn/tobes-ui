@@ -628,7 +628,7 @@ def test_spectrum_burst_coalesced_and_control_events_preserved():
 
 def test_at_most_one_spectrum_frame_per_tick_and_reschedules_fast_on_backlog():
     root = _FakeRoot()
-    gui = _TestGUI(root, spectrometer=None, auto_start=False)
+    gui = _TestGUI(root, spectrometer=_FakeSpectrometer(), auto_start=False)
     order = []
     gui._on_process_spectrum = lambda spec, usable: order.append((spec.name, usable))
 
@@ -1146,5 +1146,86 @@ def test_process_spectrum_resets_aggregator_when_exposure_time_changes():
         # Subsequent frame at same exposure time (25 ms) averages normally with f3
         gui._process_spectrum(f4, True)
         assert gui._spectrum.spd[500] == pytest.approx(600.0)
+    finally:
+        gui._on_close()
+
+
+def test_capture_error_transitions_refresh_type_before_pushing_stop_callback():
+    root = _FakeRoot()
+    observed_rt_at_push = []
+    observed_rt_in_stop = []
+
+    def failing_stream(_where_to):
+        raise CaptureError('usb unplugged')
+
+    sm = _FakeSpectrometer(stream_fn=failing_stream)
+    gui = _TestGUI(root, sm, auto_start=True)
+    orig_push = gui._push_event
+    orig_stop = gui._on_capture_stop
+
+    def spy_push(event):
+        if event is spy_stop:
+            observed_rt_at_push.append(gui.refresh_type)
+        orig_push(event)
+
+    def spy_stop():
+        observed_rt_in_stop.append(gui.refresh_type)
+        orig_stop()
+
+    gui._push_event = spy_push
+    gui._on_capture_stop = spy_stop
+    try:
+        gui._set_refresh_type(RefreshType.CONTINUOUS)
+        assert _wait_for(lambda: gui.refresh_type == RefreshType.NONE and bool(observed_rt_at_push))
+        gui._process_event_queue()
+        assert observed_rt_at_push == [RefreshType.NONE]
+        assert observed_rt_in_stop == [RefreshType.NONE]
+    finally:
+        gui._on_close()
+
+
+def test_oneshot_completion_preserves_spectrum_status_without_stop_clobber():
+    root = _FakeRoot()
+    good = make_spectrum({500: 250.0}, name='good')
+    stream_done = threading.Event()
+
+    def stream_fn(where_to):
+        assert where_to(good, True) is False
+        stream_done.set()
+
+    sm = _FakeSpectrometer(stream_fn=stream_fn)
+    gui = _TestGUI(
+        root,
+        sm,
+        auto_start=True,
+        on_process_spectrum=lambda s, u: gui._update_status(f'Got {s.name} ({u})'),
+    )
+    try:
+        gui._set_refresh_type(RefreshType.ONESHOT)
+        assert stream_done.wait(timeout=1.0)
+        gui._process_event_queue()
+        assert 'Got good (True)' in gui.status_messages
+        assert 'Capture stopped.' not in gui.status_messages
+        assert gui.stop_calls == 1
+    finally:
+        gui._on_close()
+
+
+def test_idle_polling_skipped_when_no_spectrometer_and_disabled():
+    root = _FakeRoot()
+    gui = _TestGUI(root, spectrometer=None, auto_start=True)
+    try:
+        assert gui.refresh_type == RefreshType.DISABLED
+        assert gui._worker_thread is None
+        assert gui._after_id is None
+        assert not root.after_calls
+
+        # Even if an event is pushed manually, draining it stops without rescheduling 100ms timer
+        ran = []
+        gui._push_event(lambda: ran.append('drained'))
+        gui._process_event_queue()
+        assert ran == ['drained']
+        assert gui._after_id is None
+        assert not root.after_calls
     finally:
         gui._on_close()
