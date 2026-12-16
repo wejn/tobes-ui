@@ -1,18 +1,13 @@
 #!/usr/bin/env python3
-"""New plot window for tobes, learning from wavelength_calibration"""
-
-# pylint: disable=fixme,too-many-lines
+"""Plot GUI presenter/controller coordinating acquisition, state, graphs, and PlotView."""
 
 from datetime import datetime
-import pprint # pylint: disable=unused-import
 import sys
 import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import messagebox, simpledialog
 from typing import Literal
 
 import matplotlib
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from matplotlib.figure import Figure
 
 from tobes_ui.app_options_dialog import show_app_options_dialog
 from tobes_ui.app_settings import (
@@ -20,43 +15,32 @@ from tobes_ui.app_settings import (
     AppSettingsStore,
     DEFAULT_FILE_TEMPLATE,
 )
-from tobes_ui.controls.capture import CaptureControl
-from tobes_ui.controls.integration import IntegrationControl
-from tobes_ui.controls.sampling import SamplingControl
-from tobes_ui.controls.smoothing import SmoothingControl
-from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
-from tobes_ui.common import AttrDict, Timer
+from tobes_ui.common import Timer
 from tobes_ui.common_gui import (
     AcquisitionCallbacks,
     AcquisitionRunner,
     SpectrumPipeline,
     close_window,
-    configure_default_styles,
     configure_window,
-    set_status_label,
 )
-from tobes_ui.graph_options import GraphOptionsPanel, GraphOptionsStore
+from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.graphs import graph_class_for_type
-from tobes_ui.history_treeview import HistoryTreeview
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.plot_state import PlotState, StateChange
+from tobes_ui.plot_view import (
+    CaptureControlCallbacks,
+    PlotCanvasCallbacks,
+    PlotView,
+    PlotViewConfig,
+)
 from tobes_ui.spectrometer import Spectrometer
 from tobes_ui.spectrum_io import SpectrumIO
-from tobes_ui.tooltip import ToolTip
 from tobes_ui.types import GraphType, RefreshType
-from tobes_ui.ui_elements import (
-        ActionSpec,
-        CollapsibleFrame,
-        CollapsiblePanedWindow,
-        GraphTypeDropdown,
-        Separator,
-        create_action_widget,
-)
-from tobes_ui.wrap_frame import WrapFrame
+from tobes_ui.ui_elements import ActionSpec, GraphTypeDropdown
 
 
 class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-methods
-    """New plot GUI."""
+    """Main plot GUI presenter coordinating PlotState, graphs, acquisition, and PlotView."""
 
     CURSOR_COALESCE_MS = 16
     GRAPH_TYPE_ORDER: tuple[GraphType, ...] = tuple(
@@ -78,6 +62,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         history_size=None,
         *,
         settings_store: AppSettingsStore | None = None,
+        view: PlotView | None = None,
     ):
         if not initial_data:
             initial_data = {}
@@ -90,8 +75,6 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         )
 
         self._root = root
-        self._ui_elements = AttrDict()
-        self._last_window_title: str | None = self.APP_TITLE
         self._pipeline = SpectrumPipeline(raw_only=False)
         self._acquisition = AcquisitionRunner(
             root,
@@ -129,13 +112,13 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             history_size=self._settings.history_size,
             auto_capture=self._settings.auto_capture,
         )
-        self._graph_type: GraphType | None = None  # current GraphType in use
-        self._graph = None  # current tobes_ui.graphs.Graph in use
-        self._graph_options = None  # current tobes_ui.graph_options.GraphOptionsPanel in use
+        self._graph_type: GraphType | None = None
+        self._graph = None
+        self._graph_options = None
         self._graph_options_store = GraphOptionsStore()
         self._graph_lim_fetchers = {
-                'xlim': self._xlim,
-                'ylim': self._ylim,
+            'xlim': self._xlim,
+            'ylim': self._ylim,
         }
         self._file_template = self._settings.file_template
         self._io = SpectrumIO(
@@ -149,30 +132,24 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._pending_motion_event = None
         self._motion_after_id = None
 
-        self._build_ui()
+        self._view = PlotView(root, initial_title=self.APP_TITLE) if view is None else view
+        if view is None:
+            self._view.build(self._make_view_config())
 
-        if 'auto_capture_button' in self._ui_elements:
-            self._ui_elements.auto_capture_button.set_state(
-                    self._state.auto_capture)
-        if 'snap_button' in self._ui_elements:
-            self._ui_elements.snap_button.disabled = self._state.auto_capture
-        if 'last_spectrum_button' in self._ui_elements:
-            self._ui_elements.last_spectrum_button.disabled = not self._state.has_live
+        self._view.set_auto_capture_state(self._state.auto_capture)
+        self._view.set_has_live(self._state.has_live)
 
         if initial_data:
             delta = self._state.add_loaded_many(initial_data.items())
             self._apply_state_change(delta, 'initial data')
             LOGGER.debug("Initial data: %s", self._state.history)
 
-        if 'graph_type_dropdown' in self._ui_elements:
-            self._ui_elements.graph_type_dropdown.set_active(graph_type)
+        self._view.set_active_graph_type(graph_type)
         self.action_set_graph_type(graph_type)
         self._update_bottom_labels()
         self._update_window_title()
 
-        if 'refresh_toggle_button' in self._ui_elements:
-            self._ui_elements.refresh_toggle_button.set_state(
-                    effective_refresh == RefreshType.CONTINUOUS)
+        self._view.set_refresh_state(effective_refresh == RefreshType.CONTINUOUS)
         self._acquisition.set_refresh_type(effective_refresh)
 
         self._acquisition.start()
@@ -182,13 +159,26 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         """Current capture refresh mode."""
         return self._acquisition.refresh_type
 
-    def _build_ui(self):
-        self._pre_setup_ui()
-        self._setup_ui()
-        self._update_status('Ready.')
+    def _make_view_config(self) -> PlotViewConfig:
+        return PlotViewConfig(
+            toolbar_action_groups=self._toolbar_action_groups(),
+            history_action_groups=self._history_action_groups(),
+            acquisition=self._acquisition,
+            canvas_callbacks=PlotCanvasCallbacks(
+                on_scroll=self._on_plot_scroll,
+                on_motion=self._on_plot_motion,
+                on_leave=self._on_plot_leave,
+            ),
+            capture_callbacks=CaptureControlCallbacks(
+                on_sampling=self._apply_sampling_ctrl,
+                on_smoothing=self._apply_smoothing_ctrl,
+            ),
+            on_switch_graph_type=self.action_switch_graph_type,
+            history_owner=self,
+        )
 
     def _update_status(self, message: str):
-        set_status_label(self._ui_elements.get('status_label'), message)
+        self._view.set_status(message)
 
     def _current_app_settings(self) -> AppSettings:
         return AppSettings(
@@ -225,8 +215,6 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._io.export_width = settings.export_width
         self._io.export_height = settings.export_height
         self.action_auto_capture_into_history(settings.auto_capture)
-        if 'auto_capture_button' in self._ui_elements:
-            self._ui_elements.auto_capture_button.set_state(settings.auto_capture)
         self._settings = settings
 
         if (
@@ -257,74 +245,18 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         if updated is not None:
             self.apply_app_settings(updated)
 
-    def _pre_setup_ui(self):
-        configure_default_styles(self._root)
-
-        # FIXME: I hate you, ttk
-        style = ttk.Style(self._root)
-        style.configure('Flat.TButton', relief="flat", borderwidth=0)
-        style.configure('Flat.TCheckbutton', relief="flat", padding=3)
-        style.map("Flat.TCheckbutton", relief=[
-            ("!selected", "flat"),
-            ("selected", "sunken"),
-        ])
-        style.layout('Flat.TCheckbutton', style.layout('TButton'))
-
     def _apply_state_change(self, delta: StateChange, descriptor: str = 'state change'):
         """Apply a PlotState delta to HistoryTreeview, controls, labels, and graph."""
-        ht = self._ui_elements.get('history_table')
-        if ht is not None:
-            if delta.live_added:
-                ht.add_item(self._state.live_item, position=0, select=False)
-            for item in delta.removed:
-                ht.delete_item(item)
-            for item in delta.added:
-                ht.add_item(item, select=False)
-            for item in delta.updated:
-                ht.update_item(item)
-
-        history_changed = any(
-            (delta.live_added, delta.added, delta.removed, delta.updated)
-        )
-        if (
-            history_changed
-            and 'main_frame' in self._ui_elements
-            and 'history_frame' in self._ui_elements
-            and hasattr(self._ui_elements.main_frame, 'refresh_collapsible_bounds')
-        ):
-            self._ui_elements.main_frame.refresh_collapsible_bounds(
-                self._ui_elements.history_frame
-            )
-
-        if 'last_spectrum_button' in self._ui_elements:
-            self._ui_elements.last_spectrum_button.disabled = not self._state.has_live
+        self._view.sync_history_delta(delta, self._state.live_item, self._state.has_live)
 
         if delta.redraw and self._graph is not None:
             self._redraw_graph(descriptor)
         else:
-            if delta.current_changed and ht is not None:
-                ht.select_item(self._state.current)
+            if delta.current_changed:
+                self._view.select_history_item(self._state.current)
             if delta.live_added or delta.added or delta.removed or delta.current_changed:
                 self._update_bottom_labels()
             self._update_window_title()
-
-    def _setup_ui(self):
-        self._root.grid_rowconfigure(0, weight=0)
-        self._root.grid_rowconfigure(1, weight=1)
-        self._root.grid_rowconfigure(2, weight=0)
-
-        self._root.grid_columnconfigure(0, weight=1)
-
-        # Icon frame...
-        icon_frame = self._setup_icon_frame(self._root)
-        icon_frame.grid(row=0, column=0, sticky="ew")
-
-        # Main frame ...
-        main_frame = self._setup_main_frame(self._root)
-        main_frame.grid(row=1, column=0, sticky="nsew")
-
-        bottom_frame = self._setup_bottom_frame(self._root)
-        bottom_frame.grid(row=2, column=0, sticky="ew")
 
     def _toolbar_action_groups(self):
         """Return declarative toolbar groups (ActionSpecs and widget factories)."""
@@ -453,164 +385,8 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             ],
         ]
 
-    def _setup_icon_frame(self, parent):
-        frame = tk.Frame(parent)
-
-        self._create_button_groups(frame, self._toolbar_action_groups())
-
-        # Extra key bindings (non-button graph-switching shortcuts).
-        self._root.bind('<F7>', lambda _e: self.action_switch_graph_type(prev=True))
-        self._root.bind('<F8>', lambda _e: self.action_switch_graph_type(prev=False))
-
-        return frame
-
-    def _create_button_groups(self, frame, tool_groups, stretch_sep_last=True):
-        """Creates button groups within a given frame."""
-        col = 0
-        non_empty_groups = [group for group in tool_groups if group]
-
-        for gi, group in enumerate(non_empty_groups):
-            if gi != 0:
-                if stretch_sep_last and gi == len(non_empty_groups) - 1:
-                    stretch_sep = tk.Frame(frame)
-                    stretch_sep.grid(row=0, column=col, sticky='nsew')
-                    frame.grid_columnconfigure(col, weight=1)
-                    col += 1
-                else:
-                    sep = Separator(frame)
-                    sep.grid(row=0, column=col, sticky='ns', padx=3, pady=2)
-                    col += 1
-
-            for tool in group:
-                if isinstance(tool, ActionSpec):
-                    widget = create_action_widget(frame, tool, root=self._root)
-                    self._ui_elements[tool.name] = widget
-                else:
-                    ui_element, factory = tool
-                    widget = factory(frame)
-                    if ui_element:
-                        self._ui_elements[ui_element] = widget
-
-                widget.grid(row=0, column=col, padx=1, pady=1)
-                col += 1
-
-
-    def _setup_main_frame(self, parent):
-        main_frame = CollapsiblePanedWindow(
-            parent, orient="horizontal", max_collapsible_fraction=0.5
-        )
-        main_frame.grid(row=0, column=0, sticky="nsew")
-
-        uie = self._ui_elements
-
-        uie.main_frame = main_frame
-
-        uie.history_frame = self._setup_history_frame(main_frame)
-
-        plot_and_opt_frame = CollapsibleFrame(main_frame, orient="vertical")
-        uie.plot_and_opt_frame = plot_and_opt_frame
-
-        uie.graph_options_frame = self._setup_graph_options_frame(plot_and_opt_frame)
-        uie.capture_options_frame = self._setup_capture_options_frame(plot_and_opt_frame)
-        uie.plot_frame = self._setup_plot_frame(plot_and_opt_frame)
-
-        plot_and_opt_frame.set_main(uie.plot_frame)
-        uie.plot_frame.update_idletasks() # rightsizing.
-        main_frame.set_main(plot_and_opt_frame)
-
-        return main_frame
-
-    def _setup_history_frame(self, parent):
-        outer_frame = tk.Frame(parent)
-        # do NOT call grid(), this is managed by CollapsiblePanedWindow
-
-        outer_frame.grid_columnconfigure(0, weight=1)  # everything
-        outer_frame.grid_rowconfigure(1, weight=1)  # frame
-
-        top_vsep = Separator(outer_frame, orient="horizontal")
-        top_vsep.grid(row=0, column=0, sticky='ew')
-
-        frame = tk.Frame(outer_frame)
-        frame.grid(row=1, column=0, sticky='nsew')
-        frame.grid_columnconfigure(0, weight=1)  # everything
-        frame.grid_rowconfigure(2, weight=1)  # tree_frame
-
-        label = ttk.Label(frame, text="History")
-        label.grid(row=0, column=0, sticky="n", pady=5)
-
-        buttons = tk.Frame(frame)
-        buttons.grid(row=1, column=0, sticky="n")
-        buttons.grid_columnconfigure(0, weight=1)  # everything
-
-        self._create_button_groups(
-            buttons, self._history_action_groups(), stretch_sep_last=False
-        )
-
-        tree_frame = tk.Frame(frame)
-        tree_frame.grid(row=2, column=0, sticky='nsew')
-        tree_frame.grid_rowconfigure(0, weight=1)  # tree
-        tree_frame.grid_columnconfigure(0, weight=1)  # tree
-
-        tree = HistoryTreeview(tree_frame, plot_window=self)
-
-        scrollbar = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=tree.yview)
-        tree.configure(yscrollcommand=scrollbar.set)
-
-        self._ui_elements.history_table = tree
-        self._ui_elements.history_scrollbar = scrollbar
-
-        tree.grid(row=0, column=0, sticky="nsew")
-        scrollbar.grid(row=0, column=1, sticky="ns")
-
-        bot_vsep = Separator(outer_frame, orient="horizontal")
-        bot_vsep.grid(row=3, column=0, sticky='ew')
-
-        return outer_frame
-
-    def _setup_plot_frame(self, parent):
-        plot_frame = tk.Frame(parent)
-        # do NOT call grid(), this is managed by CollapsiblePanedWindow
-
-        uie = self._ui_elements
-
-        uie.plot = self._setup_plot(plot_frame)
-        uie.plot.grid(row=1, column=0, sticky='nsew')
-        # Note: alt for rightsizing is to set padx=1,pady=1 on the plot, and then clear it after()
-
-        # When mouse over, set focus...
-        uie.plot.bind('<Enter>', lambda _event: self._ui_elements.plot.focus_set())
-
-        canvas = self._ui_elements.plot_canvas
-        axis = canvas.figure.axes[0]
-        uie.xaxis_zoom = XAxisZoomControl(plot_frame, canvas, axis)
-        uie.xaxis_zoom.grid(row=2, column=0, sticky='nsew', padx=0, pady=0)
-
-        plot_frame.grid_columnconfigure(0, weight=1)
-        plot_frame.grid_rowconfigure(1, weight=1)
-
-        return plot_frame
-
-    def _setup_plot(self, parent):
-        fig = Figure()
-        fig.add_subplot(111)  # ax
-
-        canvas = FigureCanvasTkAgg(fig, parent)
-
-        fig.set_layout_engine('compressed')
-
-        canvas.mpl_connect('scroll_event', self._on_plot_scroll)
-        canvas.mpl_connect('motion_notify_event', self._on_plot_motion)
-        canvas.mpl_connect('axes_leave_event', self._on_plot_leave)
-        # FIXME: enable when ready
-        #canvas.mpl_connect('key_press_event', self._on_keypress)
-
-        self._ui_elements.plot_canvas = canvas
-
-        return canvas.get_tk_widget()
-
     def _on_plot_scroll(self, event):
-        if 'xaxis_zoom' in self._ui_elements:
-            self._ui_elements.xaxis_zoom.scroll_handler(event)
+        self._view.handle_plot_scroll(event)
 
     def _cancel_pending_motion(self):
         """Cancel any coalesced pointer-motion callback and drop its queued event."""
@@ -646,138 +422,16 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         if self._graph is not None and not self._acquisition.closed and self._graph.on_leave(event):
             self._graph.redraw_cursor()
 
-    def _setup_graph_options_frame(self, parent):
-        outer = tk.Frame(parent)
-        # do NOT call grid(), this is managed by CollapsiblePanedWindow
-        outer.grid_columnconfigure(0, weight=1)
-        outer.grid_rowconfigure(1, weight=1)
-
-        vsep = Separator(outer, orient="horizontal")
-        vsep.grid(row=0, column=0, sticky='ew')
-
-        inner = tk.Frame(outer)
-        inner.grid_columnconfigure(0, weight=1)
-        inner.grid_rowconfigure(0, weight=1)
-        inner.grid(row=1, column=0, sticky='nsew')
-        self._ui_elements.graph_options_inner_frame = inner
-
-        return outer
-
-    def _setup_capture_options_frame(self, parent):
-        cof_outer = tk.Frame(parent)
-        # do NOT call grid(), this is managed by CollapsiblePanedWindow
-        cof_outer.grid_columnconfigure(0, weight=1)
-        cof_outer.grid_rowconfigure(1, weight=1)
-
-        vsep = Separator(cof_outer, orient="horizontal")
-        vsep.grid(row=0, column=0, sticky='ew')
-
-        if self.refresh_type == RefreshType.DISABLED:
-            cof = tk.Frame(cof_outer)
-            cof.grid(row=1, column=0, sticky='nsew', padx=5, pady=5)
-            cof.grid_columnconfigure(0, weight=1)
-            cof.grid_rowconfigure(1, weight=1)
-
-            msg = (
-                "No spectrometer, no options."
-                if self._acquisition.spectrometer is None
-                else "Capture disabled, no options."
-            )
-            l = ttk.Label(cof,
-                          text=msg,
-                          justify=tk.CENTER,
-                          anchor='center')
-            l.grid(row=0, column=0, sticky='nsew')
-            return cof_outer
-
-        def _on_height_change(_height: int) -> None:
-            if hasattr(parent, 'update_collapsible_size'):
-                parent.update_collapsible_size(cof_outer)
-
-        cof = WrapFrame(cof_outer, padx=5, pady=5, on_height_change=_on_height_change)
-        cof.grid(row=1, column=0, sticky='nsew', padx=5, pady=5)
-
-        initial_ic, disabled_minmax = self._acquisition.initial_integration_config()
-        controls = {
-            'integration_control': IntegrationControl(
-                cof,
-                data=initial_ic,
-                disabled_minmax=disabled_minmax,
-                exposure_limits=self._acquisition.exposure_limits_ms(),
-                on_change=self._acquisition.apply_integration_control,
-            ),
-            'sampling_control': SamplingControl(cof,
-                                                on_change=self._apply_sampling_ctrl),
-            'smoothing_control': SmoothingControl(cof,
-                                                  on_change=self._apply_smoothing_ctrl),
-        }
-
-        capture_cfg = self._acquisition.initial_capture_config()
-        if capture_cfg is not None:
-            initial_cc, _ = capture_cfg
-            props = self._acquisition.property_names()
-            controls['capture_control'] = CaptureControl(
-                cof,
-                data=initial_cc,
-                show_dark_corr='correct_dark_counts' in props,
-                show_nl_corr='correct_nonlinearity' in props,
-                show_max_fps='max_fps' in props,
-                max_fps_limits=self._acquisition.max_fps_limits(),
-                on_change=self._acquisition.apply_capture_control,
-            )
-
-        self._ui_elements.update(controls)
-        cof.add_many(controls.values())
-
-        return cof_outer
-
-    def _setup_bottom_frame(self, parent):
-        frame = tk.Frame(parent)
-
-        frame.grid_columnconfigure(0, weight=1)
-
-        uie = self._ui_elements
-
-        uie.status_label = ttk.Label(frame, text="", justify=tk.LEFT,
-                                                   anchor='nw')
-        uie.status_label.grid(row=0, column=0, sticky="nsew", padx=5)
-        self._update_status('Initializing...')
-        ToolTip(uie.status_label,
-                text=lambda: 'Status: ' + uie.status_label.cget('text'), above=True)
-
-        uie.acquisition_label = ttk.Label(frame, text="n/a", justify=tk.LEFT,
-                                                          anchor='nw')
-        uie.acquisition_label.grid(row=0, column=1, sticky="nsew", padx=5)
-        ToolTip(uie.acquisition_label,
-                text=lambda: 'Acquisition status: ' + uie.acquisition_label.cget('text'),
-                above=True)
-
-        uie.integration_label = ttk.Label(frame, text="n/a", justify=tk.LEFT,
-                                                          anchor='nw')
-        uie.integration_label.grid(row=0, column=2, sticky="nsew", padx=5)
-        ToolTip(uie.integration_label,
-                text=lambda: 'Integration time: ' + uie.integration_label.cget('text'),
-                above=True)
-
-        uie.history_label = ttk.Label(frame, text="0/0", justify=tk.LEFT,
-                                                          anchor='nw')
-        uie.history_label.grid(row=0, column=3, sticky="nsew", padx=5)
-        ToolTip(uie.history_label,
-                text=lambda: 'Acquisition history: ' + uie.history_label.cget('text'),
-                above=True)
-
-        return frame
-
     def _process_spectrum(self, spectrum, usable):
-        """Processes captured spectrum"""
-        if 'integration_control' in self._ui_elements:
-            self._ui_elements.integration_control.integration_time = spectrum.time
+        """Processes captured spectrum."""
+        self._view.set_integration_time(spectrum.time)
 
         now_str = str(datetime.now()).split(' ')[1]
         if not usable:
             self._update_status(
-                    f"[@{now_str}] Got unusable {spectrum.status} spectrum (exp: {spectrum.time}),"
-                    " skip.")
+                f"[@{now_str}] Got unusable {spectrum.status} spectrum (exp: {spectrum.time}),"
+                " skip."
+            )
             return
 
         processed = self._pipeline.push(spectrum)
@@ -787,40 +441,43 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._apply_state_change(delta, descriptor)
 
     def _redraw_graph(self, descriptor='generic update'):
-        """Redraws graph (and history label), citing given descriptor"""
+        """Redraws graph (and history label), citing given descriptor."""
         current_item = self._state.current
 
         # Ensure visibility + selection
         if current_item is not None and not current_item.visible:
             current_item.visible = True
-            if 'history_table' in self._ui_elements:
-                self._ui_elements.history_table.update_item(current_item)
-        if 'history_table' in self._ui_elements:
-            self._ui_elements.history_table.select_item(current_item)
+            self._view.update_history_item(current_item)
+        self._view.select_history_item(current_item)
 
         additional_items = self._state.additional_visible_items()
 
         # Graph it
         with Timer(f"Graph update ({descriptor})"):
             if current_item is None:
-                self._graph.update(spectrum=None,
-                                   additional_items=[],  # No current item, no vegan powers!
-                                   current_item=None,
-                                   reference=self._state.reference)
+                self._graph.update(
+                    spectrum=None,
+                    additional_items=[],
+                    current_item=None,
+                    reference=self._state.reference,
+                )
             else:
-                self._graph.update(spectrum=current_item.spectrum,
-                                   additional_items=additional_items,
-                                   current_item=current_item,
-                                   reference=self._state.reference)
+                self._graph.update(
+                    spectrum=current_item.spectrum,
+                    additional_items=additional_items,
+                    current_item=current_item,
+                    reference=self._state.reference,
+                )
 
         # Update label & window title
         self._update_bottom_labels()
         self._update_window_title()
 
         # Sync zoom controller with graph's X axis limits
-        if 'xaxis_zoom' in self._ui_elements and self._graph.zoomable:
-            xaz = self._ui_elements.xaxis_zoom
-            xaz.update_limits(xlim=self._graph.xlim, reset_zoom=xaz.showing_all)
+        if self._graph.zoomable:
+            self._view.sync_zoom_limits(
+                self._graph.xlim, reset_zoom=self._view.zoom_showing_all()
+            )
 
         # Redraw it
         with Timer(f"Graph redraw ({descriptor})"):
@@ -838,30 +495,16 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             return
         LOGGER.debug("graph option %s -> %s", key, effective)
         result = self._graph.apply_options(key, effective)
-        if result.xlim_changed and self._graph.zoomable and 'xaxis_zoom' in self._ui_elements:
-            xaz = self._ui_elements.xaxis_zoom
-            xaz.update_limits(
-                xlim=self._graph.xlim,
-                reset_zoom=result.reset_zoom or xaz.showing_all,
+        if result.xlim_changed and self._graph.zoomable:
+            self._view.sync_zoom_limits(
+                self._graph.xlim,
+                reset_zoom=result.reset_zoom or self._view.zoom_showing_all(),
             )
         if result.redraw:
             self._graph.redraw()
 
     def _update_bottom_labels(self):
-        if 'history_label' not in self._ui_elements:
-            return
-
-        self._ui_elements.history_label.config(text=self._state.history_label)
-
-        spectrum = self._state.current_spectrum
-        if 'acquisition_label' in self._ui_elements:
-            self._ui_elements.acquisition_label.config(
-                text=spectrum.status if spectrum and spectrum.status is not None else 'n/a'
-            )
-        if 'integration_label' in self._ui_elements:
-            self._ui_elements.integration_label.config(
-                text=f'{spectrum.time} ms' if spectrum and spectrum.time is not None else 'n/a'
-            )
+        self._view.set_bottom_labels(self._state.history_label, self._state.current_spectrum)
 
     def _format_window_title(self) -> str:
         """Build dynamic window title: '[<graph name> :: ]<graph type> :: tobes-ui'."""
@@ -876,38 +519,34 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         return ' :: '.join(parts)
 
     def _update_window_title(self) -> None:
-        """Update root window title if the formatted title changed."""
-        title = self._format_window_title()
-        if title != getattr(self, '_last_window_title', None):
-            self._root.title(title)
-            self._last_window_title = title
+        self._view.set_window_title(self._format_window_title())
 
     def _apply_sampling_ctrl(self, data):
-        """Applies Sampling Control data"""
+        """Applies Sampling Control data."""
         LOGGER.debug(data)
         processed = self._pipeline.apply_sampling(data)
         delta = self._state.set_live_spectrum(processed)
         self._apply_state_change(delta, 'sampling ctrl')
 
     def _apply_smoothing_ctrl(self, data):
-        """Applies Smoothing Control data"""
+        """Applies Smoothing Control data."""
         LOGGER.debug(data)
         processed = self._pipeline.apply_smoothing(data)
         delta = self._state.set_live_spectrum(processed)
         self._apply_state_change(delta, 'smoothing ctrl')
 
     def _on_capture_stop(self):
-        """Event that runs when capture ist stopped in refresh loop."""
-        self.action_set_refresh(self.refresh_type)  # Make sure the UI is consistent.
+        """Event that runs when capture is stopped in refresh loop."""
+        self.action_set_refresh(self.refresh_type)
 
     def _xlim(self):
-        """X axis limits on current graph (min, max)"""
+        """X axis limits on current graph (min, max)."""
         if self._graph is not None:
             return self._graph.xlim
         return None
 
     def _ylim(self):
-        """Y axis limits on current graph (min, max)"""
+        """Y axis limits on current graph (min, max)."""
         if self._graph is not None:
             return self._graph.ylim
         return None
@@ -923,7 +562,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._update_status(status)
 
     def action_show_live_capture(self):
-        """Show live capture"""
+        """Show live capture."""
         delta = self._state.show_live()
         if not delta.ok:
             self._update_status('No live capture (yet)')
@@ -954,67 +593,20 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
 
     def action_auto_capture_into_history(self, capture):
         """Automatically capture newly acquired spectra into history."""
-
         self._state.auto_capture = capture
-        if 'snap_button' in self._ui_elements:
-            self._ui_elements.snap_button.disabled = capture
-
-    def _history_natural_width(self) -> int:
-        """Return panel width needed to show full history entry names without truncation."""
-        hf = self._ui_elements.get('history_frame')
-        ht = self._ui_elements.get('history_table')
-        sb = self._ui_elements.get('history_scrollbar')
-        base = hf.winfo_reqwidth() if hf is not None else 0
-        if ht is None:
-            return base
-        sb_w = sb.winfo_reqwidth() if sb is not None else 0
-        return max(base, ht.natural_width() + sb_w + 4)
+        self._view.set_auto_capture_state(capture)
 
     def action_show_history_panel(self, show):
         """Show/hide history panel."""
-        if 'main_frame' not in self._ui_elements or 'history_frame' not in self._ui_elements:
-            LOGGER.debug("no main frame / history frame")
-            return
-
-        if show:
-            self._ui_elements.main_frame.set_collapsible(
-                self._ui_elements.history_frame,
-                max_size=self._history_natural_width,
-            )
-        else:
-            self._ui_elements.main_frame.set_collapsible(None)
+        self._view.show_history_panel(show)
 
     def action_show_capture_options_panel(self, show):
         """Show/hide capture options panel."""
-        if ('plot_and_opt_frame' not in self._ui_elements or
-            'capture_options_frame' not in self._ui_elements):
-            LOGGER.debug("no plot+opt frame / capture options frame")
-            return
-
-        if show:
-            self._ui_elements.plot_and_opt_frame.set_collapsible(
-                    self._ui_elements.capture_options_frame)
-            # Poor man's radio button
-            if 'graph_options_toggle_button' in self._ui_elements:
-                self._ui_elements.graph_options_toggle_button.set_state(False)
-        else:
-            self._ui_elements.plot_and_opt_frame.set_collapsible(None)
+        self._view.show_capture_options_panel(show)
 
     def action_show_graph_options_panel(self, show):
         """Show/hide graph options panel."""
-        if ('plot_and_opt_frame' not in self._ui_elements or
-            'graph_options_frame' not in self._ui_elements):
-            LOGGER.debug("no plot+opt frame / graph options frame")
-            return
-
-        if show:
-            self._ui_elements.plot_and_opt_frame.set_collapsible(
-                    self._ui_elements.graph_options_frame)
-            # Poor man's radio button
-            if 'capture_options_toggle_button' in self._ui_elements:
-                self._ui_elements.capture_options_toggle_button.set_state(False)
-        else:
-            self._ui_elements.plot_and_opt_frame.set_collapsible(None)
+        self._view.show_graph_options_panel(show)
 
     def close(self):
         """Public idempotent shutdown entry point."""
@@ -1036,7 +628,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         )
 
     def action_quit(self):
-        """Quit button action handler"""
+        """Quit button action handler."""
         dirty = self._state.dirty_count
         if self._settings.confirm_unsaved and dirty > 0:
             if not self._confirm_discard_dirty('Quit', 'quit', dirty):
@@ -1046,15 +638,13 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._update_status('Quitting...')
         self._on_close()
 
-    def action_set_refresh(self, value : RefreshType):
+    def action_set_refresh(self, value: RefreshType):
         """Set refresh to value."""
-        if 'refresh_toggle_button' in self._ui_elements:
-            self._ui_elements.refresh_toggle_button.set_state(
-                    value == RefreshType.CONTINUOUS)
+        self._view.set_refresh_state(value == RefreshType.CONTINUOUS)
         self._acquisition.set_refresh_type(value)
 
     def action_switch_graph_type(self, prev):
-        """Switch graph to previous/next type"""
+        """Switch graph to previous/next type."""
         LOGGER.debug("%s", prev)
 
         order = self.GRAPH_TYPE_ORDER
@@ -1068,28 +658,16 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             return  # no-op: can't move either way
 
         graph_type = order[next_idx]
-        if 'graph_type_dropdown' in self._ui_elements:
-            self._ui_elements.graph_type_dropdown.set_active(graph_type)
+        self._view.set_active_graph_type(graph_type)
         self.action_set_graph_type(graph_type)
 
-    def _on_graph_options_height_change(self, _height: int = 0):
-        """Update collapsible pane size when graph options height changes."""
-        paned = self._ui_elements.get('plot_and_opt_frame')
-        panel = self._ui_elements.get('graph_options_frame')
-        if paned is not None and panel is not None and hasattr(paned, 'update_collapsible_size'):
-            paned.update_collapsible_size(panel)
-
-    def action_set_graph_type(self, value : GraphType):
-        """Set graph type"""
+    def action_set_graph_type(self, value: GraphType):
+        """Set graph type."""
         LOGGER.debug("%s", value)
         if value == self._graph_type:
             return
 
         self._cancel_pending_motion()
-
-        xaz = None
-        if 'xaxis_zoom' in self._ui_elements:
-            xaz = self._ui_elements.xaxis_zoom
 
         # Clean up old
         if self._graph is not None:
@@ -1103,33 +681,31 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         graph_cls = graph_class_for_type(value)
         initial_opts = self._graph_options_store.options_for(value, graph_cls.OPTION_PANELS)
         self._graph = graph_cls(
-                canvas=self._ui_elements.plot_canvas,
-                spectrum=None,
-                additional_items=None,
-                options=initial_opts)
+            canvas=self._view.plot_area.plot_canvas,
+            spectrum=None,
+            additional_items=None,
+            options=initial_opts,
+        )
         if hasattr(self._graph, 'set_rainbow_source'):
             self._graph.set_rainbow_source(
                 self._settings.rainbow_mode, self._settings.rainbow_image_path
             )
-        if 'graph_options_inner_frame' in self._ui_elements:
-            self._graph_options = GraphOptionsPanel(
-                    parent=self._ui_elements.graph_options_inner_frame,
-                    specs=graph_cls.OPTION_PANELS,
-                    initial_options=initial_opts,
-                    on_change=self._on_graph_option_change,
-                    lim_fetchers=self._graph_lim_fetchers,
-                    on_height_change=self._on_graph_options_height_change)
-            self._on_graph_options_height_change()
+        self._graph_options = self._view.mount_graph_options(
+            specs=graph_cls.OPTION_PANELS,
+            initial_options=initial_opts,
+            on_change=self._on_graph_option_change,
+            lim_fetchers=self._graph_lim_fetchers,
+        )
         self._graph_type = value
-        if xaz is not None:
-            xaz.disabled = not self._graph.zoomable
+        self._view.set_zoom_disabled(not self._graph.zoomable)
 
         self._redraw_graph('type switch')
         self._update_window_title()
 
-    def action_visibility_change(self, uids : list[int],
-                                 mode : Literal['set', 'toggle', 'unset'] = 'toggle'):
-        """Change visible status for a list of uids, in given mode"""
+    def action_visibility_change(
+        self, uids: list[int], mode: Literal['set', 'toggle', 'unset'] = 'toggle'
+    ):
+        """Change visible status for a list of uids, in given mode."""
         LOGGER.debug("%s, %s", mode, uids)
         try:
             delta = self._state.set_visibility(uids, mode=mode)
@@ -1138,9 +714,10 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             return
         self._apply_state_change(delta, 'vis change')
 
-    def action_locked_change(self, uids : list[int],
-                             mode : Literal['set', 'toggle', 'unset'] = 'toggle'):
-        """Change locked status for a list of uids, in given mode"""
+    def action_locked_change(
+        self, uids: list[int], mode: Literal['set', 'toggle', 'unset'] = 'toggle'
+    ):
+        """Change locked status for a list of uids, in given mode."""
         LOGGER.debug("%s, %s", mode, uids)
         try:
             delta = self._state.set_locked(uids, mode=mode)
@@ -1149,8 +726,11 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             return
         self._apply_state_change(delta, 'lock change')
 
-    def action_reference_change(self, uids: list[int] | Literal['current'] | None,
-                                mode: Literal['set', 'toggle', 'unset'] = 'toggle'):
+    def action_reference_change(
+        self,
+        uids: list[int] | Literal['current'] | None,
+        mode: Literal['set', 'toggle', 'unset'] = 'toggle',
+    ):
         """Designate or clear the reference spectrum."""
         LOGGER.debug("%s, %s", mode, uids)
         try:
@@ -1172,8 +752,8 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             return
         self._apply_state_change(delta, 'reference change')
 
-    def action_save(self, uids : list[int] | Literal['current']):
-        """Save given uids as raw tobes json"""
+    def action_save(self, uids: list[int] | Literal['current']):
+        """Save given uids as raw tobes json."""
         uids = self._state.resolve_uids(uids, allow_current_live=True)
         LOGGER.debug("%s", uids)
         if not uids:
@@ -1188,25 +768,26 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._update_status(self._io.save_items(entries, on_saved=_on_saved))
 
     def action_plot_save(self):
-        """Save current plot as png"""
+        """Save current plot as png."""
         current_item = self._state.current
         if current_item is None:
             self._update_status('Nothing to save (yet).')
             return
-        if 'plot_canvas' not in self._ui_elements:
+        canvas = self._view.plot_area.plot_canvas
+        if canvas is None:
             LOGGER.debug('no canvas')
             return
 
         status = self._io.save_plot(
-            self._ui_elements.plot_canvas.figure,
+            canvas.figure,
             current_item,
             graph_type=self._graph_type,
         )
         if status is not None:
             self._update_status(status)
 
-    def action_rename(self, uids : list[int] | Literal['current']):
-        """Rename given uids"""
+    def action_rename(self, uids: list[int] | Literal['current']):
+        """Rename given uids."""
         uids = self._state.resolve_uids(uids, allow_current_live=True)
         if len(uids) != 1:
             self._update_status(f'Need exactly one item to rename, got {len(uids)}')
@@ -1217,15 +798,18 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         if item is None or item.spectrum is None:
             return
 
-        result = simpledialog.askstring("Plot name", "Plot name:",
-                                        parent=self._root,
-                                        initialvalue=item.spectrum.name)
+        result = simpledialog.askstring(
+            "Plot name",
+            "Plot name:",
+            parent=self._root,
+            initialvalue=item.spectrum.name,
+        )
         if result is not None:
             delta = self._state.rename(uid, result)
             self._apply_state_change(delta, 'name change')
 
-    def action_select(self, uids : list[int]):
-        """Select given uids"""
+    def action_select(self, uids: list[int]):
+        """Select given uids."""
         uids = self._state.resolve_uids(uids, allow_current_live=True)
         if len(uids) != 1:
             self._update_status(f'Need exactly one item to select, got {len(uids)}')
@@ -1240,8 +824,8 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             return
         self._apply_state_change(delta, 'select')
 
-    def action_delete(self, uids : list[int] | Literal['current', 'all']):
-        """Delete given uids"""
+    def action_delete(self, uids: list[int] | Literal['current', 'all']):
+        """Delete given uids."""
         dirty = self._state.dirty_count
         if uids == 'all' and self._settings.confirm_unsaved and dirty > 0:
             if not self._confirm_discard_dirty('Clear history', 'clear all spectra', dirty):
@@ -1254,10 +838,9 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._apply_state_change(delta, 'deletes')
 
 
-if __name__ == "__main__":
-    # pylint: disable=duplicate-code
+if __name__ == "__main__":  # pylint: disable=duplicate-code
     def main():
-        """Zee main(), like in C"""
+        """Zee main(), like in C."""
         matplotlib.use('TkAgg')
 
         configure_logging(LogLevel.DEBUG)
@@ -1265,16 +848,18 @@ if __name__ == "__main__":
 
         try:
             spectrometer = Spectrometer.create("oo:")
-        except Exception as ex: # pylint: disable=broad-exception-caught
+        except Exception as ex:  # pylint: disable=broad-exception-caught
             print("No spectrometer available", ex)
             sys.exit(1)
 
         root = tk.Tk()
-        PlotGUI(root,
-                spectrometer=spectrometer,
-                initial_data={},
-                graph_type=GraphType.LINE,
-                refresh_type=RefreshType.ONESHOT)
+        PlotGUI(
+            root,
+            spectrometer=spectrometer,
+            initial_data={},
+            graph_type=GraphType.LINE,
+            refresh_type=RefreshType.ONESHOT,
+        )
         root.mainloop()
 
     main()

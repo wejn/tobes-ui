@@ -386,7 +386,11 @@ def test_setup_capture_options_frame_does_not_overwrite_spectrometer_properties(
         refresh_type=RefreshType.NONE,
     )
 
-    frame = gui._setup_capture_options_frame(tk_root)
+    frame = gui._view.build_capture_options_frame(
+        tk_root,
+        gui._acquisition,
+        gui._make_view_config().capture_callbacks,
+    )
     sm = gui._acquisition.spectrometer
     assert not sm.set_many_calls
     assert sm.property_get('auto_min_exposure_time') is None
@@ -565,9 +569,13 @@ def test_initial_integration_config_and_setup_capture_options_capabilities(tk_ro
     cfg, disabled = tb_gui._acquisition.initial_integration_config()
     assert cfg == {'mode': 'manual', 'value': pytest.approx(0.5)}
     assert disabled is True
-    tb_frame = tb_gui._setup_capture_options_frame(tk_root)
-    assert 'capture_control' not in tb_gui._ui_elements
-    assert tb_gui._ui_elements.integration_control._exposure_limits == pytest.approx((0.1, 5000.0))
+    tb_frame = tb_gui._view.build_capture_options_frame(
+        tk_root, tb_gui._acquisition, tb_gui._make_view_config().capture_callbacks
+    )
+    assert tb_gui._view.capture.capture_control is None
+    assert tb_gui._view.capture.integration_control._exposure_limits == pytest.approx(
+        (0.1, 5000.0)
+    )
     tb_frame.destroy()
 
     # FakeSpectrometer-like: max_fps only (no dark/NL), Ocean-like exposure bounds
@@ -585,13 +593,15 @@ def test_initial_integration_config_and_setup_capture_options_capabilities(tk_ro
         },
     )
     fake_gui = make_headless_plot_gui(spectrometer=fake_sm, refresh_type=RefreshType.NONE)
-    fake_frame = fake_gui._setup_capture_options_frame(tk_root)
-    cap_ctrl = fake_gui._ui_elements.capture_control
+    fake_frame = fake_gui._view.build_capture_options_frame(
+        tk_root, fake_gui._acquisition, fake_gui._make_view_config().capture_callbacks
+    )
+    cap_ctrl = fake_gui._view.capture.capture_control
     assert cap_ctrl._cd_cbox is None
     assert cap_ctrl._nl_cbox is None
     assert cap_ctrl._max_fps_spinbox is not None
     assert cap_ctrl.controls_state == {'max_fps': pytest.approx(0.5)}
-    assert fake_gui._ui_elements.integration_control._exposure_limits == pytest.approx(
+    assert fake_gui._view.capture.integration_control._exposure_limits == pytest.approx(
         (1.0, 65000.0)
     )
     fake_frame.destroy()

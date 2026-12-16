@@ -24,6 +24,7 @@ from tobes_ui.graphs import (
     GraphTM3018,
     XYGraph,
 )
+from tobes_ui.plot_view import PlotAreaWidgets
 from tobes_ui.spectrometer import ExposureMode, ExposureStatus, Spectrum
 from tobes_ui.types import GraphType
 
@@ -303,9 +304,9 @@ def test_plot_gui_wires_motion_and_leave_callbacks(monkeypatch):
         def get_tk_widget(self):
             return self._widget
 
-    monkeypatch.setattr('tobes_ui.new_plot.FigureCanvasTkAgg', _FakeFigCanvas)
+    monkeypatch.setattr('tobes_ui.plot_view.FigureCanvasTkAgg', _FakeFigCanvas)
     stub_gui = make_headless_plot_gui()
-    stub_gui._setup_plot(object())
+    stub_gui._view.build_plot(object(), stub_gui._make_view_config().canvas_callbacks)
     assert 'motion_notify_event' in mpl_callbacks
     assert 'axes_leave_event' in mpl_callbacks
 
@@ -384,7 +385,7 @@ def test_plot_gui_graph_switch_cleans_cursor_and_reroutes_hover():
     gui = make_headless_plot_gui(
         graph=None,
         graph_type=None,
-        ui_elements={'plot_canvas': canvas},
+        plot_area=PlotAreaWidgets(plot_canvas=canvas),
     )
     spec = make_spectrum(
         {wl: 200.0 if wl == 550 else 50.0 for wl in range(400, 701, 10)},

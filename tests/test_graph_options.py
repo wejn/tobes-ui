@@ -14,6 +14,7 @@ from tobes_ui.graph_options import GraphOptionsPanel, GraphOptionsStore, OptionS
 from tobes_ui.graphs import (
     GraphCIE1931, GraphLine, GraphSpectrum, GraphTM3018, OptionApplyResult, XYGraph,
 )
+from tobes_ui.plot_view import PlotAreaWidgets
 from tobes_ui.spectrometer import ExposureMode, ExposureStatus, Spectrum
 from tobes_ui.types import GraphType
 
@@ -939,7 +940,7 @@ def test_plot_gui_option_change_zoom_sync():
     gui = make_headless_plot_gui(
         graph=graph,
         graph_type=GraphType.LINE,
-        ui_elements={'xaxis_zoom': xaz},
+        plot_area=PlotAreaWidgets(xaxis_zoom=xaz),
     )
 
     # 1. Y-axis change: does NOT touch xaxis_zoom and keeps zoomed X on axis

@@ -3,7 +3,6 @@
 import threading
 
 from tobes_ui.app_settings import AppSettings
-from tobes_ui.common import AttrDict
 from tobes_ui.common_gui import (
     AcquisitionCallbacks,
     AcquisitionRunner,
@@ -13,6 +12,14 @@ from tobes_ui.common_gui import (
 from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.new_plot import PlotGUI
 from tobes_ui.plot_state import PlotState
+from tobes_ui.plot_view import (
+    CaptureWidgets,
+    HistoryWidgets,
+    PlotAreaWidgets,
+    PlotView,
+    StatusBarWidgets,
+    ToolbarWidgets,
+)
 from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.types import GraphType, RefreshType
 
@@ -120,7 +127,7 @@ class HeadlessRoot:  # pylint: disable=too-many-instance-attributes
         self.destroy_calls += 1
 
 
-def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-access
+def make_headless_plot_gui(  # pylint: disable=too-many-arguments,too-many-locals,protected-access
     *,
     root=None,
     spectrometer=None,
@@ -133,14 +140,16 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-acce
     file_template: str | None = None,
     io: SpectrumIO | None = None,  # pylint: disable=invalid-name
     settings_store=None,
-    ui_elements: dict | None = None,
+    toolbar: ToolbarWidgets | None = None,
+    history: HistoryWidgets | None = None,
+    capture: CaptureWidgets | None = None,
+    plot_area: PlotAreaWidgets | None = None,
+    status_bar: StatusBarWidgets | None = None,
 ) -> PlotGUI:
-    """Create a headless ``PlotGUI`` without Tk widgets or background threads."""
+    """Create a headless ``PlotGUI`` backed by ``PlotView.headless`` without Tk widgets."""
     headless_root = HeadlessRoot() if root is None else root
     gui = object.__new__(PlotGUI)
     gui._root = headless_root
-    gui._ui_elements = AttrDict()
-    gui._last_window_title = PlotGUI.APP_TITLE
     gui._pipeline = SpectrumPipeline(raw_only=False)
     gui._acquisition = AcquisitionRunner(
         headless_root,
@@ -178,8 +187,14 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,protected-acce
     gui._io = SpectrumIO(file_template=file_template) if io is None else io
     gui._pending_motion_event = None
     gui._motion_after_id = None
-
-    if ui_elements:
-        gui._ui_elements.update(ui_elements)
+    gui._view = PlotView.headless(
+        headless_root,
+        toolbar=toolbar,
+        history=history,
+        capture=capture,
+        plot_area=plot_area,
+        status_bar=status_bar,
+        initial_title=PlotGUI.APP_TITLE,
+    )
 
     return gui

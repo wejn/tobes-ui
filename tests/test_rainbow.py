@@ -16,6 +16,7 @@ from tobes_ui.rainbow_source import (
     load_custom_rainbow_image,
     validate_custom_rainbow_image,
 )
+from tobes_ui.plot_view import PlotAreaWidgets
 from tobes_ui.types import GraphType
 
 from tests.gui_helpers import make_headless_plot_gui
@@ -111,7 +112,7 @@ def test_graph_spectrum_and_plot_gui_apply_rainbow_source_live(tmp_path):
     gui = make_headless_plot_gui(
         graph=None,
         graph_type=None,
-        ui_elements={'plot_canvas': canvas},
+        plot_area=PlotAreaWidgets(plot_canvas=canvas),
     )
     gui._state.add_loaded(None, spec, dirty=False)
 

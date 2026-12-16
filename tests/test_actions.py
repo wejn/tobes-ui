@@ -694,8 +694,8 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
         def grid(self, **_kw):
             pass
 
-    monkeypatch.setattr('tobes_ui.new_plot.tk.Frame', _FrameStub)
-    monkeypatch.setattr('tobes_ui.new_plot.Separator', _SeparatorStub)
+    monkeypatch.setattr('tobes_ui.plot_view.tk.Frame', _FrameStub)
+    monkeypatch.setattr('tobes_ui.plot_view.Separator', _SeparatorStub)
     monkeypatch.setattr(Button, 'grid', lambda *_a, **_kw: None)
     monkeypatch.setattr(ToggleButton, 'grid', lambda *_a, **_kw: None)
     monkeypatch.setattr(GraphTypeDropdown, 'grid', lambda *_a, **_kw: None)
@@ -721,19 +721,21 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
         lambda relative=None, absolute=None: events.append(('move', relative, absolute)),
     )
 
-    gui._setup_icon_frame(parent=gui._root)
-    gui._create_button_groups(
+    gui._view.build_icon_frame(
+        _FrameStub(gui._root), gui._toolbar_action_groups(), gui.action_switch_graph_type
+    )
+    hist_created = gui._view.create_button_groups(
         _FrameStub(gui._root), gui._history_action_groups(), stretch_sep_last=False
     )
 
     tooltip_by_widget = dict(tooltips)
-    assert tooltip_by_widget[gui._ui_elements.refresh_toggle_button] == (
+    assert tooltip_by_widget[gui._view.toolbar.refresh_toggle_button] == (
         'Keep refreshing data\n(key: Ctrl+R)'
     )
-    assert tooltip_by_widget[gui._ui_elements.power_button] == (
+    assert tooltip_by_widget[gui._view.toolbar.buttons['power_button']] == (
         'Quit application\n(keys: Ctrl+Esc, Ctrl+Q)'
     )
-    assert tooltip_by_widget[gui._ui_elements.history_back_button] == (
+    assert tooltip_by_widget[hist_created['history_back_button']] == (
         'Go back in history\n(keys: Alt+Left (←), Ctrl+PgUp)'
     )
 
@@ -784,8 +786,8 @@ def test_setup_icon_frame_replay_mode_omits_double_separator(monkeypatch):
         def grid(self, **kw):
             gridded.append(('sep', kw.get('column')))
 
-    monkeypatch.setattr('tobes_ui.new_plot.tk.Frame', _FrameStub)
-    monkeypatch.setattr('tobes_ui.new_plot.Separator', _SeparatorStub)
+    monkeypatch.setattr('tobes_ui.plot_view.tk.Frame', _FrameStub)
+    monkeypatch.setattr('tobes_ui.plot_view.Separator', _SeparatorStub)
     monkeypatch.setattr(Button, 'grid', lambda _s, **kw: gridded.append(('button', kw['column'])))
     monkeypatch.setattr(
         ToggleButton, 'grid', lambda _s, **kw: gridded.append(('toggle', kw['column']))
@@ -795,7 +797,9 @@ def test_setup_icon_frame_replay_mode_omits_double_separator(monkeypatch):
     )
 
     gui = _make_action_probe_gui(refresh_type=RefreshType.DISABLED)
-    gui._setup_icon_frame(parent=gui._root)
+    gui._view.build_icon_frame(
+        _FrameStub(gui._root), gui._toolbar_action_groups(), gui.action_switch_graph_type
+    )
 
     assert gridded == [
         ('button', 0),
@@ -845,14 +849,14 @@ def test_create_button_groups_skips_empty_groups_at_all_positions(monkeypatch):
             def grid(self, **kw):
                 gridded.append((self._name, kw['column']))
 
-        monkeypatch.setattr('tobes_ui.new_plot.tk.Frame', _FrameStub)
-        monkeypatch.setattr('tobes_ui.new_plot.Separator', _SeparatorStub)
+        monkeypatch.setattr('tobes_ui.plot_view.tk.Frame', _FrameStub)
+        monkeypatch.setattr('tobes_ui.plot_view.Separator', _SeparatorStub)
 
         def _make_tool(name):
             return (name, lambda _parent, n=name: _ItemStub(n))
 
         tool_groups = [[_make_tool(name) for name in group] for group in groups]
-        gui._create_button_groups(
+        gui._view.create_button_groups(
             _FrameStub(), tool_groups, stretch_sep_last=stretch_sep_last
         )
         return gridded, stretch_cols

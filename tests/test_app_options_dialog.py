@@ -1,7 +1,6 @@
 """Tests for AppOptionsDialog and PlotGUI application-settings persistence."""
 
 import tkinter as tk
-from types import SimpleNamespace
 
 import pytest
 
@@ -14,6 +13,7 @@ from tobes_ui.app_settings import (
     MIN_EXPORT_DPI,
 )
 from tobes_ui.new_plot import PlotGUI
+from tobes_ui.plot_view import HistoryWidgets, PlotAreaWidgets, ToolbarWidgets
 from tobes_ui.types import GraphType, RefreshType
 
 from tests.gui_helpers import HeadlessRoot, make_headless_plot_gui
@@ -212,12 +212,9 @@ def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, 
         history_size=5,
         file_template='{name}',
         settings_store=store,
-        ui_elements={
-            'plot_canvas': canvas,
-            'history_table': ht,
-            'auto_capture_button': auto_btn,
-            'snap_button': snap_btn,
-        },
+        toolbar=ToolbarWidgets(auto_capture_button=auto_btn, snap_button=snap_btn),
+        history=HistoryWidgets(table=ht),
+        plot_area=PlotAreaWidgets(plot_canvas=canvas),
     )
     gui.action_set_graph_type(GraphType.LINE)
     for idx in range(4):
@@ -285,6 +282,7 @@ def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, t
     class _DummyGraph:
         OPTION_PANELS = ()
         ZOOMABLE = False
+        zoomable = False
 
         def __init__(self, **_kw):
             pass
@@ -298,20 +296,19 @@ def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, t
         def destroy(self):
             pass
 
-    def _fake_setup_ui(self):
-        self._ui_elements.plot_canvas = SimpleNamespace()
+    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
 
-    monkeypatch.setattr(PlotGUI, '_pre_setup_ui', lambda _self: None)
-    monkeypatch.setattr(PlotGUI, '_setup_ui', _fake_setup_ui)
     monkeypatch.setattr('tobes_ui.new_plot.graph_class_for_type', lambda _t: _DummyGraph)
 
+    root = HeadlessRoot()
     # Without explicit CLI overrides, PlotGUI uses persisted AppSettings
     gui = PlotGUI(
-        HeadlessRoot(),
+        root,
         spectrometer=None,
         refresh_type=RefreshType.DISABLED,
         graph_type=GraphType.LINE,
         settings_store=store,
+        view=PlotView.headless(root),
     )
     try:
         assert gui._state.history_size == 12
@@ -323,14 +320,16 @@ def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, t
         gui._on_close()
 
     # Explicit CLI arguments override persisted history_size and file_template
+    root_override = HeadlessRoot()
     gui_override = PlotGUI(
-        HeadlessRoot(),
+        root_override,
         spectrometer=None,
         refresh_type=RefreshType.DISABLED,
         graph_type=GraphType.LINE,
         file_template='cli-{name}',
         history_size=33,
         settings_store=store,
+        view=PlotView.headless(root_override),
     )
     try:
         assert gui_override._state.history_size == 33

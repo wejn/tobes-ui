@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tobes_ui.captured_spectrum import CapturedSpectrum, LiveCapturedSpectrum
+from tobes_ui.plot_view import PlotAreaWidgets, StatusBarWidgets
 from tobes_ui.spectrometer import ExposureMode, ExposureStatus, Spectrum
 from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.types import GraphType
@@ -348,10 +349,8 @@ def test_spectrum_io_coordinator_and_plot_gui_delegation(tmp_path: Path):
                 out_png if kw['defaultextension'] == '.png' else out_json
             ),
         ),
-        ui_elements={
-            'status_label': _StatusLabel(),
-            'plot_canvas': SimpleNamespace(figure=fig),
-        },
+        plot_area=PlotAreaWidgets(plot_canvas=SimpleNamespace(figure=fig)),
+        status_bar=StatusBarWidgets(status_label=_StatusLabel()),
     )
 
     gui.action_save('current')

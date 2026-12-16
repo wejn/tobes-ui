@@ -15,6 +15,12 @@ from tobes_ui.graphs import (
     XYGraph,
 )
 from tobes_ui.history_treeview import HistoryTreeview
+from tobes_ui.plot_view import (
+    HistoryWidgets,
+    PlotAreaWidgets,
+    StatusBarWidgets,
+    ToolbarWidgets,
+)
 from tobes_ui.types import GraphType
 
 from tests.gui_helpers import make_headless_plot_gui
@@ -37,7 +43,7 @@ def _make_option_gui(graph, *, graph_type=GraphType.LINE, showing_all=False):
     gui = make_headless_plot_gui(
         graph=graph,
         graph_type=graph_type,
-        ui_elements={'xaxis_zoom': xaz},
+        plot_area=PlotAreaWidgets(xaxis_zoom=xaz),
     )
     return gui, xaz
 
@@ -200,16 +206,17 @@ def _make_history_gui(*, graph_options=None, showing_all=True, history_size=10):
         graph=graph,
         graph_type=GraphType.LINE,
         history_size=history_size,
-        ui_elements={
-            'history_table': ht,
-            'xaxis_zoom': xaz,
-            'status_label': _LabelStub(),
-            'history_label': _LabelStub(),
-            'acquisition_label': _LabelStub(),
-            'integration_label': _LabelStub(),
-            'last_spectrum_button': _ButtonStub(disabled=True),
-            'snap_button': _ButtonStub(disabled=True),
-        },
+        toolbar=ToolbarWidgets(snap_button=_ButtonStub(disabled=True)),
+        history=HistoryWidgets(
+            table=ht, last_spectrum_button=_ButtonStub(disabled=True)
+        ),
+        plot_area=PlotAreaWidgets(xaxis_zoom=xaz),
+        status_bar=StatusBarWidgets(
+            status_label=_LabelStub(),
+            history_label=_LabelStub(),
+            acquisition_label=_LabelStub(),
+            integration_label=_LabelStub(),
+        ),
     )
     return gui, canvas, graph, ht, xaz
 
@@ -239,8 +246,8 @@ def test_add_more_saved_files_redraws_graph_from_empty_history(monkeypatch):
     assert list(graph._line.get_xdata()) == [400, 550, 700]
     assert canvas.draw_idle_calls == 1
     assert xaz.calls == [((400, 700), True)]
-    assert gui._ui_elements.history_label.text == 'hist 1/1'
-    assert gui._ui_elements.status_label.text == 'File load: success=1, invalid=0'
+    assert gui._view.status_bar.history_label.text == 'hist 1/1'
+    assert gui._view.status_bar.status_label.text == 'File load: success=1, invalid=0'
 
 
 def test_add_more_saved_files_multiple_redraws_once_and_updates_global_bounds(monkeypatch):
@@ -281,8 +288,8 @@ def test_add_more_saved_files_multiple_redraws_once_and_updates_global_bounds(mo
     assert graph.ylim == pytest.approx((0.0, 500.0 * XYGraph.Y_MARGIN))
     assert canvas.draw_idle_calls == 1
     assert xaz.calls == [((380, 780), False)]
-    assert gui._ui_elements.history_label.text == 'hist 3/3'
-    assert gui._ui_elements.status_label.text == 'File load: success=2, invalid=0'
+    assert gui._view.status_bar.history_label.text == 'hist 3/3'
+    assert gui._view.status_bar.status_label.text == 'File load: success=2, invalid=0'
 
 
 def test_add_more_saved_files_while_viewing_live_switches_and_keeps_live_visible(monkeypatch):
@@ -313,7 +320,7 @@ def test_add_more_saved_files_while_viewing_live_switches_and_keeps_live_visible
     assert ht.select_calls == [gui._state.history[0]]
     assert graph._last_data == (saved_spec, [gui._state.live_item])
     assert canvas.draw_idle_calls == 1
-    assert gui._ui_elements.history_label.text == 'hist 1/1+L'
+    assert gui._view.status_bar.history_label.text == 'hist 1/1+L'
 
 
 def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
@@ -325,7 +332,7 @@ def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
     canvas.draw_idle_calls = 0
     ht.select_calls.clear()
     xaz.calls.clear()
-    gui._ui_elements.status_label.text = 'Ready.'
+    gui._view.status_bar.status_label.text = 'Ready.'
 
     # 1. Cancelled dialog: complete no-op
     monkeypatch.setattr('tobes_ui.spectrum_io.filedialog.askopenfilenames', lambda **_kw: ())
@@ -335,7 +342,7 @@ def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
     assert canvas.draw_idle_calls == 0
     assert not ht.select_calls
     assert not xaz.calls
-    assert gui._ui_elements.status_label.text == 'Ready.'
+    assert gui._view.status_bar.status_label.text == 'Ready.'
 
     # 2. All selected files fail to parse: no redraw, current item preserved
     def _always_fail(_path):
@@ -353,7 +360,7 @@ def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
     assert canvas.draw_idle_calls == 0
     assert not ht.select_calls
     assert not xaz.calls
-    assert gui._ui_elements.status_label.text == 'File load: success=0, invalid=2'
+    assert gui._view.status_bar.status_label.text == 'File load: success=0, invalid=2'
 
     # 3. Mixed valid and invalid files: skips invalid, selects last valid, redraws once
     good1 = make_spectrum({410: 50.0, 690: 150.0}, name='good1')
@@ -378,7 +385,7 @@ def test_add_more_saved_files_invalid_and_cancelled_do_not_redraw(monkeypatch):
     assert graph._last_data == (good2, [gui._state.history[0], gui._state.history[1]])
     assert canvas.draw_idle_calls == 1
     assert ht.select_calls == [gui._state.history[2]]
-    assert gui._ui_elements.status_label.text == 'File load: success=2, invalid=1'
+    assert gui._view.status_bar.status_label.text == 'File load: success=2, invalid=1'
 
 
 def test_add_more_saved_files_stays_consistent_when_evicting_active_entry(monkeypatch):
@@ -409,7 +416,7 @@ def test_add_more_saved_files_stays_consistent_when_evicting_active_entry(monkey
     assert ht.selected is gui._state.history[0]
     assert graph._last_data == (new_spec, [])
     assert canvas.draw_idle_calls == 1
-    assert gui._ui_elements.history_label.text == 'hist 1/1'
+    assert gui._view.status_bar.history_label.text == 'hist 1/1'
 
 
 def test_action_locked_change_evicting_active_entry_redraws_once():
@@ -434,7 +441,7 @@ def test_action_locked_change_evicting_active_entry_redraws_once():
     assert ht.select_calls == [h2]
     assert graph._last_data == (s2, [])
     assert canvas.draw_idle_calls == 1
-    assert gui._ui_elements.history_label.text == 'hist 1/1'
+    assert gui._view.status_bar.history_label.text == 'hist 1/1'
 
 
 def test_actions_use_item_uid_and_handle_live_capture_and_snapshot(monkeypatch):
@@ -444,7 +451,7 @@ def test_actions_use_item_uid_and_handle_live_capture_and_snapshot(monkeypatch):
 
     # Live acquisition with auto_capture=True registers live row at index 0 + adds history entry
     gui._process_spectrum(s1, usable=True)
-    assert gui._ui_elements.last_spectrum_button.disabled is False
+    assert gui._view.history.last_spectrum_button.disabled is False
     assert ht.items[0] is gui._state.live_item
     assert len(gui._state.history) == 1
     h1 = gui._state.history[0]
@@ -452,7 +459,7 @@ def test_actions_use_item_uid_and_handle_live_capture_and_snapshot(monkeypatch):
 
     # Turn auto_capture off, acquire s2 -> live becomes current; snapshot adds h2
     gui.action_auto_capture_into_history(False)
-    assert gui._ui_elements.snap_button.disabled is False
+    assert gui._view.toolbar.snap_button.disabled is False
     gui._process_spectrum(s2, usable=True)
     assert gui._state.is_live_current is True
     assert gui._state.live_item.dirty is True
@@ -567,7 +574,8 @@ def test_saving_subsequent_live_capture_prompts_instead_of_overwriting(tmp_path)
         graph_type=GraphType.LINE,
         auto_capture=False,
         io=SpectrumIO(file_template=str(tmp_path / '{name}'), ask_save_path=_ask_save),
-        ui_elements={'status_label': _LabelStub(), 'history_table': _HistoryTableStub()},
+        history=HistoryWidgets(table=_HistoryTableStub()),
+        status_bar=StatusBarWidgets(status_label=_LabelStub()),
     )
 
     cap1 = make_spectrum({450: 100.0, 550: 200.0}, name=None)
@@ -646,13 +654,13 @@ def test_plot_gui_action_reference_change_with_overlay():
         graph=overlay,
         graph_type=GraphType.OVERLAY,
         history_size=5,
-        ui_elements={
-            'history_table': ht,
-            'status_label': _LabelStub(),
-            'history_label': _LabelStub(),
-            'acquisition_label': _LabelStub(),
-            'integration_label': _LabelStub(),
-        },
+        history=HistoryWidgets(table=ht),
+        status_bar=StatusBarWidgets(
+            status_label=_LabelStub(),
+            history_label=_LabelStub(),
+            acquisition_label=_LabelStub(),
+            integration_label=_LabelStub(),
+        ),
     )
 
     s1 = make_spectrum({wl: 100.0 for wl in range(380, 781, 20)}, name='s1')
@@ -668,9 +676,9 @@ def test_plot_gui_action_reference_change_with_overlay():
 
     # Multi-UID, empty live, and invalid mode edge cases
     gui.action_reference_change([h1.uid, h2.uid], mode='toggle')
-    assert gui._ui_elements.status_label.text == 'Need exactly one item for reference, got 2'
+    assert gui._view.status_bar.status_label.text == 'Need exactly one item for reference, got 2'
     gui.action_reference_change([gui._state.live_item.uid], mode='set')
-    assert gui._ui_elements.status_label.text == 'No valid spectrum for reference.'
+    assert gui._view.status_bar.status_label.text == 'No valid spectrum for reference.'
     gui.action_reference_change([h1.uid], mode='bogus')  # type: ignore[arg-type]
     assert gui._state.reference is None
 
@@ -703,7 +711,8 @@ def test_plot_gui_redraw_passes_live_and_history_reference_to_locus():
         graph_type=GraphType.CIE1931,
         history_size=5,
         auto_capture=False,
-        ui_elements={'history_table': _HistoryTableStub(), 'status_label': _LabelStub()},
+        history=HistoryWidgets(table=_HistoryTableStub()),
+        status_bar=StatusBarWidgets(status_label=_LabelStub()),
     )
     gui._apply_state_change(
         gui._state.add_loaded_many([
@@ -756,7 +765,8 @@ def test_history_treeview_dirty_heading_click_and_save_abort_on_cancel(tmp_path)
         history_size=5,
         auto_capture=False,
         io=SpectrumIO(file_template=str(tmp_path / '{name}'), ask_save_path=_ask_save),
-        ui_elements={'history_table': ht_stub, 'status_label': status_label},
+        history=HistoryWidgets(table=ht_stub),
+        status_bar=StatusBarWidgets(status_label=status_label),
     )
     for idx in range(1, 4):
         spec = make_spectrum({450: 100.0 * idx, 550: 200.0 * idx}, name=f's{idx}')
@@ -804,11 +814,11 @@ def test_update_bottom_labels_handles_none_and_zero_spectrum_time():
         graph=None,
         graph_type=GraphType.LINE,
         history_size=5,
-        ui_elements={
-            'history_label': history_label,
-            'acquisition_label': acquisition_label,
-            'integration_label': integration_label,
-        },
+        status_bar=StatusBarWidgets(
+            history_label=history_label,
+            acquisition_label=acquisition_label,
+            integration_label=integration_label,
+        ),
     )
 
     gui._update_bottom_labels()
@@ -851,7 +861,7 @@ def test_action_switch_graph_type_uses_explicit_ordered_enum_cycling(monkeypatch
     gui = make_headless_plot_gui(
         graph=None,
         graph_type=GraphType.LINE,
-        ui_elements={'graph_type_dropdown': _DropdownStub()},
+        toolbar=ToolbarWidgets(graph_type_dropdown=_DropdownStub()),
     )
 
     def _fake_set_graph_type(gt):
@@ -931,7 +941,8 @@ def test_plot_gui_dynamic_window_title_updates_across_spectrum_rename_and_graph_
         graph_type=GraphType.LINE,
         history_size=5,
         auto_capture=False,
-        ui_elements={'plot_canvas': canvas, 'history_table': ht_stub},
+        history=HistoryWidgets(table=ht_stub),
+        plot_area=PlotAreaWidgets(plot_canvas=canvas),
     )
 
     # Empty state: omits graph name, keeps <graph type> :: tobes-ui
@@ -1031,7 +1042,8 @@ def test_confirm_unsaved_guards_clear_all_and_quit_when_enabled(monkeypatch):
         graph=None,
         graph_type=GraphType.LINE,
         confirm_unsaved=True,
-        ui_elements={'status_label': status_label, 'history_table': _HistoryTableStub()},
+        history=HistoryWidgets(table=_HistoryTableStub()),
+        status_bar=StatusBarWidgets(status_label=status_label),
     )
     wm_close = gui._root.protocols['WM_DELETE_WINDOW']
     assert wm_close.__self__ is gui
@@ -1083,7 +1095,8 @@ def test_confirm_unsaved_guards_clear_all_and_quit_when_enabled(monkeypatch):
         graph=None,
         graph_type=GraphType.LINE,
         confirm_unsaved=True,
-        ui_elements={'status_label': _LabelStub(), 'history_table': _HistoryTableStub()},
+        history=HistoryWidgets(table=_HistoryTableStub()),
+        status_bar=StatusBarWidgets(status_label=_LabelStub()),
     )
     gui2.apply_app_settings(AppSettings(confirm_unsaved=False))
     gui2._state.add_loaded(None, make_spectrum({500: 50.0}, name='d3'), dirty=True)

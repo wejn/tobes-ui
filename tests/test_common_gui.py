@@ -224,9 +224,11 @@ def test_subclass_state_initialized_before_setup_ui_and_worker_start():
 
 
 def test_plot_gui_initializes_state_before_ui_and_handles_disabled_with_spectrometer(monkeypatch):
+    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
+
     root = _FakeRoot()
     sm = _FakeSpectrometer()
-    observed_in_setup = {}
+    observed_in_build = {}
 
     class _DummyGraph:
         OPTION_PANELS = ()
@@ -246,21 +248,23 @@ def test_plot_gui_initializes_state_before_ui_and_handles_disabled_with_spectrom
         def destroy(self):
             pass
 
-    def fake_pre_setup(self):
-        observed_in_setup['pre_has_state'] = hasattr(self, '_state')
-        observed_in_setup['pre_has_store'] = hasattr(self, '_graph_options_store')
-        observed_in_setup['pre_file_template'] = self._file_template
-        observed_in_setup['pre_refresh_type'] = self.refresh_type
-        observed_in_setup['pre_worker'] = self._acquisition.worker_thread
+    def fake_build(self, _config):
+        observed_in_build['has_state'] = hasattr(gui_holder['self'], '_state')
+        observed_in_build['has_store'] = hasattr(gui_holder['self'], '_graph_options_store')
+        observed_in_build['file_template'] = gui_holder['self']._file_template
+        observed_in_build['refresh_type'] = gui_holder['self'].refresh_type
+        observed_in_build['worker'] = gui_holder['self']._acquisition.worker_thread
+        self.plot_area.plot_canvas = SimpleNamespace()
 
-    def fake_setup_ui(self):
-        observed_in_setup['setup_has_state'] = hasattr(self, '_state')
-        observed_in_setup['setup_refresh_type'] = self.refresh_type
-        observed_in_setup['setup_worker'] = self._acquisition.worker_thread
-        self._ui_elements.plot_canvas = SimpleNamespace()
+    gui_holder = {}
+    orig_init = PlotGUI.__init__
 
-    monkeypatch.setattr(PlotGUI, '_pre_setup_ui', fake_pre_setup)
-    monkeypatch.setattr(PlotGUI, '_setup_ui', fake_setup_ui)
+    def wrapped_init(self, *args, **kwargs):
+        gui_holder['self'] = self
+        orig_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(PlotView, 'build', fake_build)
+    monkeypatch.setattr(PlotGUI, '__init__', wrapped_init)
     monkeypatch.setattr('tobes_ui.new_plot.graph_class_for_type', lambda _t: _DummyGraph)
 
     gui = PlotGUI(
@@ -272,18 +276,16 @@ def test_plot_gui_initializes_state_before_ui_and_handles_disabled_with_spectrom
         file_template='tpl-{name}',
     )
     try:
-        assert observed_in_setup == {
-            'pre_has_state': True,
-            'pre_has_store': True,
-            'pre_file_template': 'tpl-{name}',
-            'pre_refresh_type': RefreshType.DISABLED,
-            'pre_worker': None,
-            'setup_has_state': True,
-            'setup_refresh_type': RefreshType.DISABLED,
-            'setup_worker': None,
+        assert observed_in_build == {
+            'has_state': True,
+            'has_store': True,
+            'file_template': 'tpl-{name}',
+            'refresh_type': RefreshType.DISABLED,
+            'worker': None,
         }
         assert gui.refresh_type == RefreshType.DISABLED
         assert not hasattr(gui, '_spectrum')
+        assert not hasattr(gui, '_ui_elements')
         # Disabled capture with a spectrometer must not spin up a worker thread
         assert gui._acquisition.worker_thread is None
         assert len(root.after_calls) == 1
@@ -309,32 +311,36 @@ def test_plot_gui_disabled_with_spectrometer_creates_no_capture_ui(monkeypatch):
         def grid_rowconfigure(self, *_a, **_kw):
             pass
 
-    monkeypatch.setattr('tobes_ui.new_plot.tk.Frame', _WidgetStub)
-    monkeypatch.setattr('tobes_ui.new_plot.ttk.Label', _WidgetStub)
-    monkeypatch.setattr('tobes_ui.new_plot.Separator', _WidgetStub)
+    monkeypatch.setattr('tobes_ui.plot_view.tk.Frame', _WidgetStub)
+    monkeypatch.setattr('tobes_ui.plot_view.ttk.Label', _WidgetStub)
+    monkeypatch.setattr('tobes_ui.plot_view.Separator', _WidgetStub)
 
     gui = make_headless_plot_gui(
         spectrometer=_FakeSpectrometer(),
         refresh_type=RefreshType.DISABLED,
     )
 
-    # _setup_capture_options_frame must not create capture/integration controls
-    gui._setup_capture_options_frame(parent=None)
-    assert 'integration_control' not in gui._ui_elements
-    assert 'capture_control' not in gui._ui_elements
+    # build_capture_options_frame must not create capture/integration controls
+    gui._view.build_capture_options_frame(
+        None, gui._acquisition, gui._make_view_config().capture_callbacks
+    )
+    assert gui._view.capture.integration_control is None
+    assert gui._view.capture.capture_control is None
     assert any(
         kwargs.get('text') == 'Capture disabled, no options.'
         for _cls, kwargs in created_widgets
     )
 
-    # _setup_icon_frame must not include capture_group or history capture buttons
+    # build_icon_frame must not include capture_group or history capture buttons
     recorded_groups = []
     monkeypatch.setattr(
-        gui,
-        '_create_button_groups',
-        lambda _frame, groups, **_kw: recorded_groups.extend(groups),
+        gui._view,
+        'create_button_groups',
+        lambda _frame, groups, **_kw: (recorded_groups.extend(groups), {})[1],
     )
-    gui._setup_icon_frame(parent=None)
+    gui._view.build_icon_frame(
+        None, gui._toolbar_action_groups(), gui.action_switch_graph_type
+    )
     flat_names = [
         item[0] if isinstance(item, tuple) else item.name
         for group in recorded_groups
@@ -374,10 +380,10 @@ def test_plot_gui_pre_setup_ui_configures_flat_ttk_styles(monkeypatch):
 
     monkeypatch.setattr('tobes_ui.common_gui.tkfont.nametofont', lambda _n: _FontStub())
     monkeypatch.setattr('tobes_ui.common_gui.ttk.Style', _StyleStub)
-    monkeypatch.setattr('tobes_ui.new_plot.ttk.Style', _StyleStub)
+    monkeypatch.setattr('tobes_ui.plot_view.ttk.Style', _StyleStub)
 
     gui = make_headless_plot_gui()
-    gui._pre_setup_ui()
+    gui._view.configure_styles()
 
     style_names = [name for name, _kw in configured]
     assert 'Treeview' in style_names

@@ -18,6 +18,7 @@ from tobes_ui.reference_overlays import (
     blackbody_curve,
     photosensitivity_curve,
 )
+from tobes_ui.plot_view import PlotAreaWidgets
 from tobes_ui.types import GraphType
 
 from tests.gui_helpers import make_headless_plot_gui
@@ -108,7 +109,7 @@ def test_xy_graph_overlays_default_empty_toggle_and_preserve_limits_and_zoom():
         gui = make_headless_plot_gui(
             graph=graph,
             graph_type=GraphType.LINE,
-            ui_elements={'xaxis_zoom': xaz},
+            plot_area=PlotAreaWidgets(xaxis_zoom=xaz),
         )
         all_on = {
             'spectrum_bands': True,

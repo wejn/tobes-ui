@@ -511,9 +511,9 @@ def test_plot_gui_history_sash_is_movable_up_to_half_width():
     gui = PlotGUI(root, None, refresh_type=RefreshType.DISABLED)
     try:
         root.update()
-        main_frame = gui._ui_elements.main_frame
-        history_frame = gui._ui_elements.history_frame
-        plot_and_opt = gui._ui_elements.plot_and_opt_frame
+        main_frame = gui._view.plot_area.main_frame
+        history_frame = gui._view.history.frame
+        plot_and_opt = gui._view.plot_area.plot_and_opt_frame
 
         # Capture/graph options frame stays non-movable without sash controls
         assert isinstance(plot_and_opt, CollapsibleFrame)
@@ -560,9 +560,9 @@ def test_plot_gui_history_sash_caps_at_natural_width_when_under_half():
     gui = PlotGUI(root, None, refresh_type=RefreshType.DISABLED)
     try:
         root.update()
-        main_frame = gui._ui_elements.main_frame
-        history_frame = gui._ui_elements.history_frame
-        history_table = gui._ui_elements.history_table
+        main_frame = gui._view.plot_area.main_frame
+        history_frame = gui._view.history.frame
+        history_table = gui._view.history.table
 
         # Empty/short history keeps initial width compact and doesn't expand past natural width
         gui.action_show_history_panel(True)
@@ -577,7 +577,7 @@ def test_plot_gui_history_sash_caps_at_natural_width_when_under_half():
         gui._apply_state_change(med_delta, 'load')
         root.update()
 
-        natural_target = gui._history_natural_width()
+        natural_target = gui._view.history_natural_width()
         assert req_w + 20 < natural_target < total_w // 2 - 20
         # Adding the item must NOT expand history automatically
         assert history_frame.winfo_width() == req_w
