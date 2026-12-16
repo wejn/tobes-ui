@@ -2,15 +2,63 @@
 
 # pylint: disable=too-many-ancestors
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import wraps
 from typing import Literal
 
+import tkinter as tk
 from tkinter import font as tkfont, ttk
 
 from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.logger import LOGGER
+from tobes_ui.tooltip import DynamicToolTip
+
+_HISTORY_LEGEND = "Columns: V=Visible  L=Locked  D=Dirty  R=Reference"
+_HISTORY_SHORTCUTS = (
+    "Keys: Enter=Select  V=Vis  L=Lock  R=Ref  D=Save  "
+    "N=Rename  Del=Remove  Ctrl+A=Select all  Ctrl+O=Load"
+)
+
+_HEADING_TOOLTIPS = {
+    'visible': (
+        "V (Visible): · shown in overlays, ✗ hidden\n"
+        "Heading click: Left=show all, Middle=toggle all, Right=hide all"
+    ),
+    'locked': (
+        "L (Locked): ✓ kept on eviction, · evictable\n"
+        "Heading click: Left=lock all, Middle=toggle all, Right=unlock all"
+    ),
+    'dirty': (
+        "D (Dirty): ! unsaved changes, · saved\n"
+        "Heading click: save all dirty spectra"
+    ),
+    'reference': (
+        "R (Reference): R active reference, · regular\n"
+        "Heading click: Right-click=clear reference"
+    ),
+    'name': "Name: spectrum title (bold=current, green=live, gray=hidden)",
+}
+
+_CELL_COL_HINTS = {
+    'visible': "Double-click V: toggle overlay visibility",
+    'locked': "Double-click L: toggle lock (protects from history eviction)",
+    'dirty': "Double-click D: save spectrum as JSON",
+    'reference': "Double-click R: set/clear reference spectrum",
+    'name': "Double-click Name: select as active spectrum",
+}
+
+
+def _resolve_font(font_spec: str, fallback: tkfont.Font) -> tkfont.Font:
+    if not font_spec:
+        return fallback
+    try:
+        return tkfont.nametofont(font_spec)
+    except tk.TclError:
+        try:
+            return tkfont.Font(font=font_spec)
+        except tk.TclError:
+            return fallback
 
 
 @dataclass(frozen=True)
@@ -21,6 +69,22 @@ class HistoryColumn:
     width: int
     stretch: bool
     reader: Callable[[CapturedSpectrum], str]
+    sample_values: tuple[str, ...] = ()
+
+
+def _compute_column_width(
+    config: HistoryColumn, measure_fonts: Sequence[tkfont.Font]
+) -> tuple[int, int]:
+    """Return ``(width, minwidth)`` measured against actual Treeview/Heading fonts."""
+    if config.stretch:
+        heading_w = max(font.measure(config.text) for font in measure_fonts)
+        min_w = max(60, heading_w + 8)
+        return (max(config.width, min_w), min_w)
+
+    samples = (config.text, *config.sample_values)
+    text_w = max((font.measure(sample) for font in measure_fonts for sample in samples), default=0)
+    tight_w = max(16, text_w + 8)
+    return (tight_w, tight_w)
 
 
 def with_plot_window_and_selection(func):
@@ -38,18 +102,22 @@ def with_plot_window_and_selection(func):
     return wrapper
 
 
-class HistoryTreeview(ttk.Treeview):
+class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
     """Implements Treeview for SpectrumHistory"""
 
     HISTORY_COLUMNS = {
         'visible': HistoryColumn(text='V', anchor='center', width=24, stretch=False,
-                                 reader=lambda e: '·' if e.visible else '✗'),
+                                 reader=lambda e: '·' if e.visible else '✗',
+                                 sample_values=('·', '✗')),
         'locked': HistoryColumn(text='L', anchor='center', width=24, stretch=False,
-                                reader=lambda e: '✓' if e.locked else '·'),
+                                reader=lambda e: '✓' if e.locked else '·',
+                                sample_values=('✓', '·')),
         'dirty': HistoryColumn(text='D', anchor='center', width=24, stretch=False,
-                               reader=lambda e: '!' if e.dirty else '·'),
+                               reader=lambda e: '!' if e.dirty else '·',
+                               sample_values=('!', '·')),
         'reference': HistoryColumn(text='R', anchor='center', width=24, stretch=False,
-                                   reader=lambda e: 'R' if e.reference else '·'),
+                                   reader=lambda e: 'R' if e.reference else '·',
+                                   sample_values=('R', '·')),
         'name': HistoryColumn(
             text='Name', anchor='w', width=120, stretch=True,
             reader=lambda e: 'Last acquisition' if e.live else str(e.spectrum.graph_title())),
@@ -72,15 +140,29 @@ class HistoryTreeview(ttk.Treeview):
                 **kwargs
         )
 
-        for col, config in self.HISTORY_COLUMNS.items():
-            self.heading(col, text=config.text)
-            self.column(col, width=config.width, anchor=config.anchor, stretch=config.stretch)
-
-        # setup bold font for current entry
+        # setup fonts first so flag columns are tightly sized to rendered glyphs
         style = ttk.Style()
-        default_font = tkfont.nametofont(style.lookup('Treeview', 'font'))
+        default_font_name = style.lookup('Treeview', 'font') or 'TkDefaultFont'
+        default_font = _resolve_font(default_font_name, tkfont.nametofont('TkDefaultFont'))
         bold_font = default_font.copy()
         bold_font.configure(weight='bold')
+        heading_font = _resolve_font(
+            style.lookup('Treeview.Heading', 'font') or default_font_name,
+            default_font,
+        )
+        measure_fonts = (default_font, bold_font, heading_font)
+
+        for col, config in self.HISTORY_COLUMNS.items():
+            width, minwidth = _compute_column_width(config, measure_fonts)
+            self.heading(col, text=config.text)
+            self.column(
+                col,
+                width=width,
+                minwidth=minwidth,
+                anchor=config.anchor,
+                stretch=config.stretch,
+            )
+
         self.tag_configure(self.CURRENT_TAG, font=bold_font, background='lightgray')
         self.tag_configure(self.NOT_VISIBLE_TAG, foreground='lightgray')
         self.tag_configure(self.LIVE_TAG, foreground='green')
@@ -105,6 +187,79 @@ class HistoryTreeview(ttk.Treeview):
         self.bind('<Button-3>', self._on_click)
         self.bind('<Control-a>', self._on_select_all)
         self.bind('<Control-A>', self._on_focus_out)
+
+        self._tooltip = DynamicToolTip(self, self._tooltip_for_event)
+
+    @classmethod
+    def _column_key_from_id(cls, col_id: str) -> str | None:
+        if not isinstance(col_id, str) or not col_id.startswith('#'):
+            return None
+        try:
+            idx = int(col_id[1:]) - 1
+        except ValueError:
+            return None
+        keys = list(cls.HISTORY_COLUMNS.keys())
+        if 0 <= idx < len(keys):
+            return keys[idx]
+        return None
+
+    def _item_for_iid(self, iid: str | None) -> CapturedSpectrum | None:
+        if not iid or self._plot_window is None:
+            return None
+        uid = getattr(self, '_iid_to_uid', {}).get(iid)
+        if uid is None:
+            return None
+        state = getattr(self._plot_window, '_state', None)
+        if state is None or not hasattr(state, 'get_item'):
+            return None
+        return state.get_item(uid)
+
+    def tooltip_text_for(
+        self, region: str, col_key: str | None, iid: str | None
+    ) -> str:
+        """Build context-aware tooltip text for the hovered Treeview region."""
+        if region == 'heading':
+            col_desc = _HEADING_TOOLTIPS.get(col_key or '', _HISTORY_LEGEND)
+            return f'{col_desc}\n{_HISTORY_SHORTCUTS}'
+
+        if region == 'cell':
+            col_hint = _CELL_COL_HINTS.get(col_key or '', 'Double-click: toggle/select item')
+            item = self._item_for_iid(iid)
+            if item is not None:
+                title = (
+                    'Last acquisition (live)'
+                    if item.live
+                    else (
+                        str(item.spectrum.graph_title())
+                        if item.spectrum is not None
+                        else f'#{item.uid}'
+                    )
+                )
+                flags: list[str] = []
+                if item.live:
+                    flags.append('live')
+                if iid == getattr(self, '_current_iid', None):
+                    flags.append('current')
+                flags.append('visible' if item.visible else 'hidden')
+                flags.append('locked' if item.locked else 'unlocked')
+                flags.append('unsaved' if item.dirty else 'saved')
+                if item.reference:
+                    flags.append('reference')
+                return f"{title}\nFlags: {', '.join(flags)}\n{col_hint}\n{_HISTORY_SHORTCUTS}"
+            return f'{col_hint}\n{_HISTORY_LEGEND}\n{_HISTORY_SHORTCUTS}'
+
+        return (
+            "History list\n"
+            f"{_HISTORY_LEGEND}\n"
+            "Double-click empty area (or press Ctrl+O) to load spectra\n"
+            f"{_HISTORY_SHORTCUTS}"
+        )
+
+    def _tooltip_for_event(self, event) -> str:
+        region = self.identify_region(event.x, event.y)
+        col_key = self._column_key_from_id(self.identify_column(event.x))
+        iid = self.identify_row(event.y) if region == 'cell' else None
+        return self.tooltip_text_for(region, col_key, iid)
 
     def _on_select_all(self, _event):
         """Select all"""
@@ -310,6 +465,3 @@ class HistoryTreeview(ttk.Treeview):
                     tags.append(self.CURRENT_TAG)
                 self.item(iid, tags=tags)
                 self._current_iid = iid
-
-    # pylint: disable-next=fixme
-    # XXX: Breadcrumbs: tooltip probably needs <Motion> and <Leave> bindings

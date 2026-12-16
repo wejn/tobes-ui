@@ -361,6 +361,10 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
             ],
             [
                 ActionSpec(
+                    'add_spectra_button', 'hist_add', 'Load spectrum files into history',
+                    self.action_add_more_saved_files, ('<Control-o>', '<Control-O>'),
+                ),
+                ActionSpec(
                     'remove_button', 'remove', 'Remove the current spectrum data',
                     lambda: self.action_delete('current'), ('<F12>',),
                 ),

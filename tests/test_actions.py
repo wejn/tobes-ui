@@ -448,10 +448,11 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
         'history_back_button',
         'history_forward_button',
         'history_end_button',
+        'add_spectra_button',
         'remove_button',
         'clear_button',
     }
-    assert len(all_specs) == 19
+    assert len(all_specs) == 20
 
     # Dropdown factory is present in toolbar groups
     assert [
@@ -481,6 +482,10 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
             ('<F6>',),
             'Show history panel\n(key: F6)',
         ),
+        'add_spectra_button': (
+            ('<Control-o>', '<Control-O>'),
+            'Load spectrum files into history\n(key: Ctrl+O)',
+        ),
         'remove_button': (
             ('<F12>',),
             'Remove the current spectrum data\n(key: F12)',
@@ -507,7 +512,7 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
         assert spec.shortcuts == expected_shortcuts
         assert format_shortcut_tooltip(spec.tooltip, spec.shortcuts) == expected_tooltip
 
-    # Collect every PlotGUI shortcut (19 buttons + 7 graph types + F7/F8) and assert uniqueness
+    # Collect every PlotGUI shortcut (20 buttons + 7 graph types + F7/F8) and assert uniqueness
     all_keys = [
         *(key for spec in all_specs for key in spec.shortcuts),
         *(key for graph in GraphTypeDropdown.GRAPHS for key in graph['key_shortcuts']),
@@ -542,6 +547,7 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
         '<Control-Return>',
         '<Shift-F2>',
         '<Shift-F4>',
+        '<Control-o>',
         '<Control-s>',
         '<F2>',
         '<F3>',
@@ -603,6 +609,9 @@ def test_plot_gui_action_specs_dispatch_to_expected_handlers(monkeypatch):
         'action_history_move',
         lambda relative=None, absolute=None: calls.append(('move', relative, absolute)),
     )
+    monkeypatch.setattr(
+        gui, 'action_add_more_saved_files', lambda: calls.append(('add_files',))
+    )
     monkeypatch.setattr(gui, 'action_delete', lambda uids: calls.append(('delete', uids)))
     monkeypatch.setattr(gui, '_action_app_options', lambda: calls.append(('app_options',)))
     monkeypatch.setattr(gui, '_update_status', lambda msg: calls.append(('status', msg)))
@@ -632,6 +641,7 @@ def test_plot_gui_action_specs_dispatch_to_expected_handlers(monkeypatch):
     specs['history_back_button'].callback()
     specs['history_forward_button'].callback()
     specs['history_end_button'].callback()
+    specs['add_spectra_button'].callback()
     specs['remove_button'].callback()
     specs['clear_button'].callback()
 
@@ -654,6 +664,7 @@ def test_plot_gui_action_specs_dispatch_to_expected_handlers(monkeypatch):
         ('move', -1, None),
         ('move', 1, None),
         ('move', None, -1),
+        ('add_files',),
         ('delete', 'current'),
         ('delete', 'all'),
     ]
