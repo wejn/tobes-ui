@@ -24,7 +24,7 @@ from tobes_ui.ui_elements import (
 from tests.gui_helpers import HeadlessRoot as _FakeRoot, make_headless_plot_gui
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access
-# pylint: disable=too-few-public-methods,too-many-public-methods
+# pylint: disable=too-few-public-methods,too-many-public-methods,too-many-lines
 
 
 class _FakeChildFrame:
@@ -351,6 +351,7 @@ def test_graph_type_dropdown_direct_bindings_and_disabled_guard(monkeypatch):
         '<Control-Key-1>',
         '<Control-Key-2>',
         '<Control-Key-3>',
+        '<Control-Key-4>',
         '<Control-Key-6>',
         '<Control-Key-7>',
         '<Control-Key-8>',
@@ -360,23 +361,25 @@ def test_graph_type_dropdown_direct_bindings_and_disabled_guard(monkeypatch):
     assert set(root.bindings) == expected_keys
 
     # Dispatching a shortcut invokes on_change with the GraphType enum value
+    root.fire('<Control-Key-4>')
+    assert selected_types == [GraphType.CRI]
     root.fire('<Control-Key-8>')
-    assert selected_types == [GraphType.TM30]
+    assert selected_types == [GraphType.CRI, GraphType.TM30]
 
     # Suppressed when dropdown is disabled
     dropdown.disabled = True
     root.fire('<F11>')
-    assert selected_types == [GraphType.TM30]
+    assert selected_types == [GraphType.CRI, GraphType.TM30]
     assert dropdown.selected['graph_key'] == GraphType.TM30
 
     # Re-enabled + shortcut works again, and set_active(suppress_callback=True) skips callback
     dropdown.disabled = False
     root.fire('<F11>')
-    assert selected_types == [GraphType.TM30, GraphType.OVERLAY]
+    assert selected_types == [GraphType.CRI, GraphType.TM30, GraphType.OVERLAY]
 
     dropdown.set_active(GraphType.CIE1931, suppress_callback=True)
     assert dropdown.selected['graph_key'] == GraphType.CIE1931
-    assert selected_types == [GraphType.TM30, GraphType.OVERLAY]
+    assert selected_types == [GraphType.CRI, GraphType.TM30, GraphType.OVERLAY]
 
     with pytest.raises(ValueError, match='not known'):
         dropdown.set_active('invalid_graph_type')
@@ -514,7 +517,7 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
         assert spec.shortcuts == expected_shortcuts
         assert format_shortcut_tooltip(spec.tooltip, spec.shortcuts) == expected_tooltip
 
-    # Collect every PlotGUI shortcut (20 buttons + 7 graph types + F7/F8) and assert uniqueness
+    # Collect every PlotGUI shortcut (20 buttons + 8 graph types + F7/F8) and assert uniqueness
     all_keys = [
         *(key for spec in all_specs for key in spec.shortcuts),
         *(key for graph in GraphTypeDropdown.GRAPHS for key in graph['key_shortcuts']),
@@ -577,6 +580,7 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
         '<Control-Prior>',
         '<Control-Next>',
         '<Control-Key-1>',
+        '<Control-Key-4>',
         '<Control-Key-9>',
     }.issubset(registered)
 

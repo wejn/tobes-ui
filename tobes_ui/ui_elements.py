@@ -698,6 +698,7 @@ class GraphTypeDropdown(IconDropdown):
             GraphType.CIE1976UCS,
         ),
         ('TM30', 'tm30_graph', 'TM30 graph', ('<Control-Key-8>',), GraphType.TM30),
+        ('CRI', 'cri_graph', 'CRI graph', ('<Control-Key-4>',), GraphType.CRI),
         (
             'Overlay',
             'overlay_graph',

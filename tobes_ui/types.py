@@ -15,7 +15,8 @@ class GraphType(Enum):
     CIE1960UCS = 4
     CIE1976UCS = 5
     TM30 = 6
-    OVERLAY = 7
+    CRI = 7
+    OVERLAY = 8
 
     def __str__(self):
         """Convert to readable string"""

@@ -31,6 +31,7 @@ from .graph_base import (
     extract_spectrum,
     item_key,
 )
+from .graph_cri import GraphCRI
 from .graph_overlay import GraphOverlay
 from .rainbow_source import DEFAULT_RAINBOW_MODE, get_rainbow_strip
 from .tm30_cvg import (
@@ -53,6 +54,7 @@ __all__ = [
     'GraphCIE1960UCS',
     'GraphCIE1976UCS',
     'GraphTM3018',
+    'GraphCRI',
     'graph_class_for_type',
 ]
 
@@ -947,6 +949,8 @@ def graph_class_for_type(t : GraphType) -> type[Graph]:  # pylint: disable=too-m
             return GraphCIE1976UCS
         case GraphType.TM30:
             return GraphTM3018
+        case GraphType.CRI:
+            return GraphCRI
         case GraphType.OVERLAY:
             return GraphOverlay
         case _:
