@@ -315,6 +315,70 @@ class CollapsiblePanedWindow(tk.PanedWindow):
         return panel
 
 
+class CollapsibleFrame(tk.Frame):
+    """Frame with a collapsible panel and a main panel separated without a movable sash."""
+
+    def __init__(self, parent, orient="vertical"):
+        super().__init__(parent)
+        if orient not in ("horizontal", "vertical"):
+            raise ValueError(f"Unsupported orient: {orient!r}")
+        self._orient = orient
+        self._collapsible_panel = None
+        self._main_panel = None
+
+    def _pack_collapsible(self, panel):
+        pack_opts = (
+            {'side': 'top', 'fill': 'x'}
+            if self._orient == 'vertical'
+            else {'side': 'left', 'fill': 'y'}
+        )
+        if self._main_panel is not None:
+            pack_opts['before'] = self._main_panel
+        panel.pack(**pack_opts)
+
+    def set_collapsible(self, panel):
+        """Show ``panel`` in the collapsible slot, replacing or hiding the previous one."""
+        if panel == self._collapsible_panel:
+            return panel
+
+        if self._collapsible_panel is not None:
+            self._collapsible_panel.pack_forget()
+            self._collapsible_panel = None
+
+        if not panel:
+            return panel
+
+        self._pack_collapsible(panel)
+        self._collapsible_panel = panel
+        return panel
+
+    def update_collapsible_size(self, panel):
+        """Refresh layout when the active collapsible panel changes requested size."""
+        if panel is None or panel != self._collapsible_panel:
+            return
+        try:
+            self.update_idletasks()
+        except tk.TclError:
+            pass
+
+    def set_main(self, panel):
+        """Place ``panel`` into the primary expanding slot."""
+        if self._main_panel is not None:
+            self._main_panel.pack_forget()
+            self._main_panel = None
+
+        pack_opts = (
+            {'side': 'bottom', 'fill': 'both', 'expand': True}
+            if self._orient == 'vertical'
+            else {'side': 'right', 'fill': 'both', 'expand': True}
+        )
+        panel.pack(**pack_opts)
+        self._main_panel = panel
+        if self._collapsible_panel is not None:
+            self._pack_collapsible(self._collapsible_panel)
+        return panel
+
+
 # ---------------------------------------------------------------------------
 #
 # Specific classes

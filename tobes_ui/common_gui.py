@@ -23,6 +23,9 @@ from tobes_ui.types import RefreshType
 class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instance-attributes
     """Common GUI window with a spectrometer instance."""
 
+    DEFAULT_GEOMETRY = "1024x680"
+    DEFAULT_MINSIZE = (800, 520)
+
     def __init__(
         self,
         root,
@@ -35,8 +38,8 @@ class CommonGUI(ABC):  # pylint: disable=too-few-public-methods,too-many-instanc
         self._root = root
         self._root.title(title)
         self._root.protocol("WM_DELETE_WINDOW", self._on_close)
-        self._root.geometry("1200x800")
-        self._root.minsize(1200, 800)
+        self._root.geometry(self.DEFAULT_GEOMETRY)
+        self._root.minsize(*self.DEFAULT_MINSIZE)
 
         self._spectrometer = spectrometer
         if spectrometer is None:

@@ -146,6 +146,8 @@ def test_common_gui_init_does_not_build_ui_or_start_loops():
     assert gui._worker_thread is None
     assert not root.after_calls
     assert gui.refresh_type == RefreshType.NONE
+    assert root.geometry_value == CommonGUI.DEFAULT_GEOMETRY == "1024x680"
+    assert root.minsize_value == CommonGUI.DEFAULT_MINSIZE == (800, 520)
     wm_close = root.protocols["WM_DELETE_WINDOW"]
     assert wm_close.__self__ is gui
     assert wm_close.__func__ is CommonGUI._on_close

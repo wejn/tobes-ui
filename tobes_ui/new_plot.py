@@ -38,6 +38,7 @@ from tobes_ui.tooltip import ToolTip
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
         ActionSpec,
+        CollapsibleFrame,
         CollapsiblePanedWindow,
         GraphTypeDropdown,
         Separator,
@@ -422,8 +423,7 @@ class PlotGUI(CommonGUI):  # pylint: disable=too-many-instance-attributes,too-ma
 
         uie.history_frame = self._setup_history_frame(main_frame)
 
-        plot_and_opt_frame = CollapsiblePanedWindow(main_frame, orient="vertical")
-        plot_and_opt_frame.grid(row=0, column=0, sticky="nsew")
+        plot_and_opt_frame = CollapsibleFrame(main_frame, orient="vertical")
         uie.plot_and_opt_frame = plot_and_opt_frame
 
         uie.graph_options_frame = self._setup_graph_options_frame(plot_and_opt_frame)

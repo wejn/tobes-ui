@@ -3,8 +3,10 @@
 import tkinter as tk
 from types import SimpleNamespace
 
+import pytest
+
 from tobes_ui.graph_options import GraphOptionsPanel, OptionSpec
-from tobes_ui.ui_elements import CollapsiblePanedWindow
+from tobes_ui.ui_elements import CollapsibleFrame, CollapsiblePanedWindow
 from tobes_ui.wrap_frame import WrapFrame, compute_wrap_layout
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,too-few-public-methods,protected-access
@@ -361,3 +363,128 @@ def test_graph_options_panel_wraps_controls_via_wrap_frame(monkeypatch):
     assert panel._controls['c'].place_calls[-1] == {'x': 5, 'y': 60, 'width': 140, 'height': 45}
     assert heights == [60, 110]
     assert config_calls[-1] == {'height': 110}
+
+
+def test_collapsible_frame_show_switch_hide_and_orient(monkeypatch):
+    monkeypatch.setattr(
+        tk.Frame, '__init__', lambda self, parent, **_kw: setattr(self, 'parent', parent)
+    )
+
+    with pytest.raises(ValueError, match='Unsupported orient'):
+        CollapsibleFrame(object(), orient='diagonal')
+
+    class _Panel:
+        def __init__(self, name):
+            self.name = name
+            self.pack_calls = []
+            self.forget_count = 0
+
+        def pack(self, **kw):
+            self.pack_calls.append(dict(kw))
+
+        def pack_forget(self):
+            self.forget_count += 1
+
+    # Vertical orientation
+    cf = CollapsibleFrame(object(), orient='vertical')
+    assert not hasattr(cf, 'sash_coord')
+    main1, main2 = _Panel('main1'), _Panel('main2')
+    p1, p2 = _Panel('p1'), _Panel('p2')
+
+    cf.set_main(main1)
+    assert main1.pack_calls[-1] == {'side': 'bottom', 'fill': 'both', 'expand': True}
+
+    cf.set_collapsible(p1)
+    assert p1.pack_calls[-1] == {'side': 'top', 'fill': 'x', 'before': main1}
+    assert cf.set_collapsible(p1) is p1  # idempotent no-op
+    assert len(p1.pack_calls) == 1
+
+    cf.set_collapsible(p2)
+    assert p1.forget_count == 1
+    assert p2.pack_calls[-1] == {'side': 'top', 'fill': 'x', 'before': main1}
+
+    # Replacing main keeps active collapsible panel ordered before new main
+    cf.set_main(main2)
+    assert main1.forget_count == 1
+    assert main2.pack_calls[-1] == {'side': 'bottom', 'fill': 'both', 'expand': True}
+    assert p2.pack_calls[-1] == {'side': 'top', 'fill': 'x', 'before': main2}
+
+    # update_collapsible_size calls update_idletasks only when panel is active and swallows TclError
+    idle_calls = []
+    cf.update_idletasks = lambda: idle_calls.append(True)
+    cf.update_collapsible_size(None)
+    cf.update_collapsible_size(p1)
+    assert not idle_calls
+    cf.update_collapsible_size(p2)
+    assert idle_calls == [True]
+
+    def _boom():
+        raise tk.TclError('destroyed')
+
+    cf.update_idletasks = _boom
+    cf.update_collapsible_size(p2)
+
+    cf.set_collapsible(None)
+    assert p2.forget_count == 1
+
+    # Horizontal orientation
+    cf_h = CollapsibleFrame(object(), orient='horizontal')
+    mh, ph = _Panel('mh'), _Panel('ph')
+    cf_h.set_main(mh)
+    cf_h.set_collapsible(ph)
+    assert mh.pack_calls[-1] == {'side': 'right', 'fill': 'both', 'expand': True}
+    assert ph.pack_calls[-1] == {'side': 'left', 'fill': 'y', 'before': mh}
+
+
+def test_collapsible_frame_live_tk_wrap_resize_without_sash():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.withdraw()
+
+    try:
+        from tkinter import ttk  # pylint: disable=import-outside-toplevel
+
+        root.geometry('520x400')
+        cf = CollapsibleFrame(root, orient='vertical')
+        cf.pack(fill='both', expand=True)
+
+        main = tk.Frame(cf)
+        cf.set_main(main)
+
+        panel = tk.Frame(cf)
+        wf = WrapFrame(
+            panel, padx=5, pady=5, on_height_change=lambda _h: cf.update_collapsible_size(panel)
+        )
+        wf.pack(fill='both', expand=True)
+        wf.add_many([ttk.Button(wf, text=f'Opt {i}', width=14) for i in range(6)])
+
+        root.update()
+        assert panel.winfo_manager() == ''
+
+        cf.set_collapsible(panel)
+        root.geometry('520x400')
+        root.update()
+        root.update_idletasks()
+        h_wide = panel.winfo_height()
+        assert panel.winfo_manager() == 'pack'
+        assert h_wide > 20
+        assert main.winfo_y() == h_wide
+
+        # Shrinking width wraps buttons to more rows and pushes main down automatically
+        root.geometry('240x400')
+        root.update()
+        root.update_idletasks()
+        h_narrow = panel.winfo_height()
+        assert h_narrow > h_wide
+        assert main.winfo_y() == h_narrow
+
+        # Collapsing frees the entire area back to main
+        cf.set_collapsible(None)
+        root.update()
+        root.update_idletasks()
+        assert panel.winfo_manager() == ''
+        assert main.winfo_y() == 0
+    finally:
+        root.destroy()
