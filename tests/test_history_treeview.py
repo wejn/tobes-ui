@@ -155,12 +155,12 @@ def test_history_treeview_natural_width_tracks_longest_name(tk_root):
     assert tv.natural_width() == short_w
 
 
-def test_history_treeview_standalone_callback_dispatch_without_plot_gui(tk_root):
+def _make_recording_history_item_and_callbacks(name: str):
     from tobes_ui.captured_spectrum import CapturedSpectrum  # pylint: disable=import-outside-toplevel
 
     calls = []
     item = CapturedSpectrum(
-        spectrum=make_spectrum({500: 120.0}, name='Standalone'),
+        spectrum=make_spectrum({500: 120.0}, name=name),
         visible=True,
         locked=False,
         dirty=True,
@@ -177,6 +177,12 @@ def test_history_treeview_standalone_callback_dispatch_without_plot_gui(tk_root)
         on_add_files=lambda: calls.append(('add_files',)),
         get_item=lambda requested: item if requested == uid else None,
     )
+    return item, callbacks, calls
+
+
+def test_history_treeview_standalone_callback_dispatch_without_plot_gui(tk_root):
+    item, callbacks, calls = _make_recording_history_item_and_callbacks('Standalone')
+    uid = item.uid
 
     tv = HistoryTreeview(tk_root, callbacks=callbacks)
     tv.add_item(item, select=True)
@@ -212,4 +218,57 @@ def test_history_treeview_standalone_callback_dispatch_without_plot_gui(tk_root)
         ('delete', [uid]),
         ('add_files',),
         ('lock', [uid], 'toggle'),
+    ]
+
+
+def test_history_treeview_shortcut_registry_and_legend(tk_root):
+    from tobes_ui.history_treeview import _HISTORY_SHORTCUTS  # pylint: disable=import-outside-toplevel
+    from tobes_ui.ui_elements import ShortcutRegistry  # pylint: disable=import-outside-toplevel
+
+    assert all(
+        f'={label}' in _HISTORY_SHORTCUTS
+        for _name, label, _method, _seqs, show in HistoryTreeview.SHORTCUT_DEFS
+        if show
+    )
+    assert 'Ctrl+O=Load' in _HISTORY_SHORTCUTS
+
+    item, callbacks, calls = _make_recording_history_item_and_callbacks('Shortcut Probe')
+    uid = item.uid
+
+    registry = ShortcutRegistry()
+    tv = HistoryTreeview(tk_root, callbacks=callbacks, shortcut_registry=registry)
+    tv.add_item(item, select=True)
+    iid = tv._uid_to_iid[uid]
+    tv.selection_set((iid,))
+
+    expected_sequences = {
+        seq for _n, _l, _m, seqs, _s in HistoryTreeview.SHORTCUT_DEFS for seq in seqs
+    }
+    assert registry.sequences_for(tv) == expected_sequences
+    assert len(expected_sequences) == 15
+
+    specs_by_name = {spec.name: spec for spec in registry.entries(tv)}
+    for action_name in (
+        'history_select',
+        'history_vis_toggle',
+        'history_lock_toggle',
+        'history_ref_toggle',
+        'history_save',
+        'history_rename',
+        'history_delete',
+        'history_select_all',
+    ):
+        specs_by_name[action_name].callback()
+    assert list(tv.selection()) == [iid]
+    specs_by_name['history_clear_selection'].callback()
+    assert not tv.selection()
+
+    assert calls == [
+        ('select', [uid]),
+        ('vis', [uid], 'toggle'),
+        ('lock', [uid], 'toggle'),
+        ('ref', [uid], 'toggle'),
+        ('save', [uid]),
+        ('rename', [uid]),
+        ('delete', [uid]),
     ]

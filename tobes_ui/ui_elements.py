@@ -4,9 +4,11 @@
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import partial
 from importlib import resources
 import tkinter as tk
 from tkinter import ttk
+from typing import Any
 
 from tobes_ui.icon_dropdown import IconDropdown
 from tobes_ui.logger import LOGGER
@@ -171,6 +173,7 @@ _SHORTCUT_MODIFIERS = {
 _SHORTCUT_KEYS = {
     'Escape': 'Esc',
     'Return': 'Enter',
+    'Delete': 'Del',
     'Prior': 'PgUp',
     'Next': 'PgDn',
     'Up': 'Up (↑)',
@@ -186,7 +189,11 @@ def _format_shortcut(sequence: str) -> str:
     if not parts:
         return sequence
     key = parts[-1]
-    modifiers = [_SHORTCUT_MODIFIERS.get(part, part) for part in parts[:-1] if part != 'Key']
+    modifiers = [
+        _SHORTCUT_MODIFIERS.get(part, part)
+        for part in parts[:-1]
+        if part not in ('Key', 'KeyPress')
+    ]
     if key in _SHORTCUT_KEYS:
         key_label = _SHORTCUT_KEYS[key]
     elif len(key) == 1:
@@ -196,19 +203,85 @@ def _format_shortcut(sequence: str) -> str:
     return '+'.join([*modifiers, key_label])
 
 
+def format_shortcuts(shortcuts: Iterable[str]) -> list[str]:
+    """Return deduplicated human-readable shortcut labels for ``shortcuts``."""
+    return list(dict.fromkeys(_format_shortcut(seq) for seq in shortcuts if seq))
+
+
 def format_shortcut_tooltip(tooltip: str, shortcuts: Iterable[str]) -> str:
     """Append deduplicated human-readable shortcut hints to ``tooltip``."""
-    labels = list(dict.fromkeys(_format_shortcut(seq) for seq in shortcuts if seq))
+    labels = format_shortcuts(shortcuts)
     if not labels:
         return tooltip
     prefix = 'key' if len(labels) == 1 else 'keys'
     return f'{tooltip}\n({prefix}: {", ".join(labels)})'
 
 
+class ShortcutRegistry:
+    """Central registry preventing duplicate keyboard bindings per Tk widget scope."""
+
+    def __init__(self):
+        self._bindings: dict[tuple[int, str], tuple[Any, ActionSpec]] = {}
+        self._order: list[tuple[Any, ActionSpec]] = []
+
+    def register(
+        self,
+        target,
+        spec: ActionSpec,
+        *,
+        handler: Callable[[], Any] | None = None,
+        bind: bool = True,
+    ) -> None:
+        """Register ``spec`` on ``target``, rejecting duplicate sequences in the same scope."""
+        target_key = id(target)
+        for key in spec.shortcuts:
+            if (target_key, key) in self._bindings:
+                _, existing = self._bindings[(target_key, key)]
+                raise ValueError(
+                    f"Duplicate shortcut {key!r} on target {target!r}: "
+                    f"already bound to {existing.name!r}, cannot bind {spec.name!r}"
+                )
+
+        cb = spec.callback if handler is None else handler
+        for key in spec.shortcuts:
+            self._bindings[(target_key, key)] = (target, spec)
+            if bind and target is not None:
+                target.bind(key, lambda _e, fn=cb: fn())
+        self._order.append((target, spec))
+
+    def register_many(
+        self,
+        target,
+        specs: Iterable[ActionSpec],
+        *,
+        bind: bool = True,
+    ) -> None:
+        """Register every ``ActionSpec`` in ``specs`` against ``target``."""
+        for spec in specs:
+            self.register(target, spec, bind=bind)
+
+    def sequences_for(self, target) -> set[str]:
+        """Return all shortcut sequences registered for ``target``."""
+        target_key = id(target)
+        return {seq for (tid, seq) in self._bindings if tid == target_key}
+
+    def all_sequences(self) -> set[str]:
+        """Return all registered shortcut sequences across all targets."""
+        return {seq for (_tid, seq) in self._bindings}
+
+    def entries(self, target=None) -> list[ActionSpec]:
+        """Return registered ActionSpecs (all or filtered to ``target``)."""
+        if target is None:
+            return [spec for _t, spec in self._order]
+        return [spec for t, spec in self._order if t is target]
+
+
 def create_action_widget(
     parent,
     spec: ActionSpec,
     root=None,
+    *,
+    registry: ShortcutRegistry | None = None,
 ) -> Button | ToggleButton:
     """Build a Button or ToggleButton from ``spec`` and wire its shortcuts."""
     tooltip = format_shortcut_tooltip(spec.tooltip, spec.shortcuts)
@@ -232,8 +305,11 @@ def create_action_widget(
 
     if spec.shortcuts:
         target = parent.winfo_toplevel() if root is None else root
-        for key in spec.shortcuts:
-            target.bind(key, lambda _e, cb=shortcut_callback: cb())
+        if registry is not None:
+            registry.register(target, spec, handler=shortcut_callback)
+        else:
+            for key in spec.shortcuts:
+                target.bind(key, lambda _e, cb=shortcut_callback: cb())
 
     return widget
 
@@ -518,65 +594,80 @@ class CollapsibleFrame(tk.Frame):
 
 
 class GraphTypeDropdown(IconDropdown):
-    """Graph type dropdown"""
+    """Graph type dropdown."""
 
-    # FTR: F7+F8 are assigned in new_plot.py as prev/next graph type
+    _GRAPH_DEFS = (
+        ('Line graph', 'line_graph', 'Line graph', ('<Control-Key-1>',), GraphType.LINE),
+        ('Spectrum', 'spectrum_graph', 'Spectrum graph', ('<Control-Key-2>',), GraphType.SPECTRUM),
+        (
+            'CIE1931',
+            'cie1931_graph',
+            'CIE1931 locus graph',
+            ('<Control-Key-3>',),
+            GraphType.CIE1931,
+        ),
+        (
+            'CIE1960UCS',
+            'cie1960ucs_graph',
+            'CIE1960UCS locus graph',
+            ('<Control-Key-6>',),
+            GraphType.CIE1960UCS,
+        ),
+        (
+            'CIE1976UCS',
+            'cie1976ucs_graph',
+            'CIE1976UCS locus graph',
+            ('<Control-Key-7>',),
+            GraphType.CIE1976UCS,
+        ),
+        ('TM30', 'tm30_graph', 'TM30 graph', ('<Control-Key-8>',), GraphType.TM30),
+        (
+            'Overlay',
+            'overlay_graph',
+            'Overlay graph',
+            ('<Control-Key-9>', '<F11>'),
+            GraphType.OVERLAY,
+        ),
+    )
+
     GRAPHS = [
-            {'name': 'Line graph',
-             'icon': lambda: _load_icon('line_graph'),
-             'tooltip': 'Line graph\n(key: Ctrl+1)',
-             'key_shortcuts': ['<Control-Key-1>'],
-             'graph_key': GraphType.LINE,
-            },
-            {'name': 'Spectrum',
-             'icon': lambda: _load_icon('spectrum_graph'),
-             'tooltip': 'Spectrum graph\n(key: Ctrl+2)',
-             'key_shortcuts': ['<Control-Key-2>'],
-             'graph_key': GraphType.SPECTRUM,
-            },
-            {'name': 'CIE1931',
-             'icon': lambda: _load_icon('cie1931_graph'),
-             'tooltip': 'CIE1931 locus graph\n(key: Ctrl+3)',
-             'key_shortcuts': ['<Control-Key-3>'],
-             'graph_key': GraphType.CIE1931,
-            },
-            {'name': 'CIE1960UCS',
-             'icon': lambda: _load_icon('cie1960ucs_graph'),
-             'tooltip': 'CIE1960UCS locus graph\n(key: Ctrl+6)',
-             'key_shortcuts': ['<Control-Key-6>'],
-             'graph_key': GraphType.CIE1960UCS,
-            },
-            {'name': 'CIE1976UCS',
-             'icon': lambda: _load_icon('cie1976ucs_graph'),
-             'tooltip': 'CIE1976UCS locus graph\n(key: Ctrl+7)',
-             'key_shortcuts': ['<Control-Key-7>'],
-             'graph_key': GraphType.CIE1976UCS,
-            },
-            {'name': 'TM30',
-             'icon': lambda: _load_icon('tm30_graph'),
-             'tooltip': 'TM30 graph\n(key: Ctrl+8)',
-             'key_shortcuts': ['<Control-Key-8>'],
-             'graph_key': GraphType.TM30,
-            },
-            {'name': 'Overlay',
-             'icon': lambda: _load_icon('overlay_graph'),
-             'tooltip': 'Overlay graph\n(keys: Ctrl+9, F11)',
-             'key_shortcuts': ['<Control-Key-9>', '<F11>'],
-             'graph_key': GraphType.OVERLAY,
-            }
+        {
+            'name': name,
+            'icon': lambda icon_name=icon_name: _load_icon(icon_name),
+            'tooltip': format_shortcut_tooltip(tooltip_base, shortcuts),
+            'key_shortcuts': list(shortcuts),
+            'graph_key': graph_key,
+        }
+        for name, icon_name, tooltip_base, shortcuts, graph_key in _GRAPH_DEFS
     ]
 
     def __init__(
         self,
         parent,
         on_change: Callable[[GraphType], None] | None = None,
+        *,
+        registry: ShortcutRegistry | None = None,
+        root=None,
     ):
         self._graph_on_change = on_change
         super().__init__(
             parent=parent,
             items=self.GRAPHS,
             on_change=self._action,
+            bind_shortcuts=(registry is None),
         )
+        if registry is not None:
+            target = parent.winfo_toplevel() if root is None else root
+            for index, item in enumerate(self.GRAPHS):
+                handler = partial(self._select_if_enabled, index)
+                spec = ActionSpec(
+                    name=f"graph_type_{item['graph_key'].name.lower()}",
+                    icon='',
+                    tooltip=item['tooltip'],
+                    callback=handler,
+                    shortcuts=tuple(item['key_shortcuts']),
+                )
+                registry.register(target, spec, handler=handler)
 
     def _action(self, value):
         if self._graph_on_change is not None:

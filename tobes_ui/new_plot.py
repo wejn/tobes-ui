@@ -173,6 +173,25 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             get_item=self._state.get_item,
         )
 
+    def _navigation_action_specs(self) -> list[ActionSpec]:
+        """Return declarative keyboard-only navigation ActionSpecs (F7/F8)."""
+        return [
+            ActionSpec(
+                'prev_graph_type',
+                '',
+                'Previous graph type',
+                lambda: self.action_switch_graph_type(prev=True),
+                ('<F7>',),
+            ),
+            ActionSpec(
+                'next_graph_type',
+                '',
+                'Next graph type',
+                lambda: self.action_switch_graph_type(prev=False),
+                ('<F8>',),
+            ),
+        ]
+
     def _make_view_config(self) -> PlotViewConfig:
         return PlotViewConfig(
             toolbar_action_groups=self._toolbar_action_groups(),
@@ -187,7 +206,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 on_sampling=self._apply_sampling_ctrl,
                 on_smoothing=self._apply_smoothing_ctrl,
             ),
-            on_switch_graph_type=self.action_switch_graph_type,
+            navigation_action_specs=self._navigation_action_specs(),
             history_callbacks=self._make_history_callbacks(),
         )
 
@@ -335,7 +354,12 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             [
                 (
                     'graph_type_dropdown',
-                    lambda parent: GraphTypeDropdown(parent, on_change=self.action_set_graph_type),
+                    lambda parent: GraphTypeDropdown(
+                        parent,
+                        on_change=self.action_set_graph_type,
+                        registry=self._view.shortcuts,
+                        root=self._root,
+                    ),
                 ),
                 ActionSpec(
                     'graph_options_toggle_button', 'graph_opts', 'Graph options',

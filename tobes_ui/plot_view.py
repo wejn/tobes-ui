@@ -1,5 +1,6 @@
 """Typed Tk view layer for PlotGUI layout, widget access, and UI presentation."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 import tkinter as tk
 from tkinter import ttk
@@ -29,6 +30,7 @@ from tobes_ui.ui_elements import (
     CollapsibleFrame,
     CollapsiblePanedWindow,
     Separator,
+    ShortcutRegistry,
     create_action_widget,
 )
 from tobes_ui.wrap_frame import WrapFrame
@@ -90,6 +92,7 @@ class StatusBarWidgets:
     acquisition_label: Any = None
     integration_label: Any = None
     history_label: Any = None
+    last_window_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,7 +121,7 @@ class PlotViewConfig:
     acquisition: AcquisitionRunner
     canvas_callbacks: PlotCanvasCallbacks
     capture_callbacks: CaptureControlCallbacks
-    on_switch_graph_type: Callable[[bool], None]
+    navigation_action_specs: list[ActionSpec]
     history_callbacks: HistoryCallbacks
 
 
@@ -127,12 +130,12 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
     def __init__(self, root, *, initial_title: str | None = None):
         self.root = root
+        self.shortcuts = ShortcutRegistry()
         self.toolbar = ToolbarWidgets()
         self.history = HistoryWidgets()
         self.capture = CaptureWidgets()
         self.plot_area = PlotAreaWidgets()
-        self.status_bar = StatusBarWidgets()
-        self._last_window_title: str | None = initial_title
+        self.status_bar = StatusBarWidgets(last_window_title=initial_title)
 
     @classmethod
     def headless(
@@ -159,6 +162,8 @@ class PlotView:  # pylint: disable=too-many-public-methods
             view.plot_area = plot_area
         if status_bar is not None:
             view.status_bar = status_bar
+            if view.status_bar.last_window_title is None:
+                view.status_bar.last_window_title = initial_title
         return view
 
     def configure_styles(self) -> None:
@@ -185,7 +190,7 @@ class PlotView:  # pylint: disable=too-many-public-methods
         self.root.grid_columnconfigure(0, weight=1)
 
         icon_frame = self.build_icon_frame(
-            self.root, config.toolbar_action_groups, config.on_switch_graph_type
+            self.root, config.toolbar_action_groups, config.navigation_action_specs
         )
         icon_frame.grid(row=0, column=0, sticky="ew")
 
@@ -200,7 +205,7 @@ class PlotView:  # pylint: disable=too-many-public-methods
         self,
         parent,
         toolbar_groups: list[list[Any]],
-        on_switch_graph_type: Callable[[bool], None],
+        navigation_action_specs: Sequence[ActionSpec] = (),
     ):
         """Build the top icon bar and graph-switching shortcuts."""
         frame = tk.Frame(parent)
@@ -219,8 +224,7 @@ class PlotView:  # pylint: disable=too-many-public-methods
         )
 
         # Extra key bindings (non-button graph-switching shortcuts).
-        self.root.bind('<F7>', lambda _e: on_switch_graph_type(prev=True))
-        self.root.bind('<F8>', lambda _e: on_switch_graph_type(prev=False))
+        self.shortcuts.register_many(self.root, navigation_action_specs)
 
         return frame
 
@@ -246,7 +250,9 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
             for tool in group:
                 if isinstance(tool, ActionSpec):
-                    widget = create_action_widget(frame, tool, root=self.root)
+                    widget = create_action_widget(
+                        frame, tool, root=self.root, registry=self.shortcuts
+                    )
                     created[tool.name] = widget
                 else:
                     ui_element, factory = tool
@@ -329,7 +335,11 @@ class PlotView:  # pylint: disable=too-many-public-methods
         tree_frame.grid_rowconfigure(0, weight=1)
         tree_frame.grid_columnconfigure(0, weight=1)
 
-        tree = HistoryTreeview(tree_frame, callbacks=history_callbacks)
+        tree = HistoryTreeview(
+            tree_frame,
+            callbacks=history_callbacks,
+            shortcut_registry=self.shortcuts,
+        )
         scrollbar = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=tree.yview)
         tree.configure(yscrollcommand=scrollbar.set)
 
@@ -532,9 +542,9 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
     def set_window_title(self, title: str) -> None:
         """Update root window title if it changed."""
-        if title != self._last_window_title:
+        if title != self.status_bar.last_window_title:
             self.root.title(title)
-            self._last_window_title = title
+            self.status_bar.last_window_title = title
 
     def set_bottom_labels(self, history_label: str, spectrum) -> None:
         """Synchronize bottom bar history/acquisition/integration labels."""

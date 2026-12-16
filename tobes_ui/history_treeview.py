@@ -4,7 +4,7 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from functools import wraps
+from functools import partial, wraps
 from typing import Literal
 
 import tkinter as tk
@@ -13,12 +13,34 @@ from tkinter import font as tkfont, ttk
 from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.logger import LOGGER
 from tobes_ui.tooltip import DynamicToolTip
+from tobes_ui.ui_elements import ActionSpec, ShortcutRegistry, format_shortcuts
 
 _HISTORY_LEGEND = "Columns: V=Visible  L=Locked  D=Dirty  R=Reference"
-_HISTORY_SHORTCUTS = (
-    "Keys: Enter=Select  V=Vis  L=Lock  R=Ref  D=Save  "
-    "N=Rename  Del=Remove  Ctrl+A=Select all  Ctrl+O=Load"
+
+_HISTORY_SHORTCUT_DEFS = (
+    ('history_select', 'Select', '_on_select', ('<Return>',), True),
+    ('history_vis_toggle', 'Vis', '_on_vis_toggle', ('<v>', '<V>'), True),
+    ('history_lock_toggle', 'Lock', '_on_lock_toggle', ('<l>', '<L>'), True),
+    ('history_ref_toggle', 'Ref', '_on_ref_toggle', ('<r>', '<R>'), True),
+    ('history_save', 'Save', '_on_save', ('<d>', '<D>'), True),
+    ('history_rename', 'Rename', '_on_rename', ('<n>', '<N>'), True),
+    ('history_delete', 'Remove', '_on_delete', ('<Delete>', '<KeyPress-Delete>'), True),
+    ('history_select_all', 'Select all', '_on_select_all', ('<Control-a>',), True),
+    ('history_clear_selection', 'Clear selection', '_on_focus_out', ('<Control-A>',), False),
 )
+
+
+def _build_history_shortcuts_text() -> str:
+    entries = [
+        f'{"/".join(format_shortcuts(shortcuts))}={label}'
+        for _name, label, _method, shortcuts, show in _HISTORY_SHORTCUT_DEFS
+        if show
+    ]
+    entries.append('Ctrl+O=Load')
+    return 'Keys: ' + '  '.join(entries)
+
+
+_HISTORY_SHORTCUTS = _build_history_shortcuts_text()
 
 _HEADING_TOOLTIPS = {
     'visible': (
@@ -141,8 +163,16 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
     CURRENT_TAG = 'current'
     NOT_VISIBLE_TAG = 'notvisible'
     LIVE_TAG = 'live'
+    SHORTCUT_DEFS = _HISTORY_SHORTCUT_DEFS
 
-    def __init__(self, parent, callbacks: HistoryCallbacks | None = None, **kwargs):
+    def __init__(
+        self,
+        parent,
+        callbacks: HistoryCallbacks | None = None,
+        *,
+        shortcut_registry: ShortcutRegistry | None = None,
+        **kwargs,
+    ):
         self._callbacks = callbacks
         self._current_iid = None  # currently active iid in the treeview
         self._uid_to_iid = {}  # unique id to insertion index
@@ -155,7 +185,19 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
                 **kwargs
         )
 
-        # setup fonts first so flag columns are tightly sized to rendered glyphs
+        self._configure_columns_and_tags()
+        self._register_shortcuts(shortcut_registry)
+
+        self.bind('<Double-1>', self._on_double_click)
+        self.bind('<FocusOut>', self._on_focus_out)
+        self.bind('<Button-1>', self._on_click)
+        self.bind('<Button-2>', self._on_click)
+        self.bind('<Button-3>', self._on_click)
+
+        self._tooltip = DynamicToolTip(self, self._tooltip_for_event)
+
+    def _configure_columns_and_tags(self) -> None:
+        """Configure tightly sized flag columns, name stretching, and row tags."""
         style = ttk.Style()
         default_font_name = style.lookup('Treeview', 'font') or 'TkDefaultFont'
         default_font = _resolve_font(default_font_name, tkfont.nametofont('TkDefaultFont'))
@@ -183,28 +225,19 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
         self.tag_configure(self.NOT_VISIBLE_TAG, foreground='lightgray')
         self.tag_configure(self.LIVE_TAG, foreground='green')
 
-        self.bind('<Delete>', self._on_delete)
-        self.bind('<KeyPress-Delete>', self._on_delete)
-        self.bind('<Double-1>', self._on_double_click)
-        self.bind('<Return>', self._on_select)
-        self.bind('<v>', self._on_vis_toggle)
-        self.bind('<V>', self._on_vis_toggle)
-        self.bind('<l>', self._on_lock_toggle)
-        self.bind('<L>', self._on_lock_toggle)
-        self.bind('<r>', self._on_ref_toggle)
-        self.bind('<R>', self._on_ref_toggle)
-        self.bind('<d>', self._on_save)
-        self.bind('<D>', self._on_save)
-        self.bind('<n>', self._on_rename)
-        self.bind('<N>', self._on_rename)
-        self.bind('<FocusOut>', self._on_focus_out)
-        self.bind('<Button-1>', self._on_click)
-        self.bind('<Button-2>', self._on_click)
-        self.bind('<Button-3>', self._on_click)
-        self.bind('<Control-a>', self._on_select_all)
-        self.bind('<Control-A>', self._on_focus_out)
-
-        self._tooltip = DynamicToolTip(self, self._tooltip_for_event)
+    def _register_shortcuts(self, shortcut_registry: ShortcutRegistry | None) -> None:
+        """Register declarative keyboard shortcuts via ``shortcut_registry``."""
+        registry = ShortcutRegistry() if shortcut_registry is None else shortcut_registry
+        for name, label, method_name, shortcuts, _show in self.SHORTCUT_DEFS:
+            handler = partial(getattr(self, method_name), None)
+            spec = ActionSpec(
+                name=name,
+                icon='',
+                tooltip=label,
+                callback=handler,
+                shortcuts=shortcuts,
+            )
+            registry.register(self, spec, handler=handler)
 
     def natural_width(self) -> int:
         """Return total width needed to show all columns and full entry names."""

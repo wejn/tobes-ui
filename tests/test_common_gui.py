@@ -339,7 +339,7 @@ def test_plot_gui_disabled_with_spectrometer_creates_no_capture_ui(monkeypatch):
         lambda _frame, groups, **_kw: (recorded_groups.extend(groups), {})[1],
     )
     gui._view.build_icon_frame(
-        None, gui._toolbar_action_groups(), gui.action_switch_graph_type
+        None, gui._toolbar_action_groups(), gui._navigation_action_specs()
     )
     flat_names = [
         item[0] if isinstance(item, tuple) else item.name

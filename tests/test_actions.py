@@ -13,10 +13,12 @@ from tobes_ui.ui_elements import (
     ActionSpec,
     Button,
     GraphTypeDropdown,
+    ShortcutRegistry,
     ToggleButton,
     _load_icon,
     create_action_widget,
     format_shortcut_tooltip,
+    format_shortcuts,
 )
 
 from tests.gui_helpers import HeadlessRoot as _FakeRoot, make_headless_plot_gui
@@ -722,7 +724,7 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
     )
 
     gui._view.build_icon_frame(
-        _FrameStub(gui._root), gui._toolbar_action_groups(), gui.action_switch_graph_type
+        _FrameStub(gui._root), gui._toolbar_action_groups(), gui._navigation_action_specs()
     )
     hist_created = gui._view.create_button_groups(
         _FrameStub(gui._root), gui._history_action_groups(), stretch_sep_last=False
@@ -798,7 +800,7 @@ def test_setup_icon_frame_replay_mode_omits_double_separator(monkeypatch):
 
     gui = _make_action_probe_gui(refresh_type=RefreshType.DISABLED)
     gui._view.build_icon_frame(
-        _FrameStub(gui._root), gui._toolbar_action_groups(), gui.action_switch_graph_type
+        _FrameStub(gui._root), gui._toolbar_action_groups(), gui._navigation_action_specs()
     )
 
     assert gridded == [
@@ -911,3 +913,84 @@ def test_load_icon_loads_all_packaged_ui_and_tool_icons():
             assert img.width() > 0 and img.height() > 0
     finally:
         root.destroy()
+
+
+def test_shortcut_registry_rejects_same_scope_duplicates_but_allows_distinct_targets():
+    root = _FakeRoot()
+    other_target = _FakeRoot()
+    reg = ShortcutRegistry()
+
+    called = []
+    spec1 = ActionSpec('act1', '', 'Act 1', lambda: called.append('act1'), ('<Control-r>', '<R>'))
+    spec_dup = ActionSpec('act_dup', '', 'Dup', lambda: called.append('dup'), ('<Control-r>',))
+    spec_other_scope = ActionSpec(
+        'act_other', '', 'Other', lambda: called.append('other'), ('<Control-r>',)
+    )
+
+    reg.register(root, spec1)
+    with pytest.raises(ValueError, match="Duplicate shortcut '<Control-r>'"):
+        reg.register(root, spec_dup)
+
+    # Distinct target widget scope is allowed to bind the same sequence
+    reg.register(other_target, spec_other_scope)
+
+    assert reg.sequences_for(root) == {'<Control-r>', '<R>'}
+    assert reg.sequences_for(other_target) == {'<Control-r>'}
+    assert reg.all_sequences() == {'<Control-r>', '<R>'}
+    assert [s.name for s in reg.entries(root)] == ['act1']
+    assert [s.name for s in reg.entries(other_target)] == ['act_other']
+    assert [s.name for s in reg.entries()] == ['act1', 'act_other']
+
+    root.fire('<Control-r>')
+    other_target.fire('<Control-r>')
+    assert called == ['act1', 'other']
+
+
+def test_graph_type_dropdown_tooltips_derived_via_format_shortcut_tooltip():
+    assert format_shortcuts(('<Delete>', '<KeyPress-Delete>')) == ['Del']
+    for entry, (_name, _icon, tooltip_base, shortcuts, _gt) in zip(
+        GraphTypeDropdown.GRAPHS, GraphTypeDropdown._GRAPH_DEFS
+    ):
+        assert entry['tooltip'] == format_shortcut_tooltip(tooltip_base, shortcuts)
+        assert entry['key_shortcuts'] == list(shortcuts)
+
+
+def test_plot_gui_shortcuts_fully_registered_in_view_registry():
+    from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.withdraw()
+
+    gui = PlotGUI(root, None, refresh_type=RefreshType.NONE, graph_type=GraphType.LINE)
+    try:
+        root.update_idletasks()
+        reg = gui._view.shortcuts
+
+        expected_root = {
+            seq
+            for group in (*gui._toolbar_action_groups(), *gui._history_action_groups())
+            for item in group
+            if isinstance(item, ActionSpec)
+            for seq in item.shortcuts
+        }
+        expected_root.update(
+            seq for spec in gui._navigation_action_specs() for seq in spec.shortcuts
+        )
+        expected_root.update(
+            seq for entry in GraphTypeDropdown.GRAPHS for seq in entry['key_shortcuts']
+        )
+
+        assert reg.sequences_for(root) == expected_root
+
+        tree = gui._view.history.table
+        assert tree is not None
+        expected_tree = {
+            seq for _n, _l, _m, seqs, _sh in tree.SHORTCUT_DEFS for seq in seqs
+        }
+        assert reg.sequences_for(tree) == expected_tree
+        assert reg.all_sequences() == expected_root | expected_tree
+    finally:
+        gui._on_close()
