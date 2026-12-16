@@ -1,6 +1,7 @@
 """Headless unit tests for compute_wrap_layout, WrapFrame, and CollapsiblePanedWindow sizing."""
 
 import tkinter as tk
+from tkinter import font as tkfont
 from types import SimpleNamespace
 
 import pytest
@@ -502,6 +503,17 @@ def test_collapsible_paned_window_invalid_max_fraction(monkeypatch):
             CollapsiblePanedWindow(object(), orient='horizontal', max_collapsible_fraction=bad)
 
 
+def _ui_scale(root) -> float:
+    dpi_scale = root.winfo_fpixels('1i') / 96.0
+    font_scale = tkfont.nametofont('TkDefaultFont').metrics('linespace') / 17.0
+    return max(1.0, dpi_scale, font_scale)
+
+
+def _scaled_geometry(root, width: int, height: int) -> str:
+    scale = _ui_scale(root)
+    return f'{int(round(width * scale))}x{int(round(height * scale))}'
+
+
 def _drag_sash_right(main_frame, root, target_x: int) -> None:
     sx, _sy = main_frame.sash_coord(0)
     main_frame.event_generate('<ButtonPress-1>', x=sx + 1, y=40)
@@ -521,6 +533,8 @@ def test_plot_gui_history_sash_is_movable_up_to_half_width():
         root, None, refresh_type=RefreshType.DISABLED, graph_options_store=GraphOptionsStore()
     )
     try:
+        scale = _ui_scale(root)
+        root.geometry(_scaled_geometry(root, 1024, 680))
         root.update()
         main_frame = gui._view.plot_area.main_frame
         history_frame = gui._view.history.frame
@@ -552,10 +566,11 @@ def test_plot_gui_history_sash_is_movable_up_to_half_width():
 
         # Regression: at wide window widths (e.g. 1278x958), back-to-back press+motion drag
         # must still reach 50% rather than stalling against unstretched pane reqwidth
-        root.geometry('1278x958')
+        target_wide_w = int(round(1278 * scale))
+        root.geometry(f'{target_wide_w}x{int(round(958 * scale))}')
         root.update()
         wide_w = main_frame.winfo_width()
-        assert wide_w == 1278
+        assert wide_w == target_wide_w
         main_frame.sash_place(0, initial_w + 1, 1)
         root.update()
         assert history_frame.winfo_width() == initial_w
@@ -563,9 +578,10 @@ def test_plot_gui_history_sash_is_movable_up_to_half_width():
         assert history_frame.winfo_width() == wide_w // 2
 
         # Shrinking the outer window clamps an expanded history sash back to <= 50%
-        root.geometry('820x680')
+        target_shrink_w = int(round(820 * scale))
+        root.geometry(f'{target_shrink_w}x{int(round(680 * scale))}')
         root.update()
-        assert main_frame.winfo_width() <= 820
+        assert main_frame.winfo_width() <= target_shrink_w
         assert history_frame.winfo_width() <= main_frame.winfo_width() // 2
     finally:
         gui.close()
@@ -582,6 +598,7 @@ def test_plot_gui_history_sash_caps_at_natural_width_when_under_half():
         root, None, refresh_type=RefreshType.DISABLED, graph_options_store=GraphOptionsStore()
     )
     try:
+        root.geometry(_scaled_geometry(root, 1024, 680))
         root.update()
         main_frame = gui._view.plot_area.main_frame
         history_frame = gui._view.history.frame
@@ -695,7 +712,7 @@ def test_plot_gui_opens_capture_and_graph_options_simultaneously(tmp_path):
         graph_options_store=GraphOptionsStore(),
     )
     try:
-        root.geometry('960x720')
+        root.geometry(_scaled_geometry(root, 960, 720))
         cap_btn = gui._view.toolbar.capture_options_toggle_button
         gopt_btn = gui._view.toolbar.graph_options_toggle_button
         cap_frame = gui._view.capture.frame
