@@ -388,7 +388,7 @@ def test_setup_capture_options_frame_does_not_overwrite_spectrometer_properties(
 
     frame = gui._view.build_capture_options_frame(
         tk_root,
-        gui._acquisition,
+        gui._build_capture_panel_config(),
         gui._make_view_config().capture_callbacks,
     )
     sm = gui._acquisition.spectrometer
@@ -570,7 +570,9 @@ def test_initial_integration_config_and_setup_capture_options_capabilities(tk_ro
     assert cfg == {'mode': 'manual', 'value': pytest.approx(0.5)}
     assert disabled is True
     tb_frame = tb_gui._view.build_capture_options_frame(
-        tk_root, tb_gui._acquisition, tb_gui._make_view_config().capture_callbacks
+        tk_root,
+        tb_gui._build_capture_panel_config(),
+        tb_gui._make_view_config().capture_callbacks,
     )
     assert tb_gui._view.capture.capture_control is None
     assert tb_gui._view.capture.integration_control._exposure_limits == pytest.approx(
@@ -594,7 +596,9 @@ def test_initial_integration_config_and_setup_capture_options_capabilities(tk_ro
     )
     fake_gui = make_headless_plot_gui(spectrometer=fake_sm, refresh_type=RefreshType.NONE)
     fake_frame = fake_gui._view.build_capture_options_frame(
-        tk_root, fake_gui._acquisition, fake_gui._make_view_config().capture_callbacks
+        tk_root,
+        fake_gui._build_capture_panel_config(),
+        fake_gui._make_view_config().capture_callbacks,
     )
     cap_ctrl = fake_gui._view.capture.capture_control
     assert cap_ctrl._cd_cbox is None

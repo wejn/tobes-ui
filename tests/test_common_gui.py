@@ -326,7 +326,9 @@ def test_plot_gui_disabled_with_spectrometer_creates_no_capture_ui(monkeypatch):
 
     # build_capture_options_frame must not create capture/integration controls
     gui._view.build_capture_options_frame(
-        None, gui._acquisition, gui._make_view_config().capture_callbacks
+        None,
+        gui._build_capture_panel_config(),
+        gui._make_view_config().capture_callbacks,
     )
     assert gui._view.capture.integration_control is None
     assert gui._view.capture.capture_control is None

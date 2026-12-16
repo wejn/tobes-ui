@@ -10,7 +10,6 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
 from tobes_ui.common_gui import (
-    AcquisitionRunner,
     attach_tk_canvas_size_sync,
     configure_default_styles,
     set_status_label,
@@ -106,11 +105,29 @@ class PlotCanvasCallbacks:
 
 
 @dataclass(frozen=True)
-class CaptureControlCallbacks:
-    """Capture-panel pipeline callbacks wired by PlotView."""
+class CapturePanelConfig:  # pylint: disable=too-many-instance-attributes
+    """Static capability and initial-value snapshot needed to build capture controls."""
 
+    refresh_type: RefreshType
+    has_spectrometer: bool = False
+    integration_data: dict[str, Any] = field(default_factory=dict)
+    disabled_minmax: bool = False
+    exposure_limits_ms: tuple[float, float] = (1.0, 65535.0)
+    capture_data: dict[str, Any] | None = None
+    show_dark_corr: bool = False
+    show_nl_corr: bool = False
+    show_max_fps: bool = False
+    max_fps_limits: tuple[float, float] = (0.0, 999.0)
+
+
+@dataclass(frozen=True)
+class CaptureControlCallbacks:
+    """Capture-panel control callbacks wired by PlotView."""
+
+    on_integration: Callable[[dict], None]
     on_sampling: Callable[[dict], None]
     on_smoothing: Callable[[dict], None]
+    on_capture: Callable[[dict], None]
 
 
 @dataclass(frozen=True)
@@ -119,7 +136,7 @@ class PlotViewConfig:
 
     toolbar_action_groups: list[list[Any]]
     history_action_groups: list[list[Any]]
-    acquisition: AcquisitionRunner
+    capture_config: CapturePanelConfig
     canvas_callbacks: PlotCanvasCallbacks
     capture_callbacks: CaptureControlCallbacks
     navigation_action_specs: list[ActionSpec]
@@ -285,7 +302,7 @@ class PlotView:  # pylint: disable=too-many-public-methods
             plot_and_opt_frame
         )
         self.capture.frame = self.build_capture_options_frame(
-            plot_and_opt_frame, config.acquisition, config.capture_callbacks
+            plot_and_opt_frame, config.capture_config, config.capture_callbacks
         )
         self.plot_area.plot_frame = self.build_plot_frame(
             plot_and_opt_frame, config.canvas_callbacks
@@ -429,7 +446,7 @@ class PlotView:  # pylint: disable=too-many-public-methods
     def build_capture_options_frame(
         self,
         parent,
-        acquisition: AcquisitionRunner,
+        capture_config: CapturePanelConfig,
         callbacks: CaptureControlCallbacks,
     ):
         """Build collapsible capture options panel for integration, sampling, smoothing, etc."""
@@ -440,9 +457,9 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
         Separator(cof_outer, orient="horizontal").grid(row=0, column=0, sticky='ew')
 
-        if acquisition.refresh_type == RefreshType.DISABLED:
+        if capture_config.refresh_type == RefreshType.DISABLED:
             self._populate_disabled_capture_frame(
-                cof_outer, acquisition.spectrometer is not None
+                cof_outer, capture_config.has_spectrometer
             )
             return cof_outer
 
@@ -458,13 +475,12 @@ class PlotView:  # pylint: disable=too-many-public-methods
         )
         cof.grid(row=1, column=0, sticky='nsew', padx=5, pady=5)
 
-        initial_ic, disabled_minmax = acquisition.initial_integration_config()
         self.capture.integration_control = IntegrationControl(
             cof,
-            data=initial_ic,
-            disabled_minmax=disabled_minmax,
-            exposure_limits=acquisition.exposure_limits_ms(),
-            on_change=acquisition.apply_integration_control,
+            data=capture_config.integration_data,
+            disabled_minmax=capture_config.disabled_minmax,
+            exposure_limits=capture_config.exposure_limits_ms,
+            on_change=callbacks.on_integration,
         )
         self.capture.sampling_control = SamplingControl(
             cof, on_change=callbacks.on_sampling
@@ -478,17 +494,15 @@ class PlotView:  # pylint: disable=too-many-public-methods
             self.capture.smoothing_control,
         ]
 
-        capture_cfg = acquisition.initial_capture_config()
-        if capture_cfg is not None:
-            props = acquisition.property_names()
+        if capture_config.capture_data is not None:
             self.capture.capture_control = CaptureControl(
                 cof,
-                data=capture_cfg[0],
-                show_dark_corr='correct_dark_counts' in props,
-                show_nl_corr='correct_nonlinearity' in props,
-                show_max_fps='max_fps' in props,
-                max_fps_limits=acquisition.max_fps_limits(),
-                on_change=acquisition.apply_capture_control,
+                data=capture_config.capture_data,
+                show_dark_corr=capture_config.show_dark_corr,
+                show_nl_corr=capture_config.show_nl_corr,
+                show_max_fps=capture_config.show_max_fps,
+                max_fps_limits=capture_config.max_fps_limits,
+                on_change=callbacks.on_capture,
             )
             controls.append(self.capture.capture_control)
 

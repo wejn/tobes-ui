@@ -27,6 +27,7 @@ from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.plot_state import PlotState, StateChange
 from tobes_ui.plot_view import (
     CaptureControlCallbacks,
+    CapturePanelConfig,
     PlotCanvasCallbacks,
     PlotView,
     PlotViewConfig,
@@ -171,19 +172,45 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             ),
         ]
 
+    def _build_capture_panel_config(self) -> CapturePanelConfig:
+        """Snapshot spectrometer capabilities and initial control values for PlotView."""
+        acq = self._acquisition
+        if acq.refresh_type == RefreshType.DISABLED:
+            return CapturePanelConfig(
+                refresh_type=RefreshType.DISABLED,
+                has_spectrometer=acq.spectrometer is not None,
+            )
+        initial_ic, disabled_minmax = acq.initial_integration_config()
+        capture_cfg = acq.initial_capture_config()
+        props = acq.property_names() if capture_cfg is not None else ()
+        return CapturePanelConfig(
+            refresh_type=acq.refresh_type,
+            has_spectrometer=acq.spectrometer is not None,
+            integration_data=initial_ic,
+            disabled_minmax=disabled_minmax,
+            exposure_limits_ms=acq.exposure_limits_ms(),
+            capture_data=capture_cfg[0] if capture_cfg is not None else None,
+            show_dark_corr='correct_dark_counts' in props,
+            show_nl_corr='correct_nonlinearity' in props,
+            show_max_fps='max_fps' in props,
+            max_fps_limits=acq.max_fps_limits(),
+        )
+
     def _make_view_config(self) -> PlotViewConfig:
         return PlotViewConfig(
             toolbar_action_groups=self._toolbar_action_groups(),
             history_action_groups=self._history_action_groups(),
-            acquisition=self._acquisition,
+            capture_config=self._build_capture_panel_config(),
             canvas_callbacks=PlotCanvasCallbacks(
                 on_scroll=self._on_plot_scroll,
                 on_motion=self._on_plot_motion,
                 on_leave=self._on_plot_leave,
             ),
             capture_callbacks=CaptureControlCallbacks(
+                on_integration=self._apply_integration_ctrl,
                 on_sampling=self._apply_sampling_ctrl,
                 on_smoothing=self._apply_smoothing_ctrl,
+                on_capture=self._apply_capture_ctrl,
             ),
             navigation_action_specs=self._navigation_action_specs(),
             history_callbacks=self._make_history_callbacks(),
@@ -529,6 +556,10 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
     def _update_window_title(self) -> None:
         self._view.set_window_title(self._format_window_title())
 
+    def _apply_integration_ctrl(self, data):
+        """Apply Integration Control updates via AcquisitionRunner."""
+        self._acquisition.apply_integration_control(data)
+
     def _apply_sampling_ctrl(self, data):
         """Applies Sampling Control data."""
         LOGGER.debug(data)
@@ -542,6 +573,10 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         processed = self._pipeline.apply_smoothing(data)
         delta = self._state.set_live_spectrum(processed)
         self._apply_state_change(delta, 'smoothing ctrl')
+
+    def _apply_capture_ctrl(self, data):
+        """Apply Capture Control updates via AcquisitionRunner."""
+        self._acquisition.apply_capture_control(data)
 
     def _on_capture_stop(self):
         """Event that runs when capture is stopped in refresh loop."""
