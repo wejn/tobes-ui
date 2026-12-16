@@ -11,7 +11,8 @@ from tobes_ui.loaders.hopoo import HopooLoader
 from tobes_ui.loaders.hpcs_310 import Hpcs310Loader
 from tobes_ui.loaders.json import JsonLoader
 from tobes_ui.loaders.ohs import OhsFileLoader
-from tobes_ui.spectrometer import Spectrum
+from tobes_ui.loaders.plain_csv import CsvLoader
+from tobes_ui.spectrometer import ExposureMode, ExposureStatus, Spectrum
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access
 # pylint: disable=too-few-public-methods
@@ -29,10 +30,20 @@ LOADER_CASES = [
 def test_all_loader_plugins_loaded_without_failures():
     assert not tobes_ui.loaders.failed_plugins()
     registered_types = Loader.loader_types()
-    for expected in ('json', 'hpcs', 'hpcs-csv', 'hpcs310', 'hpcs310-csv', 'ohs', 'hopoo-ohs'):
+    for expected in (
+        'json',
+        'hpcs',
+        'hpcs-csv',
+        'hpcs310',
+        'hpcs310-csv',
+        'ohs',
+        'hopoo-ohs',
+        'csv',
+    ):
         assert expected in registered_types
     for loader_cls, _, _ in LOADER_CASES:
         assert loader_cls in Loader._registry
+    assert CsvLoader in Loader._registry
 
 
 def test_loader_abc_blocks_incomplete_subclasses_and_allows_plugins(monkeypatch):
@@ -52,6 +63,8 @@ def test_loader_abc_blocks_incomplete_subclasses_and_allows_plugins(monkeypatch)
         assert not loader_cls.__abstractmethods__
         instance = loader_cls()
         assert isinstance(instance, Loader)
+    assert not CsvLoader.__abstractmethods__
+    assert isinstance(CsvLoader(), Loader)
 
 
 @pytest.mark.parametrize(('loader_cls', 'canonical_type', 'sample_path'), LOADER_CASES)
@@ -123,6 +136,79 @@ def test_loader_load_errors_raise_value_error(tmp_path):
     missing = tmp_path / 'does_not_exist.json'
     with pytest.raises(ValueError, match='No loader implementation can take'):
         Loader.load(str(missing))
+
+
+def test_plain_csv_loader_formats_interpolation_and_rejections(tmp_path):
+    assert CsvLoader.load.__func__ is Loader.load.__func__
+    assert inspect.signature(CsvLoader.from_file) == inspect.signature(Loader.from_file)
+
+    # 1. Plain two-column CSV without header
+    no_hdr = tmp_path / 'plain_lamp.csv'
+    no_hdr.write_text('400,10.5\n500,25.0\n600,15.5\n', encoding='utf-8')
+    spec_auto, canon_auto = Loader.load(str(no_hdr))
+    assert canon_auto == f'csv:{no_hdr}'
+    assert spec_auto.spd == {400: 10.5, 500: 25.0, 600: 15.5}
+    assert spec_auto.wavelengths_raw == [400, 500, 600]
+    assert spec_auto.spd_raw == [10.5, 25.0, 15.5]
+    assert spec_auto.wavelength_range == range(400, 600)
+    assert spec_auto.name == 'plain_lamp'
+    assert spec_auto.y_axis == 'counts'
+    assert spec_auto.time is None
+    assert spec_auto.status == ExposureStatus.NORMAL
+    assert spec_auto.exposure == ExposureMode.MANUAL
+    assert not spec_auto.meta
+
+    spec_eq, canon_eq = Loader.load(f'csv={no_hdr}')
+    assert canon_eq == f'csv:{no_hdr}'
+    assert spec_eq.spd == spec_auto.spd
+
+    # 2. CSV with UTF-8 BOM, blank lines, whitespace, and header row
+    with_hdr = tmp_path / 'hdr_lamp.csv'
+    with_hdr.write_text(
+        '\ufeff  wavelength_nm , intensity_uW \n\n450 , 12.0\n\n550 , 42.5\n',
+        encoding='utf-8',
+    )
+    spec_hdr, canon_hdr = Loader.load(f'csv:{with_hdr}')
+    assert canon_hdr == f'csv:{with_hdr}'
+    assert spec_hdr.y_axis == 'intensity_uW'
+    assert spec_hdr.meta == {'header': ['wavelength_nm', 'intensity_uW']}
+    assert spec_hdr.spd == {450: 12.0, 550: 42.5}
+
+    # 3. Fractional and unsorted wavelengths preserve raw values and linearly interpolate spd
+    frac = tmp_path / 'frac.csv'
+    frac.write_text('wl,flux\n402.5,20.0\n400.5,10.0\n', encoding='utf-8')
+    spec_frac = CsvLoader.from_file(str(frac))
+    assert spec_frac.wavelengths_raw == [400.5, 402.5]
+    assert spec_frac.spd_raw == [10.0, 20.0]
+    assert spec_frac.spd == pytest.approx({400: 10.0, 401: 12.5, 402: 17.5, 403: 20.0})
+
+
+def test_plain_csv_loader_rejects_other_formats_and_bad_rows(tmp_path):
+    for sample_name in (
+        'overcast-hpcs320.csv',
+        'HPCS-310.csv',
+        'halogen.json',
+        'overcast-hpcs320.ohs',
+    ):
+        with pytest.raises(ValueError, match="Can't read"):
+            CsvLoader.from_file(str(EXAMPLES_DIR / sample_name))
+
+    bad_cases = [
+        ('three_cols.csv', 'wl,counts,extra\n400,1,2\n500,2,3\n'),
+        ('two_headers.csv', 'h1,h2\nh3,h4\n400,1\n500,2\n'),
+        ('single_point.csv', '400,10.0\n'),
+        ('duplicate_wl.csv', '400,10.0\n400,12.0\n'),
+        ('nan_val.csv', '400,nan\n500,10.0\n'),
+        ('empty.csv', '\n\n'),
+    ]
+    for fname, content in bad_cases:
+        bad_path = tmp_path / fname
+        bad_path.write_text(content, encoding='utf-8')
+        with pytest.raises(ValueError, match="Can't read"):
+            CsvLoader.from_file(str(bad_path))
+
+    with pytest.raises(ValueError, match='not a file'):
+        CsvLoader.from_file(str(tmp_path / 'missing.csv'))
 
 
 def test_typed_target_helpers():
