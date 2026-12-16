@@ -25,6 +25,7 @@ from tobes_ui.common_gui import (
 )
 from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.graphs import graph_class_for_type
+from tobes_ui.history_treeview import HistoryCallbacks
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.plot_state import PlotState, StateChange
 from tobes_ui.plot_view import (
@@ -159,6 +160,19 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         """Current capture refresh mode."""
         return self._acquisition.refresh_type
 
+    def _make_history_callbacks(self) -> HistoryCallbacks:
+        return HistoryCallbacks(
+            on_select=self.action_select,
+            on_visibility_change=self.action_visibility_change,
+            on_locked_change=self.action_locked_change,
+            on_reference_change=self.action_reference_change,
+            on_save=self.action_save,
+            on_rename=self.action_rename,
+            on_delete=self.action_delete,
+            on_add_files=self.action_add_more_saved_files,
+            get_item=self._state.get_item,
+        )
+
     def _make_view_config(self) -> PlotViewConfig:
         return PlotViewConfig(
             toolbar_action_groups=self._toolbar_action_groups(),
@@ -174,7 +188,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 on_smoothing=self._apply_smoothing_ctrl,
             ),
             on_switch_graph_type=self.action_switch_graph_type,
-            history_owner=self,
+            history_callbacks=self._make_history_callbacks(),
         )
 
     def _update_status(self, message: str):

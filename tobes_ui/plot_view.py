@@ -19,7 +19,7 @@ from tobes_ui.controls.sampling import SamplingControl
 from tobes_ui.controls.smoothing import SmoothingControl
 from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
 from tobes_ui.graph_options import GraphOptionsPanel
-from tobes_ui.history_treeview import HistoryTreeview
+from tobes_ui.history_treeview import HistoryCallbacks, HistoryTreeview
 from tobes_ui.logger import LOGGER
 from tobes_ui.plot_state import StateChange
 from tobes_ui.tooltip import ToolTip
@@ -119,7 +119,7 @@ class PlotViewConfig:
     canvas_callbacks: PlotCanvasCallbacks
     capture_callbacks: CaptureControlCallbacks
     on_switch_graph_type: Callable[[bool], None]
-    history_owner: Any
+    history_callbacks: HistoryCallbacks
 
 
 class PlotView:  # pylint: disable=too-many-public-methods
@@ -268,7 +268,7 @@ class PlotView:  # pylint: disable=too-many-public-methods
         self.plot_area.main_frame = main_frame
 
         self.history.frame = self.build_history_frame(
-            main_frame, config.history_action_groups, config.history_owner
+            main_frame, config.history_action_groups, config.history_callbacks
         )
 
         plot_and_opt_frame = CollapsibleFrame(main_frame, orient="vertical")
@@ -291,7 +291,10 @@ class PlotView:  # pylint: disable=too-many-public-methods
         return main_frame
 
     def build_history_frame(
-        self, parent, history_action_groups: list[list[Any]], history_owner
+        self,
+        parent,
+        history_action_groups: list[list[Any]],
+        history_callbacks: HistoryCallbacks,
     ):
         """Build collapsible history panel with toolbar and Treeview."""
         outer_frame = tk.Frame(parent)
@@ -326,7 +329,7 @@ class PlotView:  # pylint: disable=too-many-public-methods
         tree_frame.grid_rowconfigure(0, weight=1)
         tree_frame.grid_columnconfigure(0, weight=1)
 
-        tree = HistoryTreeview(tree_frame, plot_window=history_owner)
+        tree = HistoryTreeview(tree_frame, callbacks=history_callbacks)
         scrollbar = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=tree.yview)
         tree.configure(yscrollcommand=scrollbar.set)
 

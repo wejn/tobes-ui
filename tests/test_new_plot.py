@@ -14,7 +14,7 @@ from tobes_ui.graphs import (
     OptionApplyResult,
     XYGraph,
 )
-from tobes_ui.history_treeview import HistoryTreeview
+from tobes_ui.history_treeview import HistoryCallbacks, HistoryTreeview
 from tobes_ui.plot_view import (
     HistoryWidgets,
     PlotAreaWidgets,
@@ -499,24 +499,14 @@ def test_actions_use_item_uid_and_handle_live_capture_and_snapshot(monkeypatch):
 def test_history_treeview_name_heading_click_does_not_call_action_select():
     calls = []
 
-    class _PlotWindowStub:
-        def action_visibility_change(self, uids, mode='toggle'):
-            calls.append(('vis', uids, mode))
-
-        def action_locked_change(self, uids, mode='toggle'):
-            calls.append(('lock', uids, mode))
-
-        def action_save(self, uids):
-            calls.append(('save', uids))
-
-        def action_reference_change(self, uids, mode='toggle'):
-            calls.append(('ref', uids, mode))
-
-        def action_select(self, uids):
-            calls.append(('select', uids))
-
     tv = HistoryTreeview.__new__(HistoryTreeview)
-    tv._plot_window = _PlotWindowStub()
+    tv._callbacks = HistoryCallbacks(
+        on_visibility_change=lambda uids, mode='toggle': calls.append(('vis', uids, mode)),
+        on_locked_change=lambda uids, mode='toggle': calls.append(('lock', uids, mode)),
+        on_save=lambda uids: calls.append(('save', uids)),
+        on_reference_change=lambda uids, mode='toggle': calls.append(('ref', uids, mode)),
+        on_select=lambda uids: calls.append(('select', uids)),
+    )
     tv._uid_to_iid = {101: 'I001', 102: 'I002'}
     tv._iid_to_uid = {'I001': 101, 'I002': 102}
     tv.identify_region = lambda _x, _y: 'heading'
@@ -777,7 +767,7 @@ def test_history_treeview_dirty_heading_click_and_save_abort_on_cancel(tmp_path)
     assert all(item.dirty for item in entries)
 
     tv = HistoryTreeview.__new__(HistoryTreeview)
-    tv._plot_window = gui
+    tv._callbacks = gui._make_history_callbacks()
     tv._uid_to_iid = {item.uid: f'I{i:03d}' for i, item in enumerate(entries, start=1)}
     tv._iid_to_uid = {iid: uid for uid, iid in tv._uid_to_iid.items()}
     tv.identify_region = lambda _x, _y: 'heading'

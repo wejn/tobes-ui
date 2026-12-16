@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tobes_ui.history_treeview import HistoryTreeview
+from tobes_ui.history_treeview import HistoryCallbacks, HistoryTreeview
 from tobes_ui.types import RefreshType
 
 from tests.gui_helpers import make_headless_plot_gui
@@ -29,7 +29,7 @@ def _tk_root_fixture():
 
 def test_history_treeview_flag_columns_minwidth_and_live_tooltip_lifecycle(tk_root):
     gui = make_headless_plot_gui(refresh_type=RefreshType.DISABLED)
-    tv = HistoryTreeview(tk_root, plot_window=gui)
+    tv = HistoryTreeview(tk_root, callbacks=gui._make_history_callbacks())
 
     default_font = tkfont.nametofont('TkDefaultFont')
     bold_font = default_font.copy()
@@ -78,7 +78,7 @@ def test_history_treeview_flag_columns_minwidth_and_live_tooltip_lifecycle(tk_ro
 def test_history_treeview_tooltip_text_for_all_regions_and_flags():
     gui = make_headless_plot_gui(refresh_type=RefreshType.NONE, auto_capture=False)
     tv = HistoryTreeview.__new__(HistoryTreeview)
-    tv._plot_window = gui
+    tv._callbacks = gui._make_history_callbacks()
     tv._uid_to_iid = {}
     tv._iid_to_uid = {}
     tv._current_iid = None
@@ -130,7 +130,7 @@ def test_history_treeview_tooltip_text_for_all_regions_and_flags():
 
 def test_history_treeview_natural_width_tracks_longest_name(tk_root):
     gui = make_headless_plot_gui(refresh_type=RefreshType.DISABLED)
-    tv = HistoryTreeview(tk_root, plot_window=gui)
+    tv = HistoryTreeview(tk_root, callbacks=gui._make_history_callbacks())
 
     base_w = tv.natural_width()
     short_spec = make_spectrum({500: 100.0}, name='A')
@@ -153,3 +153,63 @@ def test_history_treeview_natural_width_tracks_longest_name(tk_root):
     # Removing the long entry shrinks natural_width back to short_w
     tv.delete_item(long_item)
     assert tv.natural_width() == short_w
+
+
+def test_history_treeview_standalone_callback_dispatch_without_plot_gui(tk_root):
+    from tobes_ui.captured_spectrum import CapturedSpectrum  # pylint: disable=import-outside-toplevel
+
+    calls = []
+    item = CapturedSpectrum(
+        spectrum=make_spectrum({500: 120.0}, name='Standalone'),
+        visible=True,
+        locked=False,
+        dirty=True,
+    )
+    uid = item.uid
+    callbacks = HistoryCallbacks(
+        on_select=lambda uids: calls.append(('select', uids)),
+        on_visibility_change=lambda uids, mode='toggle': calls.append(('vis', uids, mode)),
+        on_locked_change=lambda uids, mode='toggle': calls.append(('lock', uids, mode)),
+        on_reference_change=lambda uids, mode='toggle': calls.append(('ref', uids, mode)),
+        on_save=lambda uids: calls.append(('save', uids)),
+        on_rename=lambda uids: calls.append(('rename', uids)),
+        on_delete=lambda uids: calls.append(('delete', uids)),
+        on_add_files=lambda: calls.append(('add_files',)),
+        get_item=lambda requested: item if requested == uid else None,
+    )
+
+    tv = HistoryTreeview(tk_root, callbacks=callbacks)
+    tv.add_item(item, select=True)
+    iid = tv._uid_to_iid[uid]
+    tv.selection_set((iid,))
+
+    assert 'Standalone' in tv.tooltip_text_for('cell', 'name', iid)
+
+    tv._on_select(SimpleNamespace())
+    tv._on_vis_toggle(SimpleNamespace())
+    tv._on_lock_toggle(SimpleNamespace())
+    tv._on_ref_toggle(SimpleNamespace())
+    tv._on_save(SimpleNamespace())
+    tv._on_rename(SimpleNamespace())
+    tv._on_delete(SimpleNamespace())
+
+    tv.identify_region = lambda _x, _y: 'nothing'
+    tv.identify_column = lambda _x: '#0'
+    tv._on_double_click(SimpleNamespace(x=5, y=5, num=1))
+
+    tv.identify_region = lambda _x, _y: 'cell'
+    tv.identify_row = lambda _y: iid
+    tv.identify_column = lambda _x: '#2'  # locked
+    tv._on_double_click(SimpleNamespace(x=5, y=5, num=1))
+
+    assert calls == [
+        ('select', [uid]),
+        ('vis', [uid], 'toggle'),
+        ('lock', [uid], 'toggle'),
+        ('ref', [uid], 'toggle'),
+        ('save', [uid]),
+        ('rename', [uid]),
+        ('delete', [uid]),
+        ('add_files',),
+        ('lock', [uid], 'toggle'),
+    ]

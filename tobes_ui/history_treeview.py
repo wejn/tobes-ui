@@ -87,11 +87,26 @@ def _compute_column_width(
     return (tight_w, tight_w)
 
 
-def with_plot_window_and_selection(func):
-    """Wrapper that ensures plot window and selection are set"""
+@dataclass(frozen=True)
+class HistoryCallbacks:  # pylint: disable=too-many-instance-attributes
+    """Typed action and item-lookup callbacks injected into HistoryTreeview."""
+
+    on_select: Callable[[list[int]], None] | None = None
+    on_visibility_change: Callable[..., None] | None = None
+    on_locked_change: Callable[..., None] | None = None
+    on_reference_change: Callable[..., None] | None = None
+    on_save: Callable[[list[int]], None] | None = None
+    on_rename: Callable[[list[int]], None] | None = None
+    on_delete: Callable[[list[int]], None] | None = None
+    on_add_files: Callable[[], None] | None = None
+    get_item: Callable[[int], CapturedSpectrum | None] | None = None
+
+
+def with_selection(func):
+    """Wrapper that ensures callbacks and selection are set."""
     @wraps(func)
     def wrapper(self, *args, **kwargs):
-        if self._plot_window is None:  # pylint: disable=protected-access
+        if self._callbacks is None:  # pylint: disable=protected-access
             return
 
         if not self.selection():
@@ -127,8 +142,8 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
     NOT_VISIBLE_TAG = 'notvisible'
     LIVE_TAG = 'live'
 
-    def __init__(self, parent, plot_window=None, **kwargs):
-        self._plot_window = plot_window
+    def __init__(self, parent, callbacks: HistoryCallbacks | None = None, **kwargs):
+        self._callbacks = callbacks
         self._current_iid = None  # currently active iid in the treeview
         self._uid_to_iid = {}  # unique id to insertion index
         self._iid_to_uid = {}  # insertion index to unique id
@@ -225,15 +240,12 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
         return None
 
     def _item_for_iid(self, iid: str | None) -> CapturedSpectrum | None:
-        if not iid or self._plot_window is None:
+        if not iid or self._callbacks is None or self._callbacks.get_item is None:
             return None
         uid = getattr(self, '_iid_to_uid', {}).get(iid)
         if uid is None:
             return None
-        state = getattr(self._plot_window, '_state', None)
-        if state is None or not hasattr(state, 'get_item'):
-            return None
-        return state.get_item(uid)
+        return self._callbacks.get_item(uid)
 
     def tooltip_text_for(
         self, region: str, col_key: str | None, iid: str | None
@@ -291,9 +303,14 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
         self.selection_remove(self.selection())
         self.focus("")
 
+    @staticmethod
+    def _invoke(cb, *args, **kwargs):
+        if cb is not None:
+            cb(*args, **kwargs)
+
     def _on_click(self, event):
         """Handler for clicking points on the history."""
-        if self._plot_window is None:
+        if self._callbacks is None:
             return
         region = self.identify_region(event.x, event.y)
         if region != 'heading':
@@ -305,27 +322,29 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
         col_key = list(self.HISTORY_COLUMNS.keys())[int(col_id[1:]) - 1]
         uids = list(self._uid_to_iid.keys())  # all
         num_to_mode = {1: 'set', 2: 'toggle', 3: 'unset'}
+        cb = self._callbacks
         match col_key:
             case 'visible':
-                self._plot_window.action_visibility_change(uids, mode=num_to_mode[event.num])
+                self._invoke(cb.on_visibility_change, uids, mode=num_to_mode[event.num])
             case 'locked':
-                self._plot_window.action_locked_change(uids, mode=num_to_mode[event.num])
+                self._invoke(cb.on_locked_change, uids, mode=num_to_mode[event.num])
             case 'dirty':
-                self._plot_window.action_save(uids)
+                self._invoke(cb.on_save, uids)
             case 'reference':
                 if event.num == 3:
-                    self._plot_window.action_reference_change(None, mode='unset')
+                    self._invoke(cb.on_reference_change, None, mode='unset')
             case _:
                 LOGGER.debug('action %s has no click-%d handler', col_key, event.num)
 
     def _on_double_click(self, event):
         """Handler for dblclicking points on the history."""
-        if self._plot_window is None:
+        if self._callbacks is None:
             return
 
+        cb = self._callbacks
         region = self.identify_region(event.x, event.y)
         if region == 'nothing':
-            self._plot_window.action_add_more_saved_files()
+            self._invoke(cb.on_add_files)
         elif region == 'heading':
             self._on_click(event)
         elif region == 'cell':
@@ -333,62 +352,61 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
             col_id = self.identify_column(event.x)
             col_key = list(self.HISTORY_COLUMNS.keys())[int(col_id[1:]) - 1]
             uid = self._iid_to_uid[iid]
-            #LOGGER.debug('on entry: (%s,%s,%s) / %s', iid, uid, idx, col_key)
             match col_key:
                 case 'visible':
-                    self._plot_window.action_visibility_change([uid], mode='toggle')
+                    self._invoke(cb.on_visibility_change, [uid], mode='toggle')
                 case 'locked':
-                    self._plot_window.action_locked_change([uid], mode='toggle')
+                    self._invoke(cb.on_locked_change, [uid], mode='toggle')
                 case 'dirty':
-                    self._plot_window.action_save([uid])
+                    self._invoke(cb.on_save, [uid])
                 case 'reference':
-                    self._plot_window.action_reference_change([uid], mode='toggle')
+                    self._invoke(cb.on_reference_change, [uid], mode='toggle')
                 case 'name':
-                    self._plot_window.action_select([uid])
+                    self._invoke(cb.on_select, [uid])
                 case _:
                     LOGGER.debug('action %s has no dblclick handler', col_key)
 
-    @with_plot_window_and_selection
+    @with_selection
     def _on_vis_toggle(self, _event):
         """Handler for toggling visibility on from the treeview (history)"""
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        self._plot_window.action_visibility_change(uids, mode='toggle')
+        self._invoke(self._callbacks.on_visibility_change, uids, mode='toggle')
 
-    @with_plot_window_and_selection
+    @with_selection
     def _on_lock_toggle(self, _event):
         """Handler for toggling lock on from the treeview (history)"""
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        self._plot_window.action_locked_change(uids, mode='toggle')
+        self._invoke(self._callbacks.on_locked_change, uids, mode='toggle')
 
-    @with_plot_window_and_selection
+    @with_selection
     def _on_ref_toggle(self, _event):
         """Handler for toggling reference on from the treeview (history)"""
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        self._plot_window.action_reference_change(uids, mode='toggle')
+        self._invoke(self._callbacks.on_reference_change, uids, mode='toggle')
 
-    @with_plot_window_and_selection
+    @with_selection
     def _on_save(self, _event):
         """Handler for saving items from the treeview (history)"""
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        self._plot_window.action_save(uids)
+        self._invoke(self._callbacks.on_save, uids)
 
-    @with_plot_window_and_selection
+    @with_selection
     def _on_rename(self, _event):
         """Handler for renaming items from the treeview (history)"""
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        self._plot_window.action_rename(uids)
+        self._invoke(self._callbacks.on_rename, uids)
 
-    @with_plot_window_and_selection
+    @with_selection
     def _on_select(self, _event):
         """Handler for selecting entries from the treeview (history)"""
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        self._plot_window.action_select(uids)
+        self._invoke(self._callbacks.on_select, uids)
 
-    @with_plot_window_and_selection
+    @with_selection
     def _on_delete(self, _event):
         """Handler for deleting entries from the treeview (+history)"""
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
-        self._plot_window.action_delete(uids)
+        self._invoke(self._callbacks.on_delete, uids)
 
     def _values_for(self, item):
         """Give treeview values for given item"""
