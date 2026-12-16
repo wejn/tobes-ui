@@ -76,10 +76,11 @@ class GraphLine(XYGraph):
 
     def __init__(  # pylint: disable=too-many-arguments
         self, canvas, spectrum=None, additional_items=None, options=None,
-        *, current_item=None, reference=None,
+        *, current_item=None, reference=None, app_settings=None,
     ):
-        super().__init__(canvas, spectrum, additional_items, options=options,
-                         current_item=current_item, reference=reference)
+        super().__init__(
+            canvas, spectrum, additional_items, options=options,
+            current_item=current_item, reference=reference, app_settings=app_settings)
 
         self._line, = self._axis.plot([], [], 'b-', linewidth=1, zorder=5)
         self._shadow_pool = ArtistPool()
@@ -211,15 +212,26 @@ class GraphSpectrum(XYGraph):
         *,
         current_item=None,
         reference=None,
-        rainbow_mode: str = DEFAULT_RAINBOW_MODE,
-        rainbow_image_path: str = '',
+        rainbow_mode: str | None = None,
+        rainbow_image_path: str | None = None,
+        app_settings=None,
     ):
-        super().__init__(canvas, spectrum, additional_items, options=options,
-                         current_item=current_item, reference=reference)
+        super().__init__(
+            canvas, spectrum, additional_items, options=options,
+            current_item=current_item, reference=reference, app_settings=app_settings)
 
         self._range = None
-        self._rainbow_mode = rainbow_mode
-        self._rainbow_image_path = str(rainbow_image_path)
+        self._rainbow_mode = (
+            rainbow_mode
+            if rainbow_mode is not None
+            else (app_settings.rainbow_mode if app_settings is not None else DEFAULT_RAINBOW_MODE)
+        )
+        raw_path = (
+            rainbow_image_path
+            if rainbow_image_path is not None
+            else (app_settings.rainbow_image_path if app_settings is not None else '')
+        )
+        self._rainbow_image_path = str(raw_path)
 
         self._im = self._axis.imshow(
                 [[0, 0, 0], [0, 0, 0]],
@@ -244,6 +256,10 @@ class GraphSpectrum(XYGraph):
         self._line, = self._axis.plot([], [], 'k-', linewidth=1)
 
         self.update(spectrum, additional_items, current_item=current_item, reference=reference)
+
+    def apply_app_settings(self, settings) -> bool:
+        """Apply updated rainbow source settings and return whether redraw is needed."""
+        return self.set_rainbow_source(settings.rainbow_mode, settings.rainbow_image_path)
 
     def set_rainbow_source(self, mode: str, image_path: str = '') -> bool:
         """Update rainbow strip preset/image and refresh active image data if changed."""
@@ -350,10 +366,11 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
 
     def __init__(  # pylint: disable=too-many-arguments
         self, canvas, spectrum=None, additional_items=None, options=None,
-        *, current_item=None, reference=None,
+        *, current_item=None, reference=None, app_settings=None,
     ):
-        super().__init__(canvas, spectrum, additional_items, options=options,
-                         current_item=current_item, reference=reference)
+        super().__init__(
+            canvas, spectrum, additional_items, options=options,
+            current_item=current_item, reference=reference, app_settings=app_settings)
 
         self._kwargs = {
                 'annotate_kwargs': {'annotate':False},
@@ -641,10 +658,11 @@ class GraphTM3018(Graph):
 
     def __init__(  # pylint: disable=too-many-arguments
         self, canvas, spectrum=None, additional_items=None, options=None,
-        *, current_item=None, reference=None,
+        *, current_item=None, reference=None, app_settings=None,
     ):
-        super().__init__(canvas, spectrum, additional_items, options=options,
-                         current_item=current_item, reference=reference)
+        super().__init__(
+            canvas, spectrum, additional_items, options=options,
+            current_item=current_item, reference=reference, app_settings=app_settings)
 
         self._kwargs = {
                 'annotate_kwargs': {'annotate': False},

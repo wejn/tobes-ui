@@ -300,6 +300,9 @@ def test_plot_gui_loads_persisted_settings_and_handles_save_error(monkeypatch, t
         def redraw(self):
             pass
 
+        def apply_app_settings(self, _settings):
+            return False
+
         def destroy(self):
             pass
 

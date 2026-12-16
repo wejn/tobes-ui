@@ -246,6 +246,9 @@ def test_plot_gui_initializes_state_before_ui_and_handles_disabled_with_spectrom
         def redraw(self):
             pass
 
+        def apply_app_settings(self, _settings):
+            return False
+
         def destroy(self):
             pass
 

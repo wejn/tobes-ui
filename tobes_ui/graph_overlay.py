@@ -53,10 +53,11 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
 
     def __init__(  # pylint: disable=too-many-arguments
         self, canvas, spectrum=None, additional_items=None, options=None,
-        *, current_item=None, reference=None,
+        *, current_item=None, reference=None, app_settings=None,
     ):
-        super().__init__(canvas, spectrum, additional_items, options=options,
-                         current_item=current_item, reference=reference)
+        super().__init__(
+            canvas, spectrum, additional_items, options=options,
+            current_item=current_item, reference=reference, app_settings=app_settings)
         self._line_pool = ArtistPool()
         self._color_allocator = ColorAllocator()
         self._plotted_series: dict[object, SpectrumSeries] = {}

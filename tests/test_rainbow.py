@@ -138,3 +138,22 @@ def test_graph_spectrum_and_plot_gui_apply_rainbow_source_live(tmp_path):
         get_rainbow_strip(380, 780, mode='custom', image_path=str(custom_png)),
     )
     assert canvas.draw_idle_calls == 1
+
+
+def test_graph_apply_app_settings_hook_and_spectrum_constructor(tmp_path):
+    from tobes_ui.graphs import GraphLine  # pylint: disable=import-outside-toplevel
+
+    line = GraphLine(make_canvas())
+    assert line.apply_app_settings(AppSettings(rainbow_mode='cie_1964_10')) is False
+
+    custom_png = tmp_path / 'init_custom.png'
+    _make_nx1_png(custom_png, width=6)
+    spec = make_spectrum({wl: 50.0 for wl in range(380, 781, 10)}, name='direct-settings')
+    settings = AppSettings(rainbow_mode='custom', rainbow_image_path=str(custom_png))
+    sg = GraphSpectrum(make_canvas(), spectrum=spec, app_settings=settings)
+    arr = np.array(sg._im.get_array(), copy=True)
+    assert np.allclose(
+        arr, get_rainbow_strip(380, 780, mode='custom', image_path=str(custom_png))
+    )
+    assert sg.apply_app_settings(settings) is False
+    assert sg.apply_app_settings(AppSettings(rainbow_mode='cie_1931_2')) is True

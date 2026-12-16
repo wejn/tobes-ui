@@ -408,6 +408,7 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         *,
         current_item=None,
         reference=None,
+        app_settings=None,
     ):
         self._canvas = canvas
         self._fig = canvas.figure
@@ -483,6 +484,10 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         """Store updated option values for key and describe required UI updates."""
         self._options[key] = copy.deepcopy(dict(options))
         return OptionApplyResult()
+
+    def apply_app_settings(self, settings) -> bool:  # pylint: disable=unused-argument
+        """Apply relevant AppSettings changes; return True if graph needs redraw."""
+        return False
 
     def redraw(self):
         """Invalidate cached cursor background and queue a full canvas redraw."""
@@ -672,10 +677,11 @@ class XYGraph(Graph, ABC):
 
     def __init__(  # pylint: disable=too-many-arguments
         self, canvas, spectrum=None, additional_items=None, options=None,
-        *, current_item=None, reference=None,
+        *, current_item=None, reference=None, app_settings=None,
     ):
-        super().__init__(canvas, spectrum, additional_items, options=options,
-                         current_item=current_item, reference=reference)
+        super().__init__(
+            canvas, spectrum, additional_items, options=options,
+            current_item=current_item, reference=reference, app_settings=app_settings)
         self._xlim = self.DEFAULT_XLIM
         self._ylim = self.DEFAULT_YLIM
         self._axis.set_xlabel('Wavelength $\\lambda$ (nm)')

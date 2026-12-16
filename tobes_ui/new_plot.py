@@ -21,7 +21,7 @@ from tobes_ui.common_gui import (
     configure_window,
 )
 from tobes_ui.graph_options import GraphOptionsStore
-from tobes_ui.graphs import GraphSpectrum, graph_class_for_type
+from tobes_ui.graphs import graph_class_for_type
 from tobes_ui.history_treeview import HistoryCallbacks
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.plot_state import PlotState, StateChange
@@ -229,13 +229,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._sync_io_from_settings()
         self.action_auto_capture_into_history(settings.auto_capture)
 
-        if (
-            self._graph is not None
-            and hasattr(self._graph, 'set_rainbow_source')
-            and self._graph.set_rainbow_source(
-                settings.rainbow_mode, settings.rainbow_image_path
-            )
-        ):
+        if self._graph is not None and self._graph.apply_app_settings(settings):
             self._graph.redraw()
 
         if persist:
@@ -697,14 +691,6 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         graph_cls = graph_class_for_type(value)
         initial_opts = self._graph_options_store.options_for(value, graph_cls.OPTION_PANELS)
         current_item, spectrum, additional_items, reference = self._prepare_graph_inputs()
-        extra_kwargs = (
-            {
-                'rainbow_mode': self._settings.rainbow_mode,
-                'rainbow_image_path': self._settings.rainbow_image_path,
-            }
-            if issubclass(graph_cls, GraphSpectrum)
-            else {}
-        )
         with Timer("Graph init (type switch)"):
             self._graph = graph_cls(
                 canvas=self._view.plot_area.plot_canvas,
@@ -713,11 +699,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 options=initial_opts,
                 current_item=current_item,
                 reference=reference,
-                **extra_kwargs,
-            )
-        if not issubclass(graph_cls, GraphSpectrum) and hasattr(self._graph, 'set_rainbow_source'):
-            self._graph.set_rainbow_source(
-                self._settings.rainbow_mode, self._settings.rainbow_image_path
+                app_settings=self._settings,
             )
         self._graph_options = self._view.mount_graph_options(
             specs=graph_cls.OPTION_PANELS,
