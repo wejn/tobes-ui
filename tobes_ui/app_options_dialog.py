@@ -66,6 +66,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._save_graph_options_var = tk.BooleanVar(value=settings.save_graph_options)
         self._icon_size_var = tk.StringVar(value=settings.icon_size)
         self._window_geometry_mode_var = tk.StringVar(value=settings.window_geometry_mode)
+        self._remember_ui_state_var = tk.BooleanVar(value=settings.remember_ui_state)
         self._open_file_type_label_var = tk.StringVar(
             value=_OPEN_TYPE_TO_LABEL.get(
                 settings.open_file_type, _OPEN_TYPE_TO_LABEL[DEFAULT_OPEN_FILE_TYPE]
@@ -215,6 +216,22 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             "window_state.json). Default leaves placement to the window manager "
             "and removes window_state.json.",
         )
+
+        ttk.Label(section, text="UI state:").grid(
+            row=7, column=0, sticky='w', padx=(0, 8), pady=3
+        )
+        ui_state_cbox = ttk.Checkbutton(
+            section,
+            text="Remember UI state (open panels and history width)",
+            variable=self._remember_ui_state_var,
+        )
+        ToolTip(
+            ui_state_cbox,
+            "Remember which panels (history, capture options, graph options) are open "
+            "and the history panel sash position across sessions (saved to ui_state.json). "
+            "When disabled, any existing ui_state.json file is removed.",
+        )
+        ui_state_cbox.grid(row=7, column=1, sticky='w', pady=3)
         return section
 
     def _build_saving_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
@@ -479,6 +496,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             save_graph_options=bool(self._save_graph_options_var.get()),
             icon_size=self._icon_size_var.get(),
             window_geometry_mode=self._window_geometry_mode_var.get(),
+            remember_ui_state=bool(self._remember_ui_state_var.get()),
         )
 
     def validate(self) -> bool:
@@ -517,6 +535,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._save_graph_options_var.set(defaults.save_graph_options)
         self._icon_size_var.set(defaults.icon_size)
         self._window_geometry_mode_var.set(defaults.window_geometry_mode)
+        self._remember_ui_state_var.set(defaults.remember_ui_state)
         self._open_file_type_label_var.set(_OPEN_TYPE_TO_LABEL[defaults.open_file_type])
         self._file_template_var.set(defaults.file_template)
         self._skip_save_dialog_var.set(defaults.skip_save_dialog)
