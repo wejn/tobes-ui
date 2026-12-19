@@ -1015,3 +1015,83 @@ def test_plot_gui_shortcuts_fully_registered_in_view_registry():
         assert reg.all_sequences() == expected_root | expected_tree
     finally:
         gui._on_close()
+
+
+def test_packaged_icons_are_96x96_rgba():
+    from pathlib import Path  # pylint: disable=import-outside-toplevel
+    from PIL import Image  # pylint: disable=import-outside-toplevel
+
+    icon_dir = Path('tobes_ui/icons')
+    pngs = sorted(icon_dir.glob('*.png'))
+    assert len(pngs) == 28
+    for path in pngs:
+        with Image.open(path) as img:
+            assert img.size == (96, 96), f'{path.name} has size {img.size}'
+            assert img.mode == 'RGBA', f'{path.name} has mode {img.mode}'
+
+
+def test_icon_pixel_size_scales_with_dpi_and_falls_back_cleanly(monkeypatch):
+    from tobes_ui.ui_elements import icon_pixel_size  # pylint: disable=import-outside-toplevel
+
+    class _FakeWidget:
+        def __init__(self, dpi):
+            self._dpi = dpi
+
+        def winfo_fpixels(self, spec):
+            assert spec == '1i'
+            if isinstance(self._dpi, Exception):
+                raise self._dpi
+            return self._dpi
+
+    assert icon_pixel_size(_FakeWidget(72.0)) == 24
+    assert icon_pixel_size(_FakeWidget(96.0)) == 24
+    assert icon_pixel_size(_FakeWidget(144.0)) == 36
+    assert icon_pixel_size(_FakeWidget(192.0)) == 48
+    assert icon_pixel_size(_FakeWidget(288.0)) == 72
+    assert icon_pixel_size(_FakeWidget(tk.TclError('bad'))) == 24
+
+    monkeypatch.setattr(tk, '_default_root', None)
+    assert icon_pixel_size() == 24
+
+
+def test_load_icon_and_reload_methods_scale_for_dpi(monkeypatch):
+    from tobes_ui.ui_elements import icon_pixel_size  # pylint: disable=import-outside-toplevel
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.withdraw()
+    try:
+        expected = icon_pixel_size(root)
+        img = _load_icon('app_opts', widget=root)
+        assert (img.width(), img.height()) == (expected, expected)
+
+        # Simulate 96 DPI then 192 DPI widget queries
+        class _DpiStub:
+            def __init__(self, dpi):
+                self._dpi = dpi
+                self.tk = root.tk
+
+            def winfo_fpixels(self, _spec):
+                return self._dpi
+
+        img_96 = _load_icon('app_opts', widget=_DpiStub(96.0))
+        img_192 = _load_icon('app_opts', widget=_DpiStub(192.0))
+        assert (img_96.width(), img_96.height()) == (24, 24)
+        assert (img_192.width(), img_192.height()) == (48, 48)
+
+        # Verify Button.reload_icon, ToggleButton.reload_icon, and IconDropdown.reload_icons
+        btn = Button(root, 'app_opts', 'App')
+        tbtn = ToggleButton(root, 'history', 'Hist')
+        dd = GraphTypeDropdown(root)
+
+        monkeypatch.setattr('tobes_ui.ui_elements.icon_pixel_size', lambda _w=None: 48)
+        btn.reload_icon()
+        tbtn.reload_icon()
+        dd.reload_icons()
+        assert (btn._image_holder.width(), btn._image_holder.height()) == (48, 48)
+        assert (tbtn._image_holder.width(), tbtn._image_holder.height()) == (48, 48)
+        assert all((im.width(), im.height()) == (48, 48) for im in dd._images)
+    finally:
+        root.destroy()

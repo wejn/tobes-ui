@@ -4,22 +4,58 @@
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from functools import partial
+from functools import lru_cache, partial
 from importlib import resources
+import io
 import tkinter as tk
 from tkinter import ttk
 from typing import Any
+
+from PIL import Image
 
 from tobes_ui.icon_dropdown import IconDropdown
 from tobes_ui.logger import LOGGER
 from tobes_ui.tooltip import ToolTip
 from tobes_ui.types import GraphType
 
+BASE_ICON_SIZE = 24
 
-def _load_icon(name: str) -> tk.PhotoImage:
-    """Load a packaged icon as a Tk PhotoImage."""
+
+def icon_pixel_size(widget: Any = None) -> int:
+    """Return target icon pixel dimension scaled for the display DPI (96 DPI baseline)."""
+    target = widget if widget is not None else getattr(tk, '_default_root', None)
+    if target is not None and hasattr(target, 'winfo_fpixels'):
+        try:
+            dpi = float(target.winfo_fpixels('1i'))
+        except (tk.TclError, ValueError, TypeError):
+            dpi = 96.0
+    else:
+        dpi = 96.0
+    scale = max(1.0, dpi / 96.0)
+    return max(BASE_ICON_SIZE, int(round(BASE_ICON_SIZE * scale)))
+
+
+@lru_cache(maxsize=128)
+def _icon_png_bytes(name: str, size: int) -> bytes:
+    """Load packaged icon PNG bytes and resize with LANCZOS if needed."""
     icon_resource = resources.files('tobes_ui').joinpath('icons').joinpath(f'{name}.png')
-    return tk.PhotoImage(data=icon_resource.read_bytes())
+    raw = icon_resource.read_bytes()
+    with Image.open(io.BytesIO(raw)) as img:
+        if img.size == (size, size):
+            return raw
+        resized = img.convert('RGBA').resize((size, size), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        resized.save(buf, format='PNG')
+        return buf.getvalue()
+
+
+def _load_icon(name: str, *, widget: Any = None) -> tk.PhotoImage:
+    """Load a packaged icon scaled to display DPI as a Tk PhotoImage."""
+    size = icon_pixel_size(widget)
+    png_bytes = _icon_png_bytes(name, size)
+    if widget is not None:
+        return tk.PhotoImage(data=png_bytes, master=widget)
+    return tk.PhotoImage(data=png_bytes)
 
 
 # ---------------------------------------------------------------------------
@@ -40,6 +76,7 @@ class Button(ttk.Button):
     """Image-labeled button with tooltip and on_change callback."""
 
     def __init__(self, parent, icon_name, tooltip, on_change=None):
+        self._icon_name = icon_name
         img = _load_icon(icon_name)
         if img:
             self._image_holder = img  # prevent GC
@@ -53,6 +90,13 @@ class Button(ttk.Button):
         ToolTip(self, text=tooltip)
 
         self._on_change = on_change
+
+    def reload_icon(self) -> None:
+        """Reload the button icon at the current display DPI."""
+        img = _load_icon(self._icon_name)
+        if img is not None:
+            self._image_holder = img
+            self.configure(image=img)
 
     def trigger(self):
         """Trigger the button callback unless disabled."""
@@ -93,6 +137,7 @@ class ToggleButton(ttk.Checkbutton):
 
     def __init__(self, parent, icon_name, tooltip, on_change=None,
                  default_value=False):
+        self._icon_name = icon_name
         img = _load_icon(icon_name)
         if img:
             self._image_holder = img  # prevent GC
@@ -109,6 +154,13 @@ class ToggleButton(ttk.Checkbutton):
         ToolTip(self, text=tooltip)
 
         self._on_change = on_change
+
+    def reload_icon(self) -> None:
+        """Reload the toggle button icon at the current display DPI."""
+        img = _load_icon(self._icon_name)
+        if img is not None:
+            self._image_holder = img
+            self.configure(image=img)
 
     def toggle(self):
         """Toggle the button (with on_change cb) unless disabled."""

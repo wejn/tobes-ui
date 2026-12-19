@@ -211,6 +211,18 @@ class IconDropdown(ttk.Frame):  # pylint: disable=too-many-ancestors
             except tk.TclError:
                 pass
 
+    def reload_icons(self) -> None:
+        """Reload icons at current display DPI and recompute reserved button width."""
+        self.close()
+        self._images = [self._load_icon(item["icon"]) for item in self._items]
+        widest = 0
+        for index in range(len(self._items)):
+            self._render_button(index)
+            self.button.update_idletasks()
+            widest = max(widest, self.button.winfo_reqwidth())
+        self._render_button(self._selected)
+        self.grid_columnconfigure(0, minsize=widest)
+
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------

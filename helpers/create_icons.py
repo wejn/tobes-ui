@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate all 27 cohesive 24x24 RGBA toolbar, history, and graph-type icons."""
+"""Generate all 28 cohesive 96x96 RGBA toolbar, history, and graph-type icons."""
 
 from collections.abc import Callable, Sequence
 import math
@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 ICON_DIR = REPO_ROOT / 'tobes_ui' / 'icons'
 
 SIZE = 192
-OUT_SIZE = 24
+OUT_SIZE = 96
 CENTER = SIZE / 2.0
 
 Color = tuple[int, int, int, int]
@@ -157,7 +157,7 @@ class _Canvas:
                 [cx - hole_r, cy - hole_r, cx + hole_r, cy + hole_r], fill=0))
 
     def save(self, path: Path) -> None:
-        """Downsample with LANCZOS and write a 24x24 RGBA PNG."""
+        """Downsample with LANCZOS and write a 96x96 RGBA PNG."""
         self.img.resize((OUT_SIZE, OUT_SIZE), Image.Resampling.LANCZOS).save(path, format='PNG')
 
 
@@ -561,6 +561,22 @@ def _build_overlay_graph(canvas: _Canvas) -> None:
         canvas.polyline(pts, fill=color, width=11)
 
 
+def _build_cri_graph(canvas: _Canvas) -> None:
+    """GraphType: clean L-axes + five colored CRI R_i bars."""
+    bar_specs = (
+        (40.0, 72.0, (194, 143, 134, 255)),
+        (65.0, 32.0, (255, 221, 61, 255)),
+        (90.0, 56.0, (17, 162, 114, 255)),
+        (115.0, 88.0, (2, 85, 160, 255)),
+        (140.0, 48.0, (190, 30, 51, 255)),
+    )
+    bar_w = 18.0
+    bottom = 160.0
+    for x0, top, color in bar_specs:
+        canvas.draw.rectangle([x0, top, x0 + bar_w, bottom], fill=color)
+    _axes(canvas, (24.0, 26.0, 166.0, 164.0), width=11, fill=INK)
+
+
 ICON_BUILDERS: dict[str, Callable[[_Canvas], None]] = {
     'name': _build_name,
     'plot_save': _build_plot_save,
@@ -588,12 +604,13 @@ ICON_BUILDERS: dict[str, Callable[[_Canvas], None]] = {
     'cie1960ucs_graph': _build_cie1960ucs_graph,
     'cie1976ucs_graph': _build_cie1976ucs_graph,
     'tm30_graph': _build_tm30_graph,
+    'cri_graph': _build_cri_graph,
     'overlay_graph': _build_overlay_graph,
 }
 
 
 def main() -> None:
-    """Regenerate all 27 active 24x24 RGBA icon PNGs."""
+    """Regenerate all 28 active 96x96 RGBA icon PNGs."""
     ICON_DIR.mkdir(parents=True, exist_ok=True)
     for name, builder in ICON_BUILDERS.items():
         canvas = _Canvas(SIZE)
