@@ -11,6 +11,7 @@ from typing import Any
 
 from tobes_ui.logger import LogLevel, LOGGER
 from tobes_ui.rainbow_source import DEFAULT_RAINBOW_MODE, VALID_RAINBOW_MODES
+from tobes_ui.types import GraphType
 
 SCHEMA_VERSION = 1
 
@@ -61,6 +62,21 @@ WINDOW_GEOMETRY_MODES: tuple[tuple[str, str], ...] = (
 DEFAULT_WINDOW_GEOMETRY_MODE = 'off'
 VALID_WINDOW_GEOMETRY_MODES = frozenset(
     mode for mode, _label in WINDOW_GEOMETRY_MODES
+)
+
+INITIAL_GRAPH_TYPES: tuple[tuple[str, str], ...] = (
+    (GraphType.LINE.name.lower(), 'Line graph'),
+    (GraphType.SPECTRUM.name.lower(), 'Spectrum'),
+    (GraphType.CIE1931.name.lower(), 'CIE1931'),
+    (GraphType.CIE1960UCS.name.lower(), 'CIE1960UCS'),
+    (GraphType.CIE1976UCS.name.lower(), 'CIE1976UCS'),
+    (GraphType.TM30.name.lower(), 'TM30'),
+    (GraphType.CRI.name.lower(), 'CRI'),
+    (GraphType.OVERLAY.name.lower(), 'Overlay'),
+)
+DEFAULT_INITIAL_GRAPH_TYPE = GraphType.SPECTRUM.name.lower()
+VALID_INITIAL_GRAPH_TYPES = frozenset(
+    mode for mode, _label in INITIAL_GRAPH_TYPES
 )
 
 DEFAULT_AUTO_CAPTURE = True
@@ -188,6 +204,26 @@ def log_level_enum(level: str | LogLevel) -> LogLevel:
     return LogLevel[_coerce_log_level(level).upper()]
 
 
+def _validate_initial_graph_type(value: Any) -> str:
+    if not isinstance(value, str) or value not in VALID_INITIAL_GRAPH_TYPES:
+        valid = tuple(mode for mode, _label in INITIAL_GRAPH_TYPES)
+        raise ValueError(f'Initial graph type must be one of {valid}, got {value!r}')
+    return value
+
+
+def _coerce_initial_graph_type(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f'Initial graph type must be a string, got {value!r}')
+    return _validate_initial_graph_type(value.strip().lower())
+
+
+def initial_graph_type_enum(graph_type: str | GraphType) -> GraphType:
+    """Resolve ``graph_type`` (string name or :class:`GraphType`) to a :class:`GraphType` enum."""
+    if isinstance(graph_type, GraphType):
+        return graph_type
+    return GraphType[_coerce_initial_graph_type(graph_type).upper()]
+
+
 @dataclass(frozen=True)
 class AppSettings:  # pylint: disable=too-many-instance-attributes
     """Validated application-level configuration settings."""
@@ -209,6 +245,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
     icon_size: str = DEFAULT_ICON_SIZE
     window_geometry_mode: str = DEFAULT_WINDOW_GEOMETRY_MODE
     remember_ui_state: bool = DEFAULT_REMEMBER_UI_STATE
+    initial_graph_type: str = DEFAULT_INITIAL_GRAPH_TYPE
 
     def __post_init__(self) -> None:
         _validate_int_range(
@@ -236,6 +273,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
         _validate_icon_size(self.icon_size)
         _validate_window_geometry_mode(self.window_geometry_mode)
         _validate_bool('Remember UI state', self.remember_ui_state)
+        _validate_initial_graph_type(self.initial_graph_type)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize settings into a versioned JSON-compatible dictionary."""
@@ -258,6 +296,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             'icon_size': self.icon_size,
             'window_geometry_mode': self.window_geometry_mode,
             'remember_ui_state': self.remember_ui_state,
+            'initial_graph_type': self.initial_graph_type,
         }
 
     @classmethod
@@ -356,6 +395,12 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
                 'remember_ui_state',
                 lambda v: _validate_bool('Remember UI state', v),
                 defaults.remember_ui_state,
+            ),
+            initial_graph_type=_coerce_field(
+                raw,
+                'initial_graph_type',
+                _coerce_initial_graph_type,
+                defaults.initial_graph_type,
             ),
         )
 

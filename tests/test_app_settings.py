@@ -18,6 +18,7 @@ from tobes_ui.app_settings import (
     DEFAULT_FILE_TEMPLATE,
     DEFAULT_HISTORY_SIZE,
     DEFAULT_ICON_SIZE,
+    DEFAULT_INITIAL_GRAPH_TYPE,
     DEFAULT_LOG_LEVEL,
     DEFAULT_OPEN_FILE_TYPE,
     DEFAULT_REMEMBER_UI_STATE,
@@ -25,6 +26,7 @@ from tobes_ui.app_settings import (
     DEFAULT_SKIP_SAVE_DIALOG,
     DEFAULT_WINDOW_GEOMETRY_MODE,
     ICON_SIZES,
+    INITIAL_GRAPH_TYPES,
     LOG_LEVELS,
     MAX_EXPORT_DIM,
     MAX_EXPORT_DPI,
@@ -36,6 +38,7 @@ from tobes_ui.app_settings import (
     SCHEMA_VERSION,
     WINDOW_GEOMETRY_MODES,
     default_settings_path,
+    initial_graph_type_enum,
     log_level_enum,
     validate_file_template,
 )
@@ -43,6 +46,7 @@ from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.logger import LogLevel
 from tobes_ui.plot_state import PlotState
 from tobes_ui.spectrum_io import SpectrumIO
+from tobes_ui.types import GraphType
 
 from tobes_ui.rainbow_source import DEFAULT_RAINBOW_MODE
 
@@ -70,12 +74,14 @@ def test_app_settings_defaults_validation_and_template_checks():
     assert defaults.icon_size == DEFAULT_ICON_SIZE == 'normal'
     assert defaults.window_geometry_mode == DEFAULT_WINDOW_GEOMETRY_MODE == 'off'
     assert defaults.remember_ui_state is DEFAULT_REMEMBER_UI_STATE is False
+    assert defaults.initial_graph_type == DEFAULT_INITIAL_GRAPH_TYPE == 'spectrum'
     assert LOG_LEVELS == ('debug', 'info', 'warn', 'error', 'fatal')
     assert [m for m, _l in OPEN_FILE_TYPE_MODES] == [
         'last', 'json', 'csv', 'ohs', 'supported', 'all'
     ]
     assert [m for m, _l in ICON_SIZES] == ['small', 'normal', 'huge']
     assert [m for m, _l in WINDOW_GEOMETRY_MODES] == ['off', 'size', 'size_and_position']
+    assert {m for m, _l in INITIAL_GRAPH_TYPES} == {g.name.lower() for g in GraphType}
 
     custom = AppSettings(
         history_size=120,
@@ -95,6 +101,7 @@ def test_app_settings_defaults_validation_and_template_checks():
         icon_size='huge',
         window_geometry_mode='size_and_position',
         remember_ui_state=True,
+        initial_graph_type='cie1931',
     )
     assert AppSettings.from_dict(custom.to_dict()) == custom
     assert custom.to_dict()['version'] == SCHEMA_VERSION
@@ -159,10 +166,17 @@ def test_app_settings_defaults_validation_and_template_checks():
         with pytest.raises(ValueError, match='Remember UI state'):
             AppSettings(remember_ui_state=bad_ui_state)  # type: ignore[arg-type]
 
+    for bad_graph_type in ('bogus', 'SPECTRUM', 123):
+        with pytest.raises(ValueError, match='Initial graph type'):
+            AppSettings(initial_graph_type=bad_graph_type)  # type: ignore[arg-type]
+
     assert log_level_enum('debug') is LogLevel.DEBUG
     assert log_level_enum('WARNING') is LogLevel.WARN
     assert log_level_enum('critical') is LogLevel.FATAL
     assert log_level_enum(LogLevel.INFO) is LogLevel.INFO
+    assert initial_graph_type_enum('cie1931') is GraphType.CIE1931
+    assert initial_graph_type_enum(' TM30 ') is GraphType.TM30
+    assert initial_graph_type_enum(GraphType.CRI) is GraphType.CRI
 
 
 def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
@@ -186,6 +200,7 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         'icon_size': 'gigantic',  # invalid -> fallback
         'window_geometry_mode': 'invalid',  # invalid -> fallback
         'remember_ui_state': 'true',  # invalid -> fallback
+        'initial_graph_type': 'unknown',  # invalid -> fallback
     })
     assert parsed == AppSettings(
         history_size=DEFAULT_HISTORY_SIZE,
@@ -205,11 +220,15 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         icon_size=DEFAULT_ICON_SIZE,
         window_geometry_mode=DEFAULT_WINDOW_GEOMETRY_MODE,
         remember_ui_state=DEFAULT_REMEMBER_UI_STATE,
+        initial_graph_type=DEFAULT_INITIAL_GRAPH_TYPE,
     )
 
     assert AppSettings.from_dict({'log_level': ' WARNING '}).log_level == 'warn'
     assert AppSettings.from_dict({'log_level': 'CRITICAL'}).log_level == 'fatal'
     assert AppSettings.from_dict({'log_level': 'DeBuG'}).log_level == 'debug'
+    assert AppSettings.from_dict({'initial_graph_type': ' CIE1976UCS '}).initial_graph_type == (
+        'cie1976ucs'
+    )
 
 
 def test_app_settings_store_round_trip_corrupt_recovery_and_paths(tmp_path, monkeypatch):
