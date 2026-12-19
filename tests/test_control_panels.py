@@ -700,6 +700,12 @@ def test_overlays_control_toggles_and_show_bands_flag(tk_root):
         on_change=lambda data: events.append(dict(data)),
     )
     assert not events
+    band_labels = [
+        str(child.cget('text'))
+        for child in ctrl.winfo_children()
+        if child.winfo_class() == 'TCheckbutton'
+    ]
+    assert 'Spectral bands' in band_labels
     assert ctrl.controls_state == {
         'spectrum_bands': True,
         'photopic': False,

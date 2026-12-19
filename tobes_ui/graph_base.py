@@ -208,6 +208,7 @@ class XYGraph(Graph, ABC):
     ZOOMABLE = True
     SUPPORTS_LOG_Y: bool = False
     SUPPORTS_SPECTRUM_BANDS: bool = True
+    SUPPORTS_VISIBLE_BANDS: bool = True
     Y_MARGIN = 1.05  # 5% margin past Y extremes
     DEFAULT_XLIM = (380, 780)
     DEFAULT_YLIM = (0.0, 1020.0)
@@ -466,6 +467,7 @@ class XYGraph(Graph, ABC):
             spectrum_bands=(
                 self.SUPPORTS_SPECTRUM_BANDS and bool(opts.get('spectrum_bands'))
             ),
+            include_visible_bands=self.SUPPORTS_VISIBLE_BANDS,
             photopic=bool(opts.get('photopic')),
             scotopic=bool(opts.get('scotopic')),
             melanopic=bool(opts.get('melanopic')),

@@ -207,8 +207,8 @@ class GraphLine(XYGraph):
 class GraphSpectrum(XYGraph):
     """Spectrum graph, the pretty rainbow."""
 
-    SUPPORTS_SPECTRUM_BANDS = False
-    OPTION_PANELS = XYGraph.make_option_panels(show_bands_toggle=False)
+    SUPPORTS_VISIBLE_BANDS = False
+    OPTION_PANELS = XYGraph.make_option_panels()
 
     def __init__(  # pylint: disable=too-many-arguments
         self,

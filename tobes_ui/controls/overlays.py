@@ -1,4 +1,4 @@
-"""Panel with reference spectrum bands and photosensitivity overlay toggles."""
+"""Panel with reference spectral bands and photosensitivity overlay toggles."""
 
 import math
 import tkinter as tk
@@ -10,7 +10,7 @@ from tobes_ui.tooltip import ToolTip
 
 
 class OverlaysControl(ControlPanel):  # pylint: disable=too-many-ancestors
-    """Control for toggling visible spectrum color bands, observer curves, and blackbody."""
+    """Control for toggling spectral bands, observer curves, and blackbody."""
 
     DEFAULT_BLACKBODY_TEMP = DEFAULT_BLACKBODY_TEMP
     BLACKBODY_TEMP_LIMITS = BLACKBODY_TEMP_LIMITS
@@ -27,7 +27,8 @@ class OverlaysControl(ControlPanel):  # pylint: disable=too-many-ancestors
     }
 
     _SPECS = (
-        ('spectrum_bands', 'Color bands', 'Shade visible wavelength color bands (380..750 nm)'),
+        ('spectrum_bands', 'Spectral bands',
+         'Shade UV, visible (380..780 nm), and IR spectral bands'),
         ('photopic', 'Photopic', 'Overlay CIE 1924 photopic response (dotted)'),
         ('scotopic', 'Scotopic', 'Overlay CIE 1951 scotopic response (dash-dot)'),
         ('melanopic', 'Melanopic', 'Overlay melanopic sensitivity response (dashed)'),

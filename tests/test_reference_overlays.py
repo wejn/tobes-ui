@@ -164,19 +164,20 @@ def test_xy_graph_overlays_default_empty_toggle_and_preserve_limits_and_zoom():
         assert not canvas.axis.lines and not canvas.axis.patches and not canvas.axis.texts
 
 
-def test_graph_spectrum_opts_out_of_bands_and_store_preserves_band_setting():
-    assert GraphSpectrum.SUPPORTS_SPECTRUM_BANDS is False
+def test_graph_spectrum_shows_uv_ir_bands_only_and_shares_band_setting():
+    assert GraphSpectrum.SUPPORTS_SPECTRUM_BANDS is True
+    assert GraphSpectrum.SUPPORTS_VISIBLE_BANDS is False
     spec_ovl = next(s for s in GraphSpectrum.OPTION_PANELS if s.key == 'overlays')
     line_ovl = next(s for s in GraphLine.OPTION_PANELS if s.key == 'overlays')
     overlay_ovl = next(s for s in GraphOverlay.OPTION_PANELS if s.key == 'overlays')
-    assert 'spectrum_bands' not in spec_ovl.managed_keys
-    assert spec_ovl.kwargs.get('show_bands_toggle') is False
+    assert 'spectrum_bands' in spec_ovl.managed_keys
+    assert 'show_bands_toggle' not in spec_ovl.kwargs
     assert 'spectrum_bands' in line_ovl.managed_keys
     assert 'spectrum_bands' in overlay_ovl.managed_keys
 
     canvas = make_canvas()
     agg = FigureCanvasAgg(canvas.figure)
-    spec = make_spectrum({400: 10.0, 550: 250.0, 700: 50.0}, wl_range=range(380, 780))
+    spec = make_spectrum({250: 10.0, 550: 250.0, 1050: 50.0}, wl_range=range(250, 1051))
     with warnings.catch_warnings():
         warnings.simplefilter('error')
         graph = GraphSpectrum(
@@ -184,9 +185,19 @@ def test_graph_spectrum_opts_out_of_bands_and_store_preserves_band_setting():
             spectrum=spec,
             options={'overlays': {'spectrum_bands': True, 'photopic': True}},
         )
-        assert list(graph._overlay_layer.keys()) == [('curve', 'photopic')]
-        assert len(canvas.axis.lines) == 2
+        keys = set(graph._overlay_layer.keys())
+        assert ('curve', 'photopic') in keys
+        assert ('band', 'uva') in keys
+        assert ('band', 'nir') in keys
+        assert ('band', 'blue') not in keys
+        assert ('band', 'green') not in keys
+        assert len(canvas.axis.patches) == 1 + len(SPECTRUM_NON_VISIBLE_BANDS)
+        assert len(canvas.axis.lines) == 2 + len(SPECTRUM_NON_VISIBLE_EDGES)
+        assert len(canvas.axis.texts) == len(SPECTRUM_NON_VISIBLE_BANDS)
         agg.draw()
+        graph.destroy()
+        assert len(graph._overlay_layer) == 0
+        assert not canvas.axis.patches and not canvas.axis.texts
 
     store = GraphOptionsStore()
     store.set(
@@ -195,6 +206,7 @@ def test_graph_spectrum_opts_out_of_bands_and_store_preserves_band_setting():
         {'spectrum_bands': True, 'photopic': True, 'scotopic': False, 'melanopic': False},
     )
     assert store.get(GraphType.SPECTRUM, spec_ovl) == {
+        'spectrum_bands': True,
         'photopic': True,
         'scotopic': False,
         'melanopic': False,
@@ -204,10 +216,10 @@ def test_graph_spectrum_opts_out_of_bands_and_store_preserves_band_setting():
     store.set(
         GraphType.SPECTRUM,
         spec_ovl,
-        {'photopic': False, 'scotopic': True, 'melanopic': True},
+        {'spectrum_bands': False, 'photopic': False, 'scotopic': True, 'melanopic': True},
     )
     assert store.get(GraphType.OVERLAY, overlay_ovl) == {
-        'spectrum_bands': True,
+        'spectrum_bands': False,
         'photopic': False,
         'scotopic': True,
         'melanopic': True,
