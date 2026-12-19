@@ -5,9 +5,11 @@ from datetime import datetime
 import json
 from pathlib import Path
 import re
+import tkinter as tk
 from tkinter import filedialog
 from typing import Any
 
+from tobes_ui.app_settings import DEFAULT_OPEN_FILE_TYPE, VALID_OPEN_FILE_TYPES
 from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.loader import Loader
 from tobes_ui.logger import LOGGER
@@ -103,12 +105,43 @@ def _unique_path(path: Path) -> Path:
         idx += 1
 
 
-OPEN_FILETYPES = [
-    ('JSON files', '*.json'),
-    ('CSV files', '*.csv'),
-    ('OHS files', '*.ohs'),
-    ('All files', '*.*'),
-]
+OPEN_FILETYPE_MAP: tuple[tuple[str, tuple[str, str]], ...] = (
+    ('json', ('JSON files', '*.json')),
+    ('csv', ('CSV files', '*.csv')),
+    ('ohs', ('OHS files', '*.ohs')),
+    ('supported', ('Supported files', '*.json *.csv *.ohs')),
+    ('all', ('All files', '*.*')),
+)
+OPEN_FILETYPES = [entry for _key, entry in OPEN_FILETYPE_MAP]
+_OPEN_LABEL_TO_KEY = {label: key for key, (label, _pat) in OPEN_FILETYPE_MAP}
+_OPEN_EXT_TO_KEY = {'.json': 'json', '.csv': 'csv', '.ohs': 'ohs'}
+
+
+def ordered_open_filetypes(preferred: str = 'json') -> list[tuple[str, str]]:
+    """Return ``OPEN_FILETYPES`` with ``preferred`` placed first when recognized."""
+    head = [entry for key, entry in OPEN_FILETYPE_MAP if key == preferred]
+    tail = [entry for key, entry in OPEN_FILETYPE_MAP if key != preferred]
+    return head + tail
+
+
+def _infer_open_file_type(paths: Sequence[str], selected_label: str = '') -> str:
+    """Determine the open-file filter key from dialog ``typevariable`` or chosen paths."""
+    if selected_label in _OPEN_LABEL_TO_KEY:
+        return _OPEN_LABEL_TO_KEY[selected_label]
+    if not paths:
+        return 'json'
+    keys: set[str] = set()
+    for path in paths:
+        ext = Path(path).suffix.lower()
+        key = _OPEN_EXT_TO_KEY.get(ext)
+        if key is None:
+            return 'all'
+        keys.add(key)
+    if len(keys) == 1:
+        return next(iter(keys))
+    return 'supported'
+
+
 JSON_SAVE_FILETYPES = [
     ('JSON files', '*.json'),
     ('All files', '*.*'),
@@ -134,6 +167,7 @@ class SpectrumIO:  # pylint: disable=too-many-instance-attributes
         export_size_mode: str = 'current',
         export_width: int = 1920,
         export_height: int = 1080,
+        open_file_type: str = DEFAULT_OPEN_FILE_TYPE,
     ) -> None:
         self.file_template = file_template
         self._ask_open_paths = ask_open_paths
@@ -144,9 +178,31 @@ class SpectrumIO:  # pylint: disable=too-many-instance-attributes
         self._export_size_mode = 'current'
         self._export_width = 1920
         self._export_height = 1080
+        self._open_file_type = DEFAULT_OPEN_FILE_TYPE
+        self._last_open_file_type = 'json'
         self.export_size_mode = export_size_mode
         self.export_width = export_width
         self.export_height = export_height
+        self.open_file_type = open_file_type
+
+    @property
+    def open_file_type(self) -> str:
+        """Configured open-file filter mode (``'last'`` or a fixed filter key)."""
+        return self._open_file_type
+
+    @open_file_type.setter
+    def open_file_type(self, value: str) -> None:
+        if not isinstance(value, str) or value not in VALID_OPEN_FILE_TYPES:
+            raise ValueError(
+                f'open_file_type must be one of {tuple(sorted(VALID_OPEN_FILE_TYPES))},'
+                f' got {value!r}'
+            )
+        self._open_file_type = value
+
+    @property
+    def last_open_file_type(self) -> str:
+        """Most recently used open-file filter key when opening spectrum files."""
+        return self._last_open_file_type
 
     @property
     def dpi(self) -> int:
@@ -271,12 +327,29 @@ class SpectrumIO:  # pylint: disable=too-many-instance-attributes
 
     def prompt_and_load_files(self) -> tuple[dict[str, Spectrum], str] | None:
         """Open a file chooser and load selected files, or ``None`` if cancelled."""
-        file_paths = self._open_dialog(
-            title='Load more saved files',
-            filetypes=OPEN_FILETYPES,
+        preferred = (
+            self._last_open_file_type
+            if self._open_file_type == 'last'
+            else self._open_file_type
         )
+        dialog_kwargs: dict[str, Any] = {
+            'title': 'Load more saved files',
+            'filetypes': ordered_open_filetypes(preferred),
+        }
+        type_var: tk.StringVar | None = None
+        if self._ask_open_paths is None and getattr(tk, '_default_root', None) is not None:
+            try:
+                type_var = tk.StringVar()
+            except (RuntimeError, tk.TclError):
+                type_var = None
+            else:
+                dialog_kwargs['typevariable'] = type_var
+
+        file_paths = self._open_dialog(**dialog_kwargs)
         if not file_paths:
             return None
+        selected_label = type_var.get() if type_var is not None else ''
+        self._last_open_file_type = _infer_open_file_type(file_paths, selected_label)
         return self.load_files(file_paths)
 
     def _save_one(

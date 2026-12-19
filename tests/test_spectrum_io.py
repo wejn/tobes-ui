@@ -572,3 +572,105 @@ def test_save_plot_export_dimensions_fixed_and_current(tmp_path: Path):
         io.export_width = 0
     with pytest.raises(ValueError, match='export_height'):
         io.export_height = True  # type: ignore[assignment]
+
+
+def test_open_file_type_ordering_remembering_and_fixed_mode():
+    import pytest  # pylint: disable=import-outside-toplevel
+    from tobes_ui.spectrum_io import (  # pylint: disable=import-outside-toplevel
+        OPEN_FILETYPES,
+        ordered_open_filetypes,
+    )
+
+    assert ordered_open_filetypes('json') == OPEN_FILETYPES
+    assert ordered_open_filetypes('csv')[0] == ('CSV files', '*.csv')
+    assert ordered_open_filetypes('ohs')[0] == ('OHS files', '*.ohs')
+    assert ordered_open_filetypes('supported')[0] == (
+        'Supported files',
+        '*.json *.csv *.ohs',
+    )
+    assert ordered_open_filetypes('all')[0] == ('All files', '*.*')
+    assert ordered_open_filetypes('unknown') == OPEN_FILETYPES
+
+    spec = _make_spectrum('loaded')
+    calls: list[dict] = []
+    responses: list[tuple[str, ...]] = []
+
+    def _ask_open(**kwargs):
+        calls.append(kwargs)
+        return responses.pop(0)
+
+    io = SpectrumIO(
+        ask_open_paths=_ask_open,
+        loader=lambda path: (spec, f'load:{path}'),
+    )
+    assert io.open_file_type == 'last'
+    assert io.last_open_file_type == 'json'
+
+    with pytest.raises(ValueError, match='open_file_type'):
+        io.open_file_type = 'xml'
+
+    # Starts with JSON first, then remembers CSV -> OHS -> Supported -> All
+    responses.extend([
+        ('/tmp/a.csv',),
+        (),  # cancel must NOT overwrite last_open_file_type
+        ('/tmp/b.ohs',),
+        ('/tmp/c.json', '/tmp/d.csv'),
+        ('/tmp/e.txt',),
+    ])
+
+    io.prompt_and_load_files()
+    assert calls[-1]['filetypes'][0] == ('JSON files', '*.json')
+    assert io.last_open_file_type == 'csv'
+
+    assert io.prompt_and_load_files() is None
+    assert calls[-1]['filetypes'][0] == ('CSV files', '*.csv')
+    assert io.last_open_file_type == 'csv'
+
+    io.prompt_and_load_files()
+    assert calls[-1]['filetypes'][0] == ('CSV files', '*.csv')
+    assert io.last_open_file_type == 'ohs'
+
+    io.prompt_and_load_files()
+    assert calls[-1]['filetypes'][0] == ('OHS files', '*.ohs')
+    assert io.last_open_file_type == 'supported'
+
+    io.prompt_and_load_files()
+    assert calls[-1]['filetypes'][0] == ('Supported files', '*.json *.csv *.ohs')
+    assert io.last_open_file_type == 'all'
+
+    # Fixed mode always keeps the configured filter first
+    io.open_file_type = 'csv'
+    responses.append(('/tmp/f.json',))
+    io.prompt_and_load_files()
+    assert calls[-1]['filetypes'][0] == ('CSV files', '*.csv')
+    responses.append(('/tmp/g.ohs',))
+    io.prompt_and_load_files()
+    assert calls[-1]['filetypes'][0] == ('CSV files', '*.csv')
+
+
+def test_open_file_type_typevariable_honored_with_tk(monkeypatch):
+    import tkinter as tk  # pylint: disable=import-outside-toplevel
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        return
+    root.withdraw()
+    try:
+        spec = _make_spectrum('loaded')
+        tk_calls: list[dict] = []
+
+        def _fake_askopenfilenames(**kwargs):
+            tk_calls.append(kwargs)
+            kwargs['typevariable'].set('OHS files')
+            return ('/tmp/weird_name.dat',)
+
+        monkeypatch.setattr(
+            'tobes_ui.spectrum_io.filedialog.askopenfilenames', _fake_askopenfilenames
+        )
+        tk_io = SpectrumIO(loader=lambda path: (spec, f'load:{path}'))
+        tk_io.prompt_and_load_files()
+        assert 'typevariable' in tk_calls[0]
+        assert tk_io.last_open_file_type == 'ohs'
+    finally:
+        root.destroy()

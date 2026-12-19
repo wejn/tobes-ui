@@ -289,6 +289,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._io.export_size_mode = self._settings.export_size_mode
         self._io.export_width = self._settings.export_width
         self._io.export_height = self._settings.export_height
+        self._io.open_file_type = self._settings.open_file_type
 
     def _current_app_settings(self) -> AppSettings:
         return self._settings

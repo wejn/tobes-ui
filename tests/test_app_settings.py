@@ -18,6 +18,7 @@ from tobes_ui.app_settings import (
     DEFAULT_FILE_TEMPLATE,
     DEFAULT_HISTORY_SIZE,
     DEFAULT_LOG_LEVEL,
+    DEFAULT_OPEN_FILE_TYPE,
     DEFAULT_SKIP_SAVE_DIALOG,
     LOG_LEVELS,
     MAX_EXPORT_DIM,
@@ -26,6 +27,7 @@ from tobes_ui.app_settings import (
     MIN_EXPORT_DIM,
     MIN_EXPORT_DPI,
     MIN_HISTORY_SIZE,
+    OPEN_FILE_TYPE_MODES,
     SCHEMA_VERSION,
     default_settings_path,
     log_level_enum,
@@ -40,7 +42,7 @@ from tobes_ui.rainbow_source import DEFAULT_RAINBOW_MODE
 
 from tests.test_graph_options import make_spectrum
 
-# pylint: disable=missing-function-docstring,too-few-public-methods
+# pylint: disable=missing-function-docstring,too-few-public-methods,too-many-statements
 
 
 def test_app_settings_defaults_validation_and_template_checks():
@@ -57,7 +59,11 @@ def test_app_settings_defaults_validation_and_template_checks():
     assert defaults.rainbow_mode == DEFAULT_RAINBOW_MODE
     assert defaults.rainbow_image_path == ''
     assert defaults.log_level == DEFAULT_LOG_LEVEL
+    assert defaults.open_file_type == DEFAULT_OPEN_FILE_TYPE
     assert LOG_LEVELS == ('debug', 'info', 'warn', 'error', 'fatal')
+    assert [m for m, _l in OPEN_FILE_TYPE_MODES] == [
+        'last', 'json', 'csv', 'ohs', 'supported', 'all'
+    ]
 
     custom = AppSettings(
         history_size=120,
@@ -72,6 +78,7 @@ def test_app_settings_defaults_validation_and_template_checks():
         rainbow_mode='cie_1931_2',
         rainbow_image_path='/tmp/custom.png',
         log_level='debug',
+        open_file_type='csv',
     )
     assert AppSettings.from_dict(custom.to_dict()) == custom
     assert custom.to_dict()['version'] == SCHEMA_VERSION
@@ -117,6 +124,10 @@ def test_app_settings_defaults_validation_and_template_checks():
         with pytest.raises(ValueError, match='Log level'):
             AppSettings(log_level=bad_level)  # type: ignore[arg-type]
 
+    for bad_open_type in ('xml', 'JSON', 123):
+        with pytest.raises(ValueError, match='Open file type'):
+            AppSettings(open_file_type=bad_open_type)  # type: ignore[arg-type]
+
     assert log_level_enum('debug') is LogLevel.DEBUG
     assert log_level_enum('WARNING') is LogLevel.WARN
     assert log_level_enum('critical') is LogLevel.FATAL
@@ -139,6 +150,7 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         'rainbow_mode': 'bogus_mode',  # invalid -> fallback
         'rainbow_image_path': 99,  # invalid -> fallback
         'log_level': 'nope',  # invalid -> fallback
+        'open_file_type': 'bmp',  # invalid -> fallback
     })
     assert parsed == AppSettings(
         history_size=DEFAULT_HISTORY_SIZE,
@@ -153,6 +165,7 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         rainbow_mode=DEFAULT_RAINBOW_MODE,
         rainbow_image_path='',
         log_level=DEFAULT_LOG_LEVEL,
+        open_file_type=DEFAULT_OPEN_FILE_TYPE,
     )
 
     assert AppSettings.from_dict({'log_level': ' WARNING '}).log_level == 'warn'

@@ -7,6 +7,7 @@ from tkinter import filedialog, ttk
 
 from tobes_ui.app_settings import (
     AppSettings,
+    DEFAULT_OPEN_FILE_TYPE,
     LOG_LEVELS,
     MAX_EXPORT_DIM,
     MAX_EXPORT_DPI,
@@ -14,6 +15,7 @@ from tobes_ui.app_settings import (
     MIN_EXPORT_DIM,
     MIN_EXPORT_DPI,
     MIN_HISTORY_SIZE,
+    OPEN_FILE_TYPE_MODES,
     TEMPLATE_PLACEHOLDERS,
 )
 from tobes_ui.rainbow_source import (
@@ -25,6 +27,8 @@ from tobes_ui.tooltip import ToolTip
 
 _MODE_TO_LABEL = dict(RAINBOW_MODES)
 _LABEL_TO_MODE = {label: mode for mode, label in RAINBOW_MODES}
+_OPEN_TYPE_TO_LABEL = dict(OPEN_FILE_TYPE_MODES)
+_LABEL_TO_OPEN_TYPE = {label: mode for mode, label in OPEN_FILE_TYPE_MODES}
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,11 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._auto_capture_var = tk.BooleanVar(value=settings.auto_capture)
         self._confirm_unsaved_var = tk.BooleanVar(value=settings.confirm_unsaved)
         self._log_level_var = tk.StringVar(value=settings.log_level.upper())
+        self._open_file_type_label_var = tk.StringVar(
+            value=_OPEN_TYPE_TO_LABEL.get(
+                settings.open_file_type, _OPEN_TYPE_TO_LABEL[DEFAULT_OPEN_FILE_TYPE]
+            )
+        )
         self._file_template_var = tk.StringVar(value=settings.file_template)
         self._skip_save_dialog_var = tk.BooleanVar(value=settings.skip_save_dialog)
         self._export_dpi_var = tk.StringVar(value=str(settings.export_dpi))
@@ -141,25 +150,41 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         return section
 
     def _build_saving_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
-        section = ttk.LabelFrame(parent, text="Saving & Export", padding=8)
+        section = ttk.LabelFrame(parent, text="Files & Export", padding=8)
         section.grid_columnconfigure(1, weight=1)
 
-        ttk.Label(section, text="File template:").grid(
+        ttk.Label(section, text="Load file type:").grid(
             row=0, column=0, sticky='w', padx=(0, 8), pady=3
+        )
+        open_type_combo = ttk.Combobox(
+            section,
+            textvariable=self._open_file_type_label_var,
+            values=[label for _mode, label in OPEN_FILE_TYPE_MODES],
+            state='readonly',
+            width=32,
+        )
+        ToolTip(
+            open_type_combo,
+            "Default file filter in the 'Load spectrum files' dialog",
+        )
+        open_type_combo.grid(row=0, column=1, sticky='w', pady=3)
+
+        ttk.Label(section, text="File template:").grid(
+            row=1, column=0, sticky='w', padx=(0, 8), pady=3
         )
         tpl_entry = ttk.Entry(section, textvariable=self._file_template_var, width=42)
         ToolTip(tpl_entry, "Filename template (without extension) for saved JSON and PNG exports")
-        tpl_entry.grid(row=0, column=1, sticky='ew', pady=3)
+        tpl_entry.grid(row=1, column=1, sticky='ew', pady=3)
 
         placeholders = ', '.join(f'{{{key}}}' for key in TEMPLATE_PLACEHOLDERS)
         ttk.Label(
             section,
             text=f"Placeholders: {placeholders}",
             foreground='#555555',
-        ).grid(row=1, column=1, sticky='w', pady=(0, 3))
+        ).grid(row=2, column=1, sticky='w', pady=(0, 3))
 
         ttk.Label(section, text="Quick save:").grid(
-            row=2, column=0, sticky='w', padx=(0, 8), pady=3
+            row=3, column=0, sticky='w', padx=(0, 8), pady=3
         )
         skip_cbox = ttk.Checkbutton(
             section,
@@ -170,10 +195,10 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             skip_cbox,
             "Save JSON/PNG directly from file template without opening a Save As dialog",
         )
-        skip_cbox.grid(row=2, column=1, sticky='w', pady=3)
+        skip_cbox.grid(row=3, column=1, sticky='w', pady=3)
 
         ttk.Label(section, text="PNG export DPI:").grid(
-            row=3, column=0, sticky='w', padx=(0, 8), pady=3
+            row=4, column=0, sticky='w', padx=(0, 8), pady=3
         )
         dpi_spin = ttk.Spinbox(
             section,
@@ -187,13 +212,13 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             dpi_spin,
             f"Resolution in DPI for saved PNG plots ({MIN_EXPORT_DPI}..{MAX_EXPORT_DPI})",
         )
-        dpi_spin.grid(row=3, column=1, sticky='w', pady=3)
+        dpi_spin.grid(row=4, column=1, sticky='w', pady=3)
 
         ttk.Label(section, text="PNG dimensions:").grid(
-            row=4, column=0, sticky='nw', padx=(0, 8), pady=3
+            row=5, column=0, sticky='nw', padx=(0, 8), pady=3
         )
         dim_box = ttk.Frame(section)
-        dim_box.grid(row=4, column=1, sticky='w', pady=3)
+        dim_box.grid(row=5, column=1, sticky='w', pady=3)
 
         ttk.Radiobutton(
             dim_box,
@@ -267,6 +292,11 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         ToolTip(browse_btn, "Choose an N×1 PNG/image file")
         self._rainbow_custom_widgets = [img_entry, browse_btn]
         return section
+
+    def _selected_open_file_type(self) -> str:
+        return _LABEL_TO_OPEN_TYPE.get(
+            self._open_file_type_label_var.get(), DEFAULT_OPEN_FILE_TYPE
+        )
 
     def _selected_rainbow_mode(self) -> str:
         return _LABEL_TO_MODE.get(self._rainbow_label_var.get(), DEFAULT_RAINBOW_MODE)
@@ -377,6 +407,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             rainbow_mode=rainbow_mode,
             rainbow_image_path=rainbow_path,
             log_level=self._log_level_var.get().strip().lower(),
+            open_file_type=self._selected_open_file_type(),
         )
 
     def validate(self) -> bool:
@@ -412,6 +443,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._auto_capture_var.set(defaults.auto_capture)
         self._confirm_unsaved_var.set(defaults.confirm_unsaved)
         self._log_level_var.set(defaults.log_level.upper())
+        self._open_file_type_label_var.set(_OPEN_TYPE_TO_LABEL[defaults.open_file_type])
         self._file_template_var.set(defaults.file_template)
         self._skip_save_dialog_var.set(defaults.skip_save_dialog)
         self._export_dpi_var.set(str(defaults.export_dpi))

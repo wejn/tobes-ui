@@ -58,6 +58,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         rainbow_mode='cie_1931_2',
         rainbow_image_path='',
         log_level='info',
+        open_file_type='ohs',
     )
     dlg = AppOptionsDialog(tk_root, initial, settings_path=tmp_path / 'settings.json')
     try:
@@ -77,6 +78,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         assert dlg._export_height_var.get() == '768'
         assert dlg._selected_rainbow_mode() == 'cie_1931_2'
         assert dlg._log_level_var.get() == 'INFO'
+        assert dlg._selected_open_file_type() == 'ohs'
         assert all(str(w.cget('state')) == 'normal' for w in dlg._export_dim_widgets)
 
         # Switching to 'current' disables dimension spinboxes
@@ -110,6 +112,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         dlg._on_reset_defaults()
         assert dlg._error_var.get() == ''
         assert dlg._log_level_var.get() == 'WARN'
+        assert dlg._selected_open_file_type() == 'last'
         assert dlg.build_settings() == AppSettings()
         assert all(str(w.cget('state')) == 'disabled' for w in dlg._export_dim_widgets)
 
@@ -125,6 +128,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         dlg._export_width_var.set('1280')
         dlg._export_height_var.set('720')
         dlg._log_level_var.set('DEBUG')
+        dlg._open_file_type_label_var.set('CSV files (*.csv)')
         dlg._on_apply_save()
         assert dlg.result == AppOptionsResult(
             settings=AppSettings(
@@ -138,6 +142,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
                 export_width=1280,
                 export_height=720,
                 log_level='debug',
+                open_file_type='csv',
             ),
             persist=True,
         )
@@ -314,6 +319,7 @@ def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, 
         export_size_mode='fixed',
         export_width=1440,
         export_height=900,
+        open_file_type='csv',
     )
     monkeypatch.setattr(
         'tobes_ui.new_plot.show_app_options_dialog',
@@ -332,6 +338,7 @@ def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, 
     assert gui._io.export_size_mode == 'fixed'
     assert gui._io.export_width == 1440
     assert gui._io.export_height == 900
+    assert gui._io.open_file_type == 'csv'
     assert gui._state.auto_capture is False
     assert auto_btn.states[-1] is False and snap_btn.disabled is False
     assert store.load() == updated

@@ -34,6 +34,17 @@ MAX_EXPORT_DIM = 8192
 LOG_LEVELS = tuple(level.name.lower() for level in LogLevel)
 DEFAULT_LOG_LEVEL = LogLevel.WARN.name.lower()
 
+OPEN_FILE_TYPE_MODES: tuple[tuple[str, str], ...] = (
+    ('last', 'Remember last used'),
+    ('json', 'JSON files (*.json)'),
+    ('csv', 'CSV files (*.csv)'),
+    ('ohs', 'OHS files (*.ohs)'),
+    ('supported', 'Supported files (*.json, *.csv, *.ohs)'),
+    ('all', 'All files (*.*)'),
+)
+DEFAULT_OPEN_FILE_TYPE = 'last'
+VALID_OPEN_FILE_TYPES = frozenset(mode for mode, _label in OPEN_FILE_TYPE_MODES)
+
 DEFAULT_AUTO_CAPTURE = True
 DEFAULT_CONFIRM_UNSAVED = True
 DEFAULT_SKIP_SAVE_DIALOG = False
@@ -127,6 +138,14 @@ def _coerce_log_level(value: Any) -> str:
     return _validate_log_level(normalized)
 
 
+def _validate_open_file_type(value: Any) -> str:
+    if not isinstance(value, str) or value not in VALID_OPEN_FILE_TYPES:
+        raise ValueError(
+            f'Open file type must be one of {tuple(sorted(VALID_OPEN_FILE_TYPES))}, got {value!r}'
+        )
+    return value
+
+
 def log_level_enum(level: str | LogLevel) -> LogLevel:
     """Resolve ``level`` (string name or :class:`LogLevel`) to a :class:`LogLevel` enum."""
     if isinstance(level, LogLevel):
@@ -150,6 +169,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
     rainbow_mode: str = DEFAULT_RAINBOW_MODE
     rainbow_image_path: str = ''
     log_level: str = DEFAULT_LOG_LEVEL
+    open_file_type: str = DEFAULT_OPEN_FILE_TYPE
 
     def __post_init__(self) -> None:
         _validate_int_range(
@@ -172,6 +192,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
         _validate_rainbow_mode(self.rainbow_mode)
         _validate_str('Rainbow image path', self.rainbow_image_path)
         _validate_log_level(self.log_level)
+        _validate_open_file_type(self.open_file_type)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize settings into a versioned JSON-compatible dictionary."""
@@ -189,6 +210,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             'rainbow_mode': self.rainbow_mode,
             'rainbow_image_path': self.rainbow_image_path,
             'log_level': self.log_level,
+            'open_file_type': self.open_file_type,
         }
 
     @classmethod
@@ -263,6 +285,9 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             ),
             log_level=_coerce_field(
                 raw, 'log_level', _coerce_log_level, defaults.log_level
+            ),
+            open_file_type=_coerce_field(
+                raw, 'open_file_type', _validate_open_file_type, defaults.open_file_type
             ),
         )
 
