@@ -9,10 +9,27 @@ from matplotlib.patches import Rectangle
 from matplotlib.text import Text
 import numpy as np
 
-from .ces import CES_BAR_COLORS, CES_COUNT, CES_LABELS, CESEval, CESMetrics, evaluate_ces
-from .controls.ces import CESControl
-from .graph_base import CursorReadout, Graph, GraphCursor, OptionApplyResult
-from .graph_options import build_ces_option_spec
+from .ces import (
+    CES_BAR_COLORS,
+    CES_COUNT,
+    CES_DEFAULT_ILLUMINANT,
+    CES_DEFAULT_REF_MODE,
+    CES_ILLUMINANTS,
+    CES_LABELS,
+    CES_REF_MODES,
+    CESEval,
+    CESMetrics,
+    evaluate_ces,
+)
+from .controls.ces import CESControl, CESReferenceControl
+from .graph_base import (
+    CursorReadout,
+    Graph,
+    GraphCursor,
+    OptionApplyResult,
+    extract_spectrum,
+)
+from .graph_options import build_ces_option_spec, build_ces_reference_option_spec
 
 
 def _contrast_color(rgb: np.ndarray) -> str:
@@ -76,10 +93,11 @@ class GraphCES(Graph):
 
     DEFAULT_TITLE = 'TM-30 CES'
     ZOOMABLE = False
-    OPTION_PANELS = (build_ces_option_spec(),)
+    OPTION_PANELS = (build_ces_option_spec(), build_ces_reference_option_spec())
     _GRID_ROWS = 9
     _GRID_COLS = 11
     _CELL_PAD = 0.06
+    _MAX_REF_LABEL_LEN = 28
     _SWATCH_XLIM = (-0.15, 11.15)
     _SWATCH_YLIM = (-0.45, 9.15)
     _BAR_XLIM = (0.2, 99.8)
@@ -107,7 +125,7 @@ class GraphCES(Graph):
         )
         self._cursor = GraphCursor(self._axis, canvas)
         self._artists: _CESArtists | None = None
-        self._ces_cache: tuple[tuple[bytes, bytes], CESEval] | None = None
+        self._ces_cache: tuple[tuple, CESEval] | None = None
         self._last_metrics: CESMetrics | None = None
         self._last_title: str = self.DEFAULT_TITLE
 
@@ -118,6 +136,58 @@ class GraphCES(Graph):
     def _view_mode(self) -> str:
         raw_mode = self._options.get('ces', {}).get('mode', CESControl.DEFAULT_MODE)
         return raw_mode if raw_mode in CESControl.VALID_MODES else CESControl.DEFAULT_MODE
+
+    @property
+    def _ref_mode(self) -> str:
+        raw_mode = self._options.get('ces_reference', {}).get(
+            'ref_mode', CES_DEFAULT_REF_MODE
+        )
+        return raw_mode if raw_mode in CES_REF_MODES else CES_DEFAULT_REF_MODE
+
+    @property
+    def _ref_illuminant(self) -> str:
+        raw_illum = self._options.get('ces_reference', {}).get(
+            'illuminant', CES_DEFAULT_ILLUMINANT
+        )
+        return raw_illum if raw_illum in CES_ILLUMINANTS else CES_DEFAULT_ILLUMINANT
+
+    @property
+    def _adapt(self) -> bool:
+        return bool(
+            self._options.get('ces_reference', {}).get(
+                'adapt', CESReferenceControl.DEFAULT_ADAPT
+            )
+        )
+
+    @property
+    def _ref_option_sig(self) -> tuple[str, str | None, bool]:
+        mode = self._ref_mode
+        illum = self._ref_illuminant if mode == 'illuminant' else None
+        adapt = True if mode == 'auto' else self._adapt
+        return (mode, illum, adapt)
+
+    def _reference_spectrum(self):
+        return extract_spectrum(self._reference) if self._reference is not None else None
+
+    def _active_reference_label(self) -> str | None:
+        mode = self._ref_mode
+        if mode == 'auto':
+            return None
+        if mode == 'illuminant':
+            label = self._ref_illuminant
+        else:
+            ref_spec = self._reference_spectrum()
+            raw_title = (
+                (ref_spec.name or ref_spec.graph_title())
+                if ref_spec is not None
+                else 'History'
+            )
+            label = (
+                f'{raw_title[:self._MAX_REF_LABEL_LEN - 3]}...'
+                if len(raw_title) > self._MAX_REF_LABEL_LEN
+                else raw_title
+            )
+        return label if self._adapt else f'{label} (unadapted)'
 
     def _swatch_tile_geometry(self):
         pad = self._CELL_PAD
@@ -273,14 +343,21 @@ class GraphCES(Graph):
         return self._artists
 
     @staticmethod
-    def _format_title(title: str, metrics: CESMetrics) -> str:
+    def _format_title(
+        title: str, metrics: CESMetrics, ref_label: str | None = None
+    ) -> str:
+        cct_str = f'{metrics.cct:.0f} K' if math.isfinite(metrics.cct) else 'n/a'
+        duv_str = f'{metrics.duv:+.4f}' if math.isfinite(metrics.duv) else 'n/a'
+        prefix = f'Ref: {ref_label}  |  ' if ref_label else ''
         return (
             f'{title}\n'
-            f'CCT: {metrics.cct:.0f} K  |  Duv: {metrics.duv:+.4f}  |  '
+            f'{prefix}CCT: {cct_str}  |  Duv: {duv_str}  |  '
             f'Rf: {metrics.rf:.1f}  |  Rg: {metrics.rg:.1f}'
         )
 
-    def _render_swatches(self, metrics: CESMetrics, title: str) -> None:
+    def _render_swatches(
+        self, metrics: CESMetrics, title: str, ref_label: str | None
+    ) -> None:
         artists = self._ensure_artists()
         artists.placeholder_text.set_visible(False)
         artists.bars.set_visible(False)
@@ -295,15 +372,24 @@ class GraphCES(Graph):
             score_lbl.set_text(f'{val:.0f}')
             score_lbl.set_color(_contrast_color(metrics.test_srgb[idx]))
 
+        legend = (
+            f'Top-left: Reference ({ref_label})   |   Bottom-right: Test'
+            if ref_label
+            else 'Top-left: Reference   |   Bottom-right: Test'
+        )
+        artists.swatches.legend_text.set_text(legend)
+
         self._axis.set_axis_off()
         self._axis.set_aspect('equal')
         self._xlim = self._SWATCH_XLIM
         self._ylim = self._SWATCH_YLIM
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
-        self._axis.set_title(self._format_title(title, metrics))
+        self._axis.set_title(self._format_title(title, metrics, ref_label))
 
-    def _render_bars(self, metrics: CESMetrics, title: str) -> None:
+    def _render_bars(
+        self, metrics: CESMetrics, title: str, ref_label: str | None
+    ) -> None:
         artists = self._ensure_artists()
         artists.placeholder_text.set_visible(False)
         artists.swatches.set_visible(False)
@@ -331,14 +417,16 @@ class GraphCES(Graph):
         self._ylim = (y_min, y_max)
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
-        self._axis.set_title(self._format_title(title, metrics))
+        self._axis.set_title(self._format_title(title, metrics, ref_label))
 
-    def _render_active_view(self, metrics: CESMetrics, title: str) -> None:
+    def _render_active_view(
+        self, metrics: CESMetrics, title: str, ref_label: str | None = None
+    ) -> None:
         self._cursor.hide()
         if self._view_mode == 'bars':
-            self._render_bars(metrics, title)
+            self._render_bars(metrics, title, ref_label)
         else:
-            self._render_swatches(metrics, title)
+            self._render_swatches(metrics, title, ref_label)
 
     def _show_placeholder(self, text: str, *, color: str, title: str) -> None:
         self._cursor.hide()
@@ -364,10 +452,31 @@ class GraphCES(Graph):
 
     def _compute_ces(self, spectrum) -> CESEval:
         series = spectrum.series()
-        sig = (series.wavelengths.tobytes(), series.values.tobytes())
+        ref_mode, ref_illum, adapt = self._ref_option_sig
+        ref_spec = self._reference_spectrum() if ref_mode == 'history' else None
+        ref_series_sig = None
+        if ref_spec is not None:
+            ref_series = ref_spec.series()
+            ref_series_sig = (ref_series.wavelengths.tobytes(), ref_series.values.tobytes())
+        sig = (
+            (series.wavelengths.tobytes(), series.values.tobytes()),
+            ref_mode,
+            ref_illum,
+            adapt,
+            ref_series_sig,
+        )
         if self._ces_cache is not None and self._ces_cache[0] == sig:
             return self._ces_cache[1]
-        result = evaluate_ces(spectrum)
+        if ref_mode == 'auto':
+            result = evaluate_ces(spectrum)
+        else:
+            result = evaluate_ces(
+                spectrum,
+                ref_mode=ref_mode,
+                ref_illuminant=self._ref_illuminant,
+                ref_spectrum=ref_spec,
+                adapt=adapt,
+            )
         self._ces_cache = (sig, result)
         return result
 
@@ -379,6 +488,16 @@ class GraphCES(Graph):
             return
 
         title = spectrum.graph_title()
+        if self._ref_mode == 'history':
+            ref_spec = self._reference_spectrum()
+            if ref_spec is None or ref_spec.series().empty:
+                self._show_placeholder(
+                    'No reference spectrum selected in History',
+                    color='gray',
+                    title=title,
+                )
+                return
+
         eval_res = self._compute_ces(spectrum)
         if eval_res.error is not None or eval_res.metrics is None:
             self._show_placeholder(
@@ -390,16 +509,30 @@ class GraphCES(Graph):
 
         self._last_metrics = eval_res.metrics
         self._last_title = title
-        self._render_active_view(eval_res.metrics, title)
+        self._render_active_view(
+            eval_res.metrics, title, self._active_reference_label()
+        )
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
-        """Switch between swatches and fidelity bars without recomputing TM-30."""
+        """Switch view mode without recomputing, or re-evaluate on reference changes."""
         prev_mode = self._view_mode
+        prev_ref_sig = self._ref_option_sig
         super().apply_options(key, options)
         if key == 'ces' and self._view_mode != prev_mode:
             self._cursor.hide()
             if self._last_metrics is not None:
-                self._render_active_view(self._last_metrics, self._last_title)
+                self._render_active_view(
+                    self._last_metrics,
+                    self._last_title,
+                    self._active_reference_label(),
+                )
+            return OptionApplyResult(redraw=True)
+        if key == 'ces_reference' and self._ref_option_sig != prev_ref_sig:
+            spectrum, additional_items = self._last_data
+            if spectrum is None:
+                self._clear()
+            else:
+                self._update(spectrum, additional_items)
             return OptionApplyResult(redraw=True)
         return OptionApplyResult()
 

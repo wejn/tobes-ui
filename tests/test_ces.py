@@ -292,20 +292,48 @@ def test_graph_ces_placeholders_recovery_and_hover_cursor():
 
 
 def test_graph_ces_options_store_round_trip():
-    spec = GraphCES.OPTION_PANELS[0]
+    view_spec, ref_spec = GraphCES.OPTION_PANELS
     store = GraphOptionsStore()
-    assert store.get(GraphType.CES, spec) == {'mode': 'swatches'}
+    assert store.get(GraphType.CES, view_spec) == {'mode': 'swatches'}
+    assert store.get(GraphType.CES, ref_spec) == {
+        'ref_mode': 'auto',
+        'illuminant': 'D65',
+        'adapt': True,
+    }
 
-    changed, effective = store.set(GraphType.CES, spec, {'mode': 'bars'})
-    assert changed is True
-    assert effective == {'mode': 'bars'}
+    changed, effective = store.set(GraphType.CES, view_spec, {'mode': 'bars'})
+    assert changed is True and effective == {'mode': 'bars'}
+    ref_changed, ref_eff = store.set(
+        GraphType.CES,
+        ref_spec,
+        {'ref_mode': 'illuminant', 'illuminant': 'D50', 'adapt': False},
+    )
+    assert ref_changed is True
+    assert ref_eff == {'ref_mode': 'illuminant', 'illuminant': 'D50', 'adapt': False}
 
     payload = store.to_dict()
-    assert payload == {'shared': {}, 'per_graph': {'CES': {'ces': {'mode': 'bars'}}}}
+    assert payload == {
+        'shared': {},
+        'per_graph': {
+            'CES': {
+                'ces': {'mode': 'bars'},
+                'ces_reference': {
+                    'ref_mode': 'illuminant',
+                    'illuminant': 'D50',
+                    'adapt': False,
+                },
+            }
+        },
+    }
 
     restored = GraphOptionsStore()
     restored.load_dict(payload)
-    assert restored.get(GraphType.CES, spec) == {'mode': 'bars'}
+    assert restored.get(GraphType.CES, view_spec) == {'mode': 'bars'}
+    assert restored.get(GraphType.CES, ref_spec) == {
+        'ref_mode': 'illuminant',
+        'illuminant': 'D50',
+        'adapt': False,
+    }
 
 
 def test_evaluate_ces_custom_illuminant_and_adaptation():
@@ -398,3 +426,72 @@ def test_evaluate_ces_history_reference_and_errors():
 
         bad_mode = evaluate_ces(fl2, ref_mode='bogus')
         assert bad_mode.metrics is None and 'Unsupported CES reference mode' in bad_mode.error
+
+
+def test_graph_ces_reference_switching_and_history_cache(monkeypatch):
+    eval_calls = []
+    orig_eval = evaluate_ces
+    monkeypatch.setattr(
+        'tobes_ui.graph_ces.evaluate_ces',
+        lambda spec, **kw: (eval_calls.append(kw), orig_eval(spec, **kw))[1],
+    )
+
+    canvas = make_canvas()
+    agg, ax = FigureCanvasAgg(canvas.figure), canvas.axis
+    fl2 = _spectrum_from_illuminant('FL2', name='FL2')
+    halogen_spec, _ = Loader.load(str(EXAMPLES_DIR / 'halogen.json'))
+
+    def _apply_ref(mode, illum='D65', adapt=True):
+        return graph.apply_options(
+            'ces_reference',
+            {'ref_mode': mode, 'illuminant': illum, 'adapt': adapt},
+        )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        graph = GraphCES(canvas, spectrum=fl2)
+        agg.draw()
+        assert len(eval_calls) == 1 and 'Ref:' not in ax.get_title()
+        assert graph._artists.swatches.legend_text.get_text() == (
+            'Top-left: Reference   |   Bottom-right: Test'
+        )
+        # No-op reference option apply does not redraw or recompute
+        assert _apply_ref('auto') == OptionApplyResult(redraw=False)
+        assert len(eval_calls) == 1
+
+        # Built-in illuminant (adapted and unadapted)
+        assert _apply_ref('illuminant', 'D65', True) == OptionApplyResult(redraw=True)
+        agg.draw()
+        assert len(eval_calls) == 2 and 'Ref: D65' in ax.get_title()
+        assert 'Reference (D65)' in graph._artists.swatches.legend_text.get_text()
+
+        assert _apply_ref('illuminant', 'D65', False) == OptionApplyResult(redraw=True)
+        agg.draw()
+        assert len(eval_calls) == 3 and 'Ref: D65 (unadapted)' in ax.get_title()
+        assert 'Reference (D65 (unadapted))' in graph._artists.swatches.legend_text.get_text()
+
+        # History reference with nothing marked shows gray placeholder without evaluating
+        assert _apply_ref('history') == OptionApplyResult(redraw=True)
+        assert len(eval_calls) == 3
+        assert _visible_placeholder(ax) == 'No reference spectrum selected in History'
+        assert (
+            [t for t in ax.texts if t.get_visible() and t.get_zorder() >= 100][0].get_color()
+            == 'gray'
+        )
+
+        # Setting History reference evaluates and updates title + swatch legend
+        graph.update(fl2, reference=make_spectrum(dict(halogen_spec.spd), name='Studio Halogen'))
+        agg.draw()
+        assert len(eval_calls) == 4 and 'Ref: Studio Halogen' in ax.get_title()
+        assert 'Reference (Studio Halogen)' in graph._artists.swatches.legend_text.get_text()
+
+        # Renaming the reference spectrum with identical SPD hits cache
+        graph.update(fl2, reference=make_spectrum(dict(halogen_spec.spd), name='Renamed Halogen'))
+        agg.draw()
+        assert len(eval_calls) == 4 and 'Ref: Renamed Halogen' in ax.get_title()
+
+        # Switching view mode preserves the active reference label
+        assert graph.apply_options('ces', {'mode': 'bars'}) == OptionApplyResult(redraw=True)
+        agg.draw()
+        assert len(eval_calls) == 4 and 'Ref: Renamed Halogen' in ax.get_title()
+        graph.destroy()
