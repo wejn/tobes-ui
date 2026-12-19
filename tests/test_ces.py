@@ -12,7 +12,11 @@ import pytest
 from tobes_ui.ces import (
     CES_BAR_COLORS,
     CES_COUNT,
+    CES_DEFAULT_ILLUMINANT,
+    CES_DEFAULT_REF_MODE,
+    CES_ILLUMINANTS,
     CES_LABELS,
+    CES_REF_MODES,
     CESEval,
     CESMetrics,
     evaluate_ces,
@@ -302,3 +306,95 @@ def test_graph_ces_options_store_round_trip():
     restored = GraphOptionsStore()
     restored.load_dict(payload)
     assert restored.get(GraphType.CES, spec) == {'mode': 'bars'}
+
+
+def test_evaluate_ces_custom_illuminant_and_adaptation():
+    assert CES_REF_MODES == ('auto', 'history', 'illuminant')
+    assert CES_DEFAULT_REF_MODE == 'auto'
+    assert CES_DEFAULT_ILLUMINANT == 'D65'
+    assert 'D65' in CES_ILLUMINANTS and 'A' in CES_ILLUMINANTS and 'FL11' in CES_ILLUMINANTS
+
+    d65 = _spectrum_from_illuminant('D65', name='D65')
+    halogen_spec, _ = Loader.load(str(EXAMPLES_DIR / 'halogen.json'))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        for adapt in (True, False):
+            ev = evaluate_ces(
+                d65,
+                ref_mode='illuminant',
+                ref_illuminant='D65',
+                adapt=adapt,
+            )
+            assert ev.error is None and ev.metrics is not None
+            assert ev.metrics.rf == pytest.approx(100.0, abs=1e-2)
+            assert ev.metrics.rg == pytest.approx(100.0, abs=0.2)
+            assert max(ev.metrics.delta_e) < 0.05
+            assert np.max(np.abs(ev.metrics.ref_srgb - ev.metrics.test_srgb)) < 0.01
+
+        hal_adapted = evaluate_ces(
+            halogen_spec,
+            ref_mode='illuminant',
+            ref_illuminant='D65',
+            adapt=True,
+        )
+        hal_unadapted = evaluate_ces(
+            halogen_spec,
+            ref_mode='illuminant',
+            ref_illuminant='D65',
+            adapt=False,
+        )
+
+    assert hal_adapted.error is None and hal_adapted.metrics is not None
+    assert hal_unadapted.error is None and hal_unadapted.metrics is not None
+    assert hal_adapted.metrics.rf > 50.0
+    assert hal_unadapted.metrics.rf < hal_adapted.metrics.rf - 30.0
+    assert (
+        np.max(np.abs(hal_unadapted.metrics.ref_srgb - hal_unadapted.metrics.test_srgb))
+        > 0.3
+    )
+
+
+def test_evaluate_ces_history_reference_and_errors():
+    fl2 = _spectrum_from_illuminant('FL2', name='FL2')
+    halogen_spec, _ = Loader.load(str(EXAMPLES_DIR / 'halogen.json'))
+    lcd_spec, _ = Loader.load(str(EXAMPLES_DIR / 'lcd-screen.json'))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        self_ev = evaluate_ces(fl2, ref_mode='history', ref_spectrum=fl2)
+        assert self_ev.error is None and self_ev.metrics is not None
+        assert self_ev.metrics.rf == pytest.approx(100.0, abs=1e-3)
+        assert self_ev.metrics.rg == pytest.approx(100.0, abs=1e-6)
+        assert max(self_ev.metrics.delta_e) < 1e-6
+        assert np.max(np.abs(self_ev.metrics.ref_srgb - self_ev.metrics.test_srgb)) < 1e-6
+
+        for adapt in (True, False):
+            pair = evaluate_ces(
+                lcd_spec,
+                ref_mode='history',
+                ref_spectrum=halogen_spec,
+                adapt=adapt,
+            )
+            assert pair.error is None and pair.metrics is not None
+            assert len(pair.metrics.r_values) == CES_COUNT
+            assert all(np.isfinite(pair.metrics.r_values))
+
+        missing = evaluate_ces(fl2, ref_mode='history', ref_spectrum=None)
+        assert missing.metrics is None and 'No reference spectrum' in missing.error
+
+        empty_ref = evaluate_ces(fl2, ref_mode='history', ref_spectrum=make_spectrum({}))
+        assert empty_ref.metrics is None and 'No reference spectrum' in empty_ref.error
+
+        uv_ref = evaluate_ces(
+            fl2,
+            ref_mode='history',
+            ref_spectrum=make_spectrum({200: 1.0, 260: 2.0}, name='uv-ref'),
+        )
+        assert uv_ref.metrics is None and '380-780 nm' in uv_ref.error
+
+        bad_illum = evaluate_ces(fl2, ref_mode='illuminant', ref_illuminant='NOPE')
+        assert bad_illum.metrics is None and 'Unsupported CES illuminant' in bad_illum.error
+
+        bad_mode = evaluate_ces(fl2, ref_mode='bogus')
+        assert bad_mode.metrics is None and 'Unsupported CES reference mode' in bad_mode.error

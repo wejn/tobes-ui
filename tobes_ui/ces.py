@@ -4,17 +4,44 @@ from dataclasses import dataclass
 import math
 
 from colour.algebra import Extrapolator
-from colour.colorimetry import MSDS_CMFS, reshape_msds, sd_to_XYZ
-from colour.models import UCS_to_uv, XYZ_to_UCS, XYZ_to_sRGB, XYZ_to_xy
+from colour.appearance import VIEWING_CONDITIONS_CIECAM02, XYZ_to_CIECAM02
+from colour.colorimetry import (
+    MSDS_CMFS,
+    SDS_ILLUMINANTS,
+    SpectralShape,
+    reshape_msds,
+    sd_to_XYZ,
+)
+from colour.models import (
+    JMh_CIECAM02_to_CAM02UCS,
+    UCS_to_uv,
+    XYZ_to_UCS,
+    XYZ_to_sRGB,
+    XYZ_to_xy,
+)
 from colour.quality import colour_fidelity_index_ANSIIESTM3018
+from colour.quality.cfi2017 import (
+    delta_E_to_R_f,
+    load_TCS_CIE2017,
+    tcs_colorimetry_data,
+)
+from colour.quality.tm3018 import averages_area
 from colour.temperature import uv_to_CCT
-from colour.utilities import domain_range_scale
+from colour.utilities import domain_range_scale, tstack
 import numpy as np
 
 from .common import safe_colour_eval, spectrum_to_sd_and_xyz
+from .illuminants import REFERENCE_ILLUMINANTS
 
 CES_COUNT = 99
 CES_LABELS: tuple[str, ...] = tuple(f'CES{i:02d}' for i in range(1, CES_COUNT + 1))
+
+CES_REF_MODES: tuple[str, ...] = ('auto', 'history', 'illuminant')
+CES_DEFAULT_REF_MODE = 'auto'
+CES_ILLUMINANTS: tuple[str, ...] = tuple(
+    spec.illuminant_name for spec in REFERENCE_ILLUMINANTS
+)
+CES_DEFAULT_ILLUMINANT = 'D65'
 
 # Canonical ANSI/IES TM-30-18 hex colors for CES01-CES99.
 CES_BAR_COLORS: tuple[str, ...] = (
@@ -37,6 +64,7 @@ CES_BAR_COLORS: tuple[str, ...] = (
 
 _CES_MIN_CCT = 1000.0
 _CES_MAX_CCT = 25000.0
+_NUM_HUE_BINS = 16
 
 
 @dataclass(frozen=True)
@@ -102,16 +130,24 @@ def _xyz_to_clipped_srgb(xyz: np.ndarray, illuminant_xy: np.ndarray) -> np.ndarr
     return clipped
 
 
-def _validate_ces_series(series) -> str | None:
+def _validate_series(series, prefix: str) -> str | None:
     if series.wavelengths.size < 2:
-        return 'CES unavailable (need at least 2 wavelength samples)'
+        return f'{prefix} (need at least 2 wavelength samples)'
     if not (np.all(np.isfinite(series.wavelengths)) and np.all(np.isfinite(series.values))):
-        return 'CES unavailable (non-finite spectral values)'
+        return f'{prefix} (non-finite spectral values)'
     if series.bounds.y_max <= 0.0:
-        return 'CES unavailable (non-positive spectral values)'
+        return f'{prefix} (non-positive spectral values)'
     if series.bounds.x_max <= 380.0 or series.bounds.x_min >= 780.0:
-        return 'CES unavailable (spectrum outside 380-780 nm)'
+        return f'{prefix} (spectrum outside 380-780 nm)'
     return None
+
+
+def _validate_ces_series(series) -> str | None:
+    return _validate_series(series, 'CES unavailable')
+
+
+def _validate_ref_series(series) -> str | None:
+    return _validate_series(series, 'CES reference unavailable')
 
 
 def _valid_ces_arrays(
@@ -125,6 +161,55 @@ def _valid_ces_arrays(
     if any(arr.shape != (CES_COUNT, 3) for arr in arrays_3d):
         return False
     return bool(np.all(np.isfinite(r_s)) and all(np.all(np.isfinite(a)) for a in arrays_3d))
+
+
+def _select_common_shape(sd_test, sd_ref) -> SpectralShape:
+    """Choose a 1 nm or 5 nm 380-780 nm integration grid covering both SPDs."""
+    for sd in (sd_test, sd_ref):
+        interval = sd.shape.interval
+        if interval is not None and math.isfinite(float(interval)) and float(interval) <= 2.0:
+            return SpectralShape(380, 780, 1)
+    return SpectralShape(380, 780, 5)
+
+
+def _compute_rg(
+    test_jpapbp: np.ndarray, ref_jpapbp: np.ndarray, bins: np.ndarray
+) -> float | None:
+    """Compute gamut index Rg from 16 hue-bin mean a'b' coordinates."""
+    avg_test = np.empty((_NUM_HUE_BINS, 2), dtype=np.float64)
+    avg_ref = np.empty((_NUM_HUE_BINS, 2), dtype=np.float64)
+    for idx in range(_NUM_HUE_BINS):
+        mask = bins == idx
+        if not np.any(mask):
+            return None
+        avg_test[idx] = np.mean(test_jpapbp[mask, 1:], axis=0)
+        avg_ref[idx] = np.mean(ref_jpapbp[mask, 1:], axis=0)
+    if not (np.all(np.isfinite(avg_test)) and np.all(np.isfinite(avg_ref))):
+        return None
+    ref_area = float(averages_area(avg_ref))
+    if not math.isfinite(ref_area) or ref_area <= 0.0:
+        return None
+    rg = float(100.0 * averages_area(avg_test) / ref_area)
+    return rg if math.isfinite(rg) else None
+
+
+def _optional_cct_duv(xyz: np.ndarray) -> tuple[float, float]:
+    """Return Ohno 2013 (CCT, Duv) within 1-25 kK, or (nan, nan) if unavailable."""
+    try:
+        cct_val, duv_val = uv_to_CCT(
+            UCS_to_uv(XYZ_to_UCS(xyz)), method='Ohno 2013', start=1000, end=25000
+        )
+        cct = float(cct_val)
+        duv = float(duv_val)
+    except (TypeError, ValueError, ZeroDivisionError, FloatingPointError):
+        return (math.nan, math.nan)
+    if (
+        math.isfinite(cct)
+        and math.isfinite(duv)
+        and _CES_MIN_CCT <= cct <= _CES_MAX_CCT
+    ):
+        return (cct, duv)
+    return (math.nan, math.nan)
 
 
 def _extract_ces_metrics(spec_full) -> CESMetrics | None:  # pylint: disable=too-many-locals
@@ -165,7 +250,7 @@ def _extract_ces_metrics(spec_full) -> CESMetrics | None:  # pylint: disable=too
     if test_srgb is None or ref_srgb is None:
         return None
 
-    hue_bins = tuple(max(1, min(16, int(b) + 1)) for b in bins)
+    hue_bins = tuple(max(1, min(_NUM_HUE_BINS, int(b) + 1)) for b in bins)
     return CESMetrics(
         cct=cct,
         duv=duv,
@@ -177,6 +262,128 @@ def _extract_ces_metrics(spec_full) -> CESMetrics | None:  # pylint: disable=too
         ref_srgb=ref_srgb,
         test_srgb=test_srgb,
     )
+
+
+def _compute_whitepoints_10deg(sd_test, sd_ref, shape, cmfs_10):
+    """Return Y=100 XYZ and xy 10-degree whitepoints for test and reference SPDs."""
+    xyz_t = np.asarray(
+        sd_to_XYZ(sd_test.values, cmfs_10, shape=shape, method='Integration'),
+        dtype=np.float64,
+    )
+    xyz_r = np.asarray(
+        sd_to_XYZ(sd_ref.values, cmfs_10, shape=shape, method='Integration'),
+        dtype=np.float64,
+    )
+    if (
+        not (np.all(np.isfinite(xyz_t)) and np.all(np.isfinite(xyz_r)))
+        or xyz_t[1] <= 0.0
+        or xyz_r[1] <= 0.0
+    ):
+        return None
+    xyz_w_test = xyz_t * (100.0 / xyz_t[1])
+    xyz_w_ref = xyz_r * (100.0 / xyz_r[1])
+    with domain_range_scale('1'):
+        xy_w_test = np.asarray(XYZ_to_xy(xyz_w_test), dtype=np.float64)
+        xy_w_ref = np.asarray(XYZ_to_xy(xyz_w_ref), dtype=np.float64)
+    if not (np.all(np.isfinite(xy_w_test)) and np.all(np.isfinite(xy_w_ref))):
+        return None
+    return xyz_w_ref, xy_w_test, xy_w_ref
+
+
+def _build_custom_metrics(  # pylint: disable=too-many-locals
+    data_test,
+    data_ref,
+    whitepoints,
+    cct_duv: tuple[float, float],
+    *,
+    adapt: bool,
+) -> CESMetrics | None:
+    """Build ``CESMetrics`` from aligned test/reference TCS colorimetry data."""
+    xyz_w_ref, xy_w_test, xy_w_ref = whitepoints
+    test_xyz = np.asarray(data_test.XYZ, dtype=np.float64)
+    ref_xyz = np.asarray(data_ref.XYZ, dtype=np.float64)
+    ref_jpapbp = np.asarray(data_ref.Jpapbp, dtype=np.float64)
+    ref_jmh = np.asarray(data_ref.JMh, dtype=np.float64)
+
+    if adapt:
+        test_jpapbp = np.asarray(data_test.Jpapbp, dtype=np.float64)
+        test_srgb_xy = xy_w_test
+    else:
+        cam_un = XYZ_to_CIECAM02(
+            test_xyz,
+            xyz_w_ref,
+            100,
+            20,
+            VIEWING_CONDITIONS_CIECAM02['Average'],
+            discount_illuminant=True,
+            compute_H=False,
+        )
+        test_jpapbp = np.asarray(
+            JMh_CIECAM02_to_CAM02UCS(tstack([cam_un.J, cam_un.M, cam_un.h])),
+            dtype=np.float64,
+        )
+        test_srgb_xy = xy_w_ref
+
+    bins = np.clip(np.floor(ref_jmh[:, 2] / 22.5).astype(np.int64), 0, _NUM_HUE_BINS - 1)
+    delta_e = np.linalg.norm(test_jpapbp - ref_jpapbp, axis=1)
+    r_s = np.asarray(delta_E_to_R_f(delta_e), dtype=np.float64)
+    if not _valid_ces_arrays(r_s, bins, (test_xyz, ref_xyz, test_jpapbp, ref_jpapbp)):
+        return None
+    if not np.all(np.isfinite(delta_e)):
+        return None
+
+    rf = float(delta_E_to_R_f(np.mean(delta_e)))
+    rg = _compute_rg(test_jpapbp, ref_jpapbp, bins)
+    if not math.isfinite(rf) or rg is None:
+        return None
+
+    ref_srgb = _xyz_to_clipped_srgb(ref_xyz, xy_w_ref)
+    test_srgb = _xyz_to_clipped_srgb(test_xyz, test_srgb_xy)
+    if ref_srgb is None or test_srgb is None:
+        return None
+
+    return CESMetrics(
+        cct=cct_duv[0],
+        duv=cct_duv[1],
+        rf=rf,
+        rg=rg,
+        r_values=tuple(float(v) for v in r_s),
+        delta_e=tuple(float(v) for v in delta_e),
+        hue_bins=tuple(int(b) + 1 for b in bins),
+        ref_srgb=ref_srgb,
+        test_srgb=test_srgb,
+    )
+
+
+def _evaluate_ces_custom_spd(spectrum, sd_ref_raw, *, adapt: bool) -> CESEval:
+    sd_xyz = spectrum_to_sd_and_xyz(spectrum, strictly_positive=False)
+    if sd_xyz is None:
+        return CESEval(metrics=None, error='CES unavailable for this spectrum')
+    spd, xyz = sd_xyz
+
+    shape = _select_common_shape(spd, sd_ref_raw)
+    sd_test_aligned = _align_sd_zero_padded(spd, shape)
+    sd_ref_aligned = _align_sd_zero_padded(sd_ref_raw, shape)
+    cmfs_10 = reshape_msds(
+        MSDS_CMFS['CIE 1964 10 Degree Standard Observer'], shape, copy=False
+    )
+    whitepoints = _compute_whitepoints_10deg(sd_test_aligned, sd_ref_aligned, shape, cmfs_10)
+    if whitepoints is None:
+        return CESEval(metrics=None, error='CES unavailable for this spectrum')
+
+    data_test, data_ref = tcs_colorimetry_data(
+        [sd_test_aligned, sd_ref_aligned], load_TCS_CIE2017(shape), cmfs_10
+    )
+    metrics = _build_custom_metrics(
+        data_test,
+        data_ref,
+        whitepoints,
+        _optional_cct_duv(xyz),
+        adapt=adapt,
+    )
+    if metrics is None:
+        return CESEval(metrics=None, error='CES unavailable for this spectrum')
+    return CESEval(metrics=metrics)
 
 
 def _evaluate_ces_spd(spectrum) -> CESEval:
@@ -202,13 +409,45 @@ def _evaluate_ces_spd(spectrum) -> CESEval:
     return CESEval(metrics=metrics)
 
 
-def evaluate_ces(spectrum) -> CESEval:
+def _resolve_reference_sd(ref_mode: str, ref_illuminant: str, ref_spectrum):
+    """Return ``(sd_ref, error)`` for custom CES reference modes."""
+    if ref_mode == 'illuminant':
+        if ref_illuminant not in CES_ILLUMINANTS or ref_illuminant not in SDS_ILLUMINANTS:
+            return None, f'Unsupported CES illuminant: {ref_illuminant}'
+        return SDS_ILLUMINANTS[ref_illuminant], None
+    if ref_mode == 'history':
+        if ref_spectrum is None or ref_spectrum.series().empty:
+            return None, 'No reference spectrum selected in History'
+        ref_err = _validate_ref_series(ref_spectrum.series())
+        if ref_err is not None:
+            return None, ref_err
+        return ref_spectrum.to_spectral_distribution(), None
+    return None, f'Unsupported CES reference mode: {ref_mode}'
+
+
+def evaluate_ces(
+    spectrum,
+    *,
+    ref_mode: str = CES_DEFAULT_REF_MODE,
+    ref_illuminant: str = CES_DEFAULT_ILLUMINANT,
+    ref_spectrum=None,
+    adapt: bool = True,
+) -> CESEval:
     """Evaluate TM-30-18 CES01-CES99 metrics and rendered sRGB pairs safely."""
     series_err = _validate_ces_series(spectrum.series())
     if series_err is not None:
         return CESEval(metrics=None, error=series_err)
 
-    result = safe_colour_eval(lambda: _evaluate_ces_spd(spectrum))
+    if ref_mode == 'auto':
+        result = safe_colour_eval(lambda: _evaluate_ces_spd(spectrum))
+    else:
+        sd_ref, ref_err = _resolve_reference_sd(ref_mode, ref_illuminant, ref_spectrum)
+        if ref_err is not None or sd_ref is None:
+            return CESEval(metrics=None, error=ref_err or 'CES reference unavailable')
+        result = safe_colour_eval(
+            lambda: _evaluate_ces_custom_spd(spectrum, sd_ref, adapt=adapt)
+        )
+
     if result is None:
         return CESEval(metrics=None, error='CES unavailable for this spectrum')
     return result
