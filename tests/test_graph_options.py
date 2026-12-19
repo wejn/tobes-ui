@@ -607,13 +607,20 @@ def test_locus_graph_class_attributes():
     assert spec.key == 'display'
     assert spec.control_cls is DisplayControl
     assert spec.shared is True
-    assert spec.managed_keys == frozenset({'show_legend', 'show_shadows'})
+    assert spec.managed_keys == frozenset({
+        'show_legend', 'show_shadows', 'show_bb_locus', 'show_isotherms',
+    })
     assert gamut_spec.key == 'gamut'
     assert gamut_spec.control_cls is GamutControl
     assert gamut_spec.shared is True
     assert gamut_spec.managed_keys == frozenset(DEFAULT_GAMUT_OPTIONS)
     assert GraphCIE1931.default_options() == {
-        'display': {'show_legend': True, 'show_shadows': False},
+        'display': {
+            'show_legend': True,
+            'show_shadows': False,
+            'show_bb_locus': True,
+            'show_isotherms': True,
+        },
         'gamut': dict(DEFAULT_GAMUT_OPTIONS),
     }
 

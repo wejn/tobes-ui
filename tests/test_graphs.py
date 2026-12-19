@@ -1,5 +1,7 @@
 """Headless unit tests for XYGraph negative baselines and GraphOverlay."""
 
+# pylint: disable=too-many-lines
+
 from datetime import datetime
 import warnings
 
@@ -417,10 +419,14 @@ def test_graph_overlay_and_graph_line_options_store_coexistence():
     assert store.get(GraphType.CIE1931, locus_disp) == {
         'show_legend': False,
         'show_shadows': True,
+        'show_bb_locus': True,
+        'show_isotherms': True,
     }
     assert store.get(GraphType.CIE1976UCS, locus_disp) == {
         'show_legend': False,
         'show_shadows': True,
+        'show_bb_locus': True,
+        'show_isotherms': True,
     }
 
     # Toggling raw_data on GraphSpectrum preserves GraphOverlay's show_legend and Line/Locus shadows
@@ -429,6 +435,8 @@ def test_graph_overlay_and_graph_line_options_store_coexistence():
     assert store.get(GraphType.CIE1931, locus_disp) == {
         'show_legend': False,
         'show_shadows': True,
+        'show_bb_locus': True,
+        'show_isotherms': True,
     }
     assert store.get(GraphType.OVERLAY, overlay_disp) == {
         'raw_data': False,
@@ -975,3 +983,62 @@ def test_locus_graph_optional_coordinate_legend(monkeypatch, locus_cls, x_name, 
         assert canvas.axis.get_legend() is not None
         graph.destroy()
         assert canvas.axis.get_legend() is None
+
+
+@pytest.mark.parametrize('locus_cls', [GraphCIE1931, GraphCIE1960UCS, GraphCIE1976UCS])
+def test_locus_graph_toggle_bb_locus_and_isotherms(locus_cls):
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    graph = locus_cls(canvas)
+
+    assert len(graph._bb_locus_artists) == 1
+    assert len(graph._isotherm_artists) == 14
+    assert all(a.get_visible() for a in graph._bb_locus_artists)
+    assert all(a.get_visible() for a in graph._isotherm_artists)
+
+    # Horseshoe outline collections and wavelength labels stay visible throughout
+    planckian_set = set(graph._bb_locus_artists) | set(graph._isotherm_artists)
+    bg_collections = [c for c in canvas.axis.collections if c not in planckian_set]
+    bg_texts = [t for t in canvas.axis.texts if t not in planckian_set]
+    assert len(bg_collections) >= 2
+    assert len(bg_texts) > 0
+
+    # Hide BB locus only
+    assert graph.apply_options(
+        'display', {'show_bb_locus': False, 'show_isotherms': True}
+    ) == OptionApplyResult(redraw=True)
+    assert all(not a.get_visible() for a in graph._bb_locus_artists)
+    assert all(a.get_visible() for a in graph._isotherm_artists)
+    assert all(c.get_visible() for c in bg_collections)
+    assert all(t.get_visible() for t in bg_texts)
+    assert graph.apply_options(
+        'display', {'show_bb_locus': False, 'show_isotherms': True}
+    ) == OptionApplyResult()
+
+    # Hide isotherms only
+    assert graph.apply_options(
+        'display', {'show_bb_locus': False, 'show_isotherms': False}
+    ) == OptionApplyResult(redraw=True)
+    assert all(not a.get_visible() for a in graph._isotherm_artists)
+    assert all(c.get_visible() for c in bg_collections)
+    assert all(t.get_visible() for t in bg_texts)
+    assert graph.apply_options(
+        'display', {'show_bb_locus': False, 'show_isotherms': False}
+    ) == OptionApplyResult()
+
+    # Restore both and draw cleanly
+    assert graph.apply_options(
+        'display', {'show_bb_locus': True, 'show_isotherms': True}
+    ) == OptionApplyResult(redraw=True)
+    assert all(a.get_visible() for a in graph._bb_locus_artists)
+    assert all(a.get_visible() for a in graph._isotherm_artists)
+    agg.draw()
+
+    # Initial options with both False hide immediately on construction
+    canvas2 = make_canvas()
+    graph2 = locus_cls(
+        canvas2,
+        options={'display': {'show_bb_locus': False, 'show_isotherms': False}},
+    )
+    assert all(not a.get_visible() for a in graph2._bb_locus_artists)
+    assert all(not a.get_visible() for a in graph2._isotherm_artists)

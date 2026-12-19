@@ -351,6 +351,8 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
             show_raw_data_toggle=False,
             show_legend_toggle=True,
             show_shadows_toggle=True,
+            show_bb_locus_toggle=True,
+            show_isotherms_toggle=True,
         ),
         build_gamut_option_spec(),
     )
@@ -394,6 +396,9 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
                     title=self.DEFAULT_TITLE,  # pylint: disable=no-member
                     **self._kwargs)
 
+        self._bb_locus_artists, self._isotherm_artists = self._discover_planckian_artists()
+        self._sync_planckian_visibility()
+
         self._point = None  # no point (yet)
         self._current_point: tuple[float, float] | None = None
         self._legend = None
@@ -409,6 +414,24 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
 
         self.update(spectrum, additional_items, current_item=current_item, reference=reference)
 
+    def _discover_planckian_artists(self) -> tuple[tuple[object, ...], tuple[object, ...]]:
+        isotherm_texts = tuple(
+            text for text in self._axis.texts if text.get_text().endswith(('K', 'M'))
+        )
+        n_iso = len(isotherm_texts)
+        collections = list(self._axis.collections)
+        if n_iso > 0 and len(collections) >= n_iso + 1:
+            return ((collections[-n_iso - 1],), tuple(collections[-n_iso:]) + isotherm_texts)
+        return ((), ())
+
+    def _sync_planckian_visibility(self) -> None:
+        show_bb = self._show_bb_locus
+        for artist in self._bb_locus_artists:
+            artist.set_visible(show_bb)
+        show_iso = self._show_isotherms
+        for artist in self._isotherm_artists:
+            artist.set_visible(show_iso)
+
     @property
     def _show_legend(self) -> bool:
         return bool(self._options.get('display', {}).get('show_legend', True))
@@ -416,6 +439,14 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
     @property
     def _show_shadows(self) -> bool:
         return bool(self._options.get('display', {}).get('show_shadows', False))
+
+    @property
+    def _show_bb_locus(self) -> bool:
+        return bool(self._options.get('display', {}).get('show_bb_locus', True))
+
+    @property
+    def _show_isotherms(self) -> bool:
+        return bool(self._options.get('display', {}).get('show_isotherms', True))
 
     def _gamut_options(self) -> dict[str, bool]:
         raw = self._options.get('gamut', {})
@@ -662,9 +693,11 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._ylim = self._axis.get_ylim()
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
-        """Toggle locus shadows, coordinate legend, or gamut overlays on option changes."""
+        """Toggle shadows, legend, BB locus, isotherms, or gamut overlays on option changes."""
         prev_shadows = self._show_shadows
         prev_legend = self._show_legend
+        prev_bb = self._show_bb_locus
+        prev_iso = self._show_isotherms
         prev_gamut = self._gamut_options()
         super().apply_options(key, options)
         if key == 'display':
@@ -675,6 +708,9 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
                 redraw = True
             if self._show_legend != prev_legend:
                 self._sync_legend()
+                redraw = True
+            if self._show_bb_locus != prev_bb or self._show_isotherms != prev_iso:
+                self._sync_planckian_visibility()
                 redraw = True
             return OptionApplyResult(redraw=redraw)
         if key == 'gamut' and self._gamut_options() != prev_gamut:
