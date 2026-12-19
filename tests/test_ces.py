@@ -1,16 +1,27 @@
 """Unit tests for TM-30-18 CES01-CES99 colorimetry calculations."""
 
 from pathlib import Path
+from types import SimpleNamespace
 import warnings
 
 import colour
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 import numpy as np
 import pytest
 
-from tobes_ui.ces import CES_BAR_COLORS, CES_COUNT, CES_LABELS, evaluate_ces
+from tobes_ui.ces import (
+    CES_BAR_COLORS,
+    CES_COUNT,
+    CES_LABELS,
+    CESEval,
+    CESMetrics,
+    evaluate_ces,
+)
+from tobes_ui.graph_base import OptionApplyResult
+from tobes_ui.graph_ces import GraphCES
 from tobes_ui.loader import Loader
 
-from tests.test_graph_options import make_spectrum
+from tests.test_graph_options import make_canvas, make_spectrum
 
 # pylint: disable=missing-function-docstring,protected-access
 
@@ -98,3 +109,177 @@ def test_evaluate_ces_handles_adversarial_inputs_without_warnings():
             res = evaluate_ces(spec)
             assert res.metrics is None
             assert res.error
+
+
+def _visible_placeholder(axis) -> str:
+    vis = [txt for txt in axis.texts if txt.get_visible() and txt.get_zorder() >= 100]
+    assert len(vis) == 1
+    return vis[0].get_text()
+
+
+def _hex_to_rgb01(hex_color: str) -> tuple[float, float, float]:
+    return (
+        int(hex_color[1:3], 16) / 255.0,
+        int(hex_color[3:5], 16) / 255.0,
+        int(hex_color[5:7], 16) / 255.0,
+    )
+
+
+def test_graph_ces_swatches_bars_switch_reuse_and_caching(monkeypatch):
+    eval_calls = []
+    orig_eval = evaluate_ces
+
+    def _spy_eval(spec):
+        res = orig_eval(spec)
+        eval_calls.append(res)
+        return res
+
+    monkeypatch.setattr('tobes_ui.graph_ces.evaluate_ces', _spy_eval)
+
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    ax = canvas.axis
+    fl2 = _spectrum_from_illuminant('FL2', name='FL2 Lamp')
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        graph = GraphCES(canvas, spectrum=fl2)
+        agg.draw()
+        assert len(eval_calls) == 1
+        assert graph._artists.swatches.ref_polys.get_visible()
+        assert not graph._artists.bars.bars[0].get_visible()
+        assert 'FL2 Lamp' in ax.get_title()
+        assert all(tok in ax.get_title() for tok in ('CCT:', 'Duv:', 'Rf:', 'Rg:'))
+
+        ref_poly_id = id(graph._artists.swatches.ref_polys)
+        bar_ids = [id(rect) for rect in graph._artists.bars.bars]
+
+        # Identical series reuses cached evaluation and existing artists
+        fl2_clone = make_spectrum(dict(fl2.spd), name='FL2 Clone')
+        graph.update(fl2_clone)
+        assert len(eval_calls) == 1
+        assert id(graph._artists.swatches.ref_polys) == ref_poly_id
+        assert 'FL2 Clone' in ax.get_title()
+
+        # No-op option apply does not request redraw
+        assert graph.apply_options('ces', {'mode': 'swatches'}) == OptionApplyResult(redraw=False)
+
+        # Switching to fidelity bars re-renders cached metrics without recomputing
+        assert graph.apply_options('ces', {'mode': 'bars'}) == OptionApplyResult(redraw=True)
+        agg.draw()
+        assert len(eval_calls) == 1
+        assert not graph._artists.swatches.ref_polys.get_visible()
+        assert len(graph._artists.bars.bars) == CES_COUNT
+        assert [id(rect) for rect in graph._artists.bars.bars] == bar_ids
+        assert all(rect.get_visible() for rect in graph._artists.bars.bars)
+        for color_hex, rect in zip(CES_BAR_COLORS, graph._artists.bars.bars):
+            assert rect.get_facecolor()[:3] == pytest.approx(_hex_to_rgb01(color_hex), abs=1e-2)
+        assert ax.get_xticklabels()[0].get_text() == 'CES01'
+        assert ax.get_xticklabels()[-1].get_text() == 'CES97'
+        assert list(graph._artists.bars.rf_mean_line.get_ydata()) == pytest.approx(
+            [eval_calls[0].metrics.rf, eval_calls[0].metrics.rf]
+        )
+
+        # Switching back to swatches also avoids recomputation
+        assert graph.apply_options('ces', {'mode': 'swatches'}) == OptionApplyResult(redraw=True)
+        agg.draw()
+        assert len(eval_calls) == 1
+        assert graph._artists.swatches.ref_polys.get_visible()
+        assert not graph._artists.bars.bars[0].get_visible()
+        graph.destroy()
+
+
+def test_graph_ces_negative_rs_expands_bar_ylim_downward(monkeypatch):
+    r_vals = tuple(-18.0 if i == 4 else 85.0 for i in range(CES_COUNT))
+    srgb = np.full((CES_COUNT, 3), 0.5, dtype=np.float64)
+    srgb.flags.writeable = False
+    synth_metrics = CESMetrics(
+        cct=4000.0,
+        duv=0.0,
+        rf=84.0,
+        rg=100.0,
+        r_values=r_vals,
+        delta_e=tuple(1.0 for _ in range(CES_COUNT)),
+        hue_bins=tuple((i % 16) + 1 for i in range(CES_COUNT)),
+        ref_srgb=srgb,
+        test_srgb=srgb,
+    )
+    monkeypatch.setattr(
+        'tobes_ui.graph_ces.evaluate_ces',
+        lambda _spec: CESEval(metrics=synth_metrics),
+    )
+
+    canvas = make_canvas()
+    graph = GraphCES(
+        canvas,
+        spectrum=make_spectrum({400: 1.0, 550: 1.0, 700: 1.0}, name='synth'),
+        options={'ces': {'mode': 'bars'}},
+    )
+    FigureCanvasAgg(canvas.figure).draw()
+    assert canvas.axis.get_ylim()[0] < -18.0
+    assert graph._artists.bars.bars[4].get_height() == pytest.approx(-18.0)
+    graph.destroy()
+
+
+def test_graph_ces_placeholders_recovery_and_hover_cursor():
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    ax = canvas.axis
+    fl2 = _spectrum_from_illuminant('FL2', name='FL2')
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        graph = GraphCES(canvas, spectrum=fl2)
+        agg.draw()
+
+        # Swatch hover cursor (top-left cell = CES01)
+        assert graph.on_motion(SimpleNamespace(inaxes=ax, xdata=0.5, ydata=8.5)) is True
+        assert graph._cursor._annot.get_visible()
+        swatch_txt = graph._cursor._annot.get_text()
+        assert 'CES01' in swatch_txt and 'Hue bin' in swatch_txt and 'ΔE:' in swatch_txt
+
+        # Out-of-bounds swatch hover hides cursor
+        assert graph.on_motion(SimpleNamespace(inaxes=ax, xdata=11.1, ydata=8.5)) is True
+        assert not graph._cursor._annot.get_visible()
+
+        # Placeholders and recovery in swatches mode
+        graph.update(None)
+        assert not graph._artists.swatches.ref_polys.get_visible()
+        assert not graph._artists.bars.bars[0].get_visible()
+        assert _visible_placeholder(ax) == 'No data'
+
+        graph.update(make_spectrum({250: 1.0, 260: 2.0}, name='uv'))
+        assert _visible_placeholder(ax)
+        assert '380-780 nm' in _visible_placeholder(ax)
+
+        graph.update(fl2)
+        agg.draw()
+        assert graph._artists.swatches.ref_polys.get_visible()
+
+        # Bar mode hover cursor
+        graph.apply_options('ces', {'mode': 'bars'})
+        agg.draw()
+        assert graph.on_motion(SimpleNamespace(inaxes=ax, xdata=10.0, ydata=50.0)) is True
+        assert graph._cursor._annot.get_visible()
+        bar_txt = graph._cursor._annot.get_text()
+        assert 'CES10' in bar_txt and 'Rf:' in bar_txt and 'ΔE:' in bar_txt
+
+        assert graph.on_motion(SimpleNamespace(inaxes=ax, xdata=0.2, ydata=50.0)) is True
+        assert not graph._cursor._annot.get_visible()
+
+        graph.on_motion(SimpleNamespace(inaxes=ax, xdata=1.0, ydata=50.0))
+        assert graph._cursor._annot.get_visible()
+        assert graph.on_leave() is True
+        assert not graph._cursor._annot.get_visible()
+
+        # Recovery in bars mode after placeholder
+        graph.update(None)
+        assert _visible_placeholder(ax) == 'No data'
+        graph.update(fl2)
+        agg.draw()
+        assert all(rect.get_visible() for rect in graph._artists.bars.bars)
+
+        graph.destroy()
+        assert graph._artists is None
+        assert graph._last_metrics is None
+        assert graph._ces_cache is None

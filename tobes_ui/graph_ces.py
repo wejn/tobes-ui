@@ -1,0 +1,467 @@
+"""TM-30-18 CES01-CES99 color swatch grid and fidelity bar graph."""
+
+from dataclasses import dataclass
+import math
+
+from matplotlib.collections import PolyCollection
+from matplotlib.lines import Line2D
+from matplotlib.patches import Rectangle
+from matplotlib.text import Text
+import numpy as np
+
+from .ces import CES_BAR_COLORS, CES_COUNT, CES_LABELS, CESEval, CESMetrics, evaluate_ces
+from .controls.ces import CESControl
+from .graph_base import CursorReadout, Graph, GraphCursor, OptionApplyResult
+from .graph_options import build_ces_option_spec
+
+
+def _contrast_color(rgb: np.ndarray) -> str:
+    """Return high-contrast dark or light ink hex color for an sRGB triple."""
+    lum = 0.2126 * float(rgb[0]) + 0.7152 * float(rgb[1]) + 0.0722 * float(rgb[2])
+    return '#111111' if lum >= 0.45 else '#ffffff'
+
+
+@dataclass
+class _SwatchArtists:
+    """Reusable artists for the 9x11 Reference-vs-Test CES swatch grid."""
+
+    ref_polys: PolyCollection
+    test_polys: PolyCollection
+    borders: PolyCollection
+    num_labels: list[Text]
+    score_labels: list[Text]
+    legend_text: Text
+
+    def set_visible(self, visible: bool) -> None:
+        """Show or hide all swatch grid polygons and labels."""
+        self.ref_polys.set_visible(visible)
+        self.test_polys.set_visible(visible)
+        self.borders.set_visible(visible)
+        for lbl in self.num_labels:
+            lbl.set_visible(visible)
+        for lbl in self.score_labels:
+            lbl.set_visible(visible)
+        self.legend_text.set_visible(visible)
+
+
+@dataclass
+class _BarArtists:
+    """Reusable artists for the 99-sample CES fidelity bar chart."""
+
+    bars: list[Rectangle]
+    zero_line: Line2D
+    ref_100_line: Line2D
+    rf_mean_line: Line2D
+
+    def set_visible(self, visible: bool) -> None:
+        """Show or hide all fidelity bars and guide lines."""
+        for patch in self.bars:
+            patch.set_visible(visible)
+        self.zero_line.set_visible(visible)
+        self.ref_100_line.set_visible(visible)
+        self.rf_mean_line.set_visible(visible)
+
+
+@dataclass
+class _CESArtists:
+    """Reusable Matplotlib artists owned by :class:`GraphCES`."""
+
+    swatches: _SwatchArtists
+    bars: _BarArtists
+    placeholder_text: Text
+
+
+class GraphCES(Graph):
+    """TM-30-18 CES01-CES99 chart with switchable swatch grid and fidelity bars."""
+
+    DEFAULT_TITLE = 'TM-30 CES'
+    ZOOMABLE = False
+    OPTION_PANELS = (build_ces_option_spec(),)
+    _GRID_ROWS = 9
+    _GRID_COLS = 11
+    _CELL_PAD = 0.06
+    _SWATCH_XLIM = (-0.15, 11.15)
+    _SWATCH_YLIM = (-0.45, 9.15)
+    _BAR_XLIM = (0.2, 99.8)
+    _BAR_DEFAULT_YLIM = (0.0, 108.0)
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        canvas,
+        spectrum=None,
+        additional_items=None,
+        options=None,
+        *,
+        current_item=None,
+        reference=None,
+        app_settings=None,
+    ):
+        super().__init__(
+            canvas,
+            spectrum,
+            additional_items,
+            options=options,
+            current_item=current_item,
+            reference=reference,
+            app_settings=app_settings,
+        )
+        self._cursor = GraphCursor(self._axis, canvas)
+        self._artists: _CESArtists | None = None
+        self._ces_cache: tuple[tuple[bytes, bytes], CESEval] | None = None
+        self._last_metrics: CESMetrics | None = None
+        self._last_title: str = self.DEFAULT_TITLE
+
+        self._ensure_artists()
+        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
+
+    @property
+    def _view_mode(self) -> str:
+        raw_mode = self._options.get('ces', {}).get('mode', CESControl.DEFAULT_MODE)
+        return raw_mode if raw_mode in CESControl.VALID_MODES else CESControl.DEFAULT_MODE
+
+    def _swatch_tile_geometry(self):
+        pad = self._CELL_PAD
+        ref_verts = []
+        test_verts = []
+        border_verts = []
+        num_labels: list[Text] = []
+        score_labels: list[Text] = []
+
+        for idx in range(CES_COUNT):
+            row, col = divmod(idx, self._GRID_COLS)
+            x0, x1 = col + pad, col + 1.0 - pad
+            y0 = (self._GRID_ROWS - 1 - row) + pad
+            y1 = (self._GRID_ROWS - 1 - row) + 1.0 - pad
+            ref_verts.append([(x0, y0), (x0, y1), (x1, y1)])
+            test_verts.append([(x0, y0), (x1, y1), (x1, y0)])
+            border_verts.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+            num_labels.append(
+                self._axis.text(
+                    x0 + 0.06,
+                    y1 - 0.06,
+                    f'{idx + 1:02d}',
+                    ha='left',
+                    va='top',
+                    fontsize=6.5,
+                    fontweight='bold',
+                    color='#111111',
+                    zorder=5,
+                    visible=False,
+                )
+            )
+            score_labels.append(
+                self._axis.text(
+                    x1 - 0.06,
+                    y0 + 0.06,
+                    '',
+                    ha='right',
+                    va='bottom',
+                    fontsize=6.5,
+                    color='#111111',
+                    zorder=5,
+                    visible=False,
+                )
+            )
+        return ref_verts, test_verts, border_verts, num_labels, score_labels
+
+    def _build_swatch_artists(self) -> _SwatchArtists:
+        ref_verts, test_verts, border_verts, num_labels, score_labels = (
+            self._swatch_tile_geometry()
+        )
+
+        ref_polys = PolyCollection(
+            ref_verts,
+            facecolors=['#cccccc'] * CES_COUNT,
+            edgecolors='none',
+            zorder=2,
+            visible=False,
+        )
+        test_polys = PolyCollection(
+            test_verts,
+            facecolors=['#cccccc'] * CES_COUNT,
+            edgecolors='none',
+            zorder=2,
+            visible=False,
+        )
+        borders = PolyCollection(
+            border_verts,
+            facecolors='none',
+            edgecolors='#333333',
+            linewidths=0.6,
+            zorder=3,
+            visible=False,
+        )
+        self._axis.add_collection(ref_polys)
+        self._axis.add_collection(test_polys)
+        self._axis.add_collection(borders)
+        legend_text = self._axis.text(
+            0.5 * self._GRID_COLS,
+            -0.22,
+            'Top-left: Reference   |   Bottom-right: Test',
+            ha='center',
+            va='center',
+            fontsize=8.5,
+            color='#444444',
+            zorder=5,
+            visible=False,
+        )
+        return _SwatchArtists(
+            ref_polys=ref_polys,
+            test_polys=test_polys,
+            borders=borders,
+            num_labels=num_labels,
+            score_labels=score_labels,
+            legend_text=legend_text,
+        )
+
+    def _build_bar_artists(self) -> _BarArtists:
+        container = self._axis.bar(
+            range(1, CES_COUNT + 1),
+            [0.0] * CES_COUNT,
+            width=0.92,
+            color=CES_BAR_COLORS,
+            edgecolor='#333333',
+            linewidth=0.35,
+            zorder=3,
+        )
+        bars = list(container.patches)
+        for patch in bars:
+            patch.set_visible(False)
+        zero_line = self._axis.axhline(
+            0.0, color='#444444', linewidth=0.9, zorder=2, visible=False
+        )
+        ref_100_line = self._axis.axhline(
+            100.0, color='#888888', linestyle=':', linewidth=0.8, zorder=1, visible=False
+        )
+        rf_mean_line = self._axis.axhline(
+            0.0, color='#222222', linestyle='--', linewidth=1.0, zorder=4, visible=False
+        )
+        return _BarArtists(
+            bars=bars,
+            zero_line=zero_line,
+            ref_100_line=ref_100_line,
+            rf_mean_line=rf_mean_line,
+        )
+
+    def _ensure_artists(self) -> _CESArtists:
+        if (
+            self._artists is not None
+            and self._artists.bars.zero_line.axes is self._axis
+        ):
+            return self._artists
+
+        swatches = self._build_swatch_artists()
+        bars = self._build_bar_artists()
+        placeholder_text = self._axis.text(
+            0.5,
+            0.5,
+            '',
+            ha='center',
+            va='center',
+            fontsize=15,
+            color='gray',
+            transform=self._axis.transAxes,
+            bbox={'facecolor': 'white', 'alpha': 0.9, 'pad': 16},
+            zorder=100,
+            visible=False,
+        )
+        self._artists = _CESArtists(
+            swatches=swatches,
+            bars=bars,
+            placeholder_text=placeholder_text,
+        )
+        return self._artists
+
+    @staticmethod
+    def _format_title(title: str, metrics: CESMetrics) -> str:
+        return (
+            f'{title}\n'
+            f'CCT: {metrics.cct:.0f} K  |  Duv: {metrics.duv:+.4f}  |  '
+            f'Rf: {metrics.rf:.1f}  |  Rg: {metrics.rg:.1f}'
+        )
+
+    def _render_swatches(self, metrics: CESMetrics, title: str) -> None:
+        artists = self._ensure_artists()
+        artists.placeholder_text.set_visible(False)
+        artists.bars.set_visible(False)
+        artists.swatches.set_visible(True)
+
+        artists.swatches.ref_polys.set_facecolor(metrics.ref_srgb)
+        artists.swatches.test_polys.set_facecolor(metrics.test_srgb)
+        for idx, (num_lbl, score_lbl, val) in enumerate(
+            zip(artists.swatches.num_labels, artists.swatches.score_labels, metrics.r_values)
+        ):
+            num_lbl.set_color(_contrast_color(metrics.ref_srgb[idx]))
+            score_lbl.set_text(f'{val:.0f}')
+            score_lbl.set_color(_contrast_color(metrics.test_srgb[idx]))
+
+        self._axis.set_axis_off()
+        self._axis.set_aspect('equal')
+        self._xlim = self._SWATCH_XLIM
+        self._ylim = self._SWATCH_YLIM
+        self._axis.set_xlim(*self._xlim)
+        self._axis.set_ylim(*self._ylim)
+        self._axis.set_title(self._format_title(title, metrics))
+
+    def _render_bars(self, metrics: CESMetrics, title: str) -> None:
+        artists = self._ensure_artists()
+        artists.placeholder_text.set_visible(False)
+        artists.swatches.set_visible(False)
+        artists.bars.set_visible(True)
+
+        ticks = list(range(1, CES_COUNT + 1, 3))
+        self._axis.set_axis_on()
+        self._axis.set_aspect('auto')
+        self._axis.set_xticks(ticks)
+        self._axis.set_xticklabels([f'CES{i:02d}' for i in ticks], rotation=90, fontsize=7)
+        self._axis.set_ylabel('Color Sample Fidelity ($R_{f,\\mathrm{CES}i}$)')
+        self._axis.grid(axis='y', linestyle='--', linewidth=0.6, alpha=0.35)
+
+        min_r = min(metrics.r_values)
+        max_r = max(metrics.r_values)
+        y_min = 0.0 if min_r >= 0.0 else min(-10.0, math.floor((min_r - 8.0) / 10.0) * 10.0)
+        y_max = max(108.0, math.ceil((max_r + 8.0) / 10.0) * 10.0)
+
+        for patch, val in zip(artists.bars.bars, metrics.r_values):
+            patch.set_y(0.0)
+            patch.set_height(val)
+        artists.bars.rf_mean_line.set_ydata([metrics.rf, metrics.rf])
+
+        self._xlim = self._BAR_XLIM
+        self._ylim = (y_min, y_max)
+        self._axis.set_xlim(*self._xlim)
+        self._axis.set_ylim(*self._ylim)
+        self._axis.set_title(self._format_title(title, metrics))
+
+    def _render_active_view(self, metrics: CESMetrics, title: str) -> None:
+        self._cursor.hide()
+        if self._view_mode == 'bars':
+            self._render_bars(metrics, title)
+        else:
+            self._render_swatches(metrics, title)
+
+    def _show_placeholder(self, text: str, *, color: str, title: str) -> None:
+        self._cursor.hide()
+        artists = self._ensure_artists()
+        artists.swatches.set_visible(False)
+        artists.bars.set_visible(False)
+        artists.placeholder_text.set_text(text)
+        artists.placeholder_text.set_color(color)
+        artists.placeholder_text.set_visible(True)
+        self._last_metrics = None
+        self._last_title = title
+        self._axis.set_axis_off()
+        self._axis.set_aspect('auto')
+        self._xlim = self._SWATCH_XLIM if self._view_mode == 'swatches' else self._BAR_XLIM
+        self._ylim = self._SWATCH_YLIM if self._view_mode == 'swatches' else self._BAR_DEFAULT_YLIM
+        self._axis.set_xlim(*self._xlim)
+        self._axis.set_ylim(*self._ylim)
+        self._axis.set_title(title)
+
+    def _clear(self):
+        """Hide CES chart artists and show empty-state placeholder."""
+        self._show_placeholder('No data', color='gray', title=self.DEFAULT_TITLE)
+
+    def _compute_ces(self, spectrum) -> CESEval:
+        series = spectrum.series()
+        sig = (series.wavelengths.tobytes(), series.values.tobytes())
+        if self._ces_cache is not None and self._ces_cache[0] == sig:
+            return self._ces_cache[1]
+        result = evaluate_ces(spectrum)
+        self._ces_cache = (sig, result)
+        return result
+
+    def _update(self, spectrum, additional_items):
+        """Update CES swatch colors or fidelity bars from the current spectrum."""
+        del additional_items
+        if spectrum.series().empty:
+            self._clear()
+            return
+
+        title = spectrum.graph_title()
+        eval_res = self._compute_ces(spectrum)
+        if eval_res.error is not None or eval_res.metrics is None:
+            self._show_placeholder(
+                eval_res.error or 'CES unavailable for this spectrum',
+                color='red',
+                title=title,
+            )
+            return
+
+        self._last_metrics = eval_res.metrics
+        self._last_title = title
+        self._render_active_view(eval_res.metrics, title)
+
+    def apply_options(self, key: str, options: dict) -> OptionApplyResult:
+        """Switch between swatches and fidelity bars without recomputing TM-30."""
+        prev_mode = self._view_mode
+        super().apply_options(key, options)
+        if key == 'ces' and self._view_mode != prev_mode:
+            self._cursor.hide()
+            if self._last_metrics is not None:
+                self._render_active_view(self._last_metrics, self._last_title)
+            return OptionApplyResult(redraw=True)
+        return OptionApplyResult()
+
+    def on_motion(self, event) -> bool:
+        """Display hovered CES sample label, hue bin, fidelity, and delta-E."""
+        if (
+            self._last_metrics is None
+            or event is None
+            or event.inaxes is not self._axis
+            or event.xdata is None
+        ):
+            return self._cursor.hide()
+
+        x_val = float(event.xdata)
+        if not math.isfinite(x_val):
+            return self._cursor.hide()
+
+        if self._view_mode == 'bars':
+            if x_val < 0.5 or x_val > CES_COUNT + 0.5:
+                return self._cursor.hide()
+            idx = max(0, min(CES_COUNT - 1, int(round(x_val)) - 1))
+            val = self._last_metrics.r_values[idx]
+            anchor = (float(idx + 1), val)
+            show_dot = True
+        else:
+            if event.ydata is None:
+                return self._cursor.hide()
+            y_val = float(event.ydata)
+            if (
+                not math.isfinite(y_val)
+                or not (0.0 <= x_val < self._GRID_COLS)
+                or not (0.0 <= y_val < self._GRID_ROWS)
+            ):
+                return self._cursor.hide()
+            col = int(math.floor(x_val))
+            row = (self._GRID_ROWS - 1) - int(math.floor(y_val))
+            idx = row * self._GRID_COLS + col
+            val = self._last_metrics.r_values[idx]
+            anchor = (col + 0.5, (self._GRID_ROWS - 1 - row) + 0.5)
+            show_dot = False
+
+        bin_num = self._last_metrics.hue_bins[idx]
+        delta_e = self._last_metrics.delta_e[idx]
+        readout = CursorReadout(
+            x=anchor[0],
+            y=anchor[1],
+            text=f'{CES_LABELS[idx]} (Hue bin {bin_num})\nRf: {val:.1f}  |  ΔE: {delta_e:.2f}',
+            show_dot=show_dot,
+            show_vline=False,
+            show_hline=False,
+        )
+        return self._cursor.show(readout)
+
+    def on_leave(self, event=None) -> bool:
+        """Hide CES hover readout when pointer leaves axes."""
+        del event
+        return self._cursor.hide()
+
+    def destroy(self):
+        """Destroy hover cursor, drop artist/cache refs, and clear figure axes."""
+        self._cursor.destroy()
+        self._artists = None
+        self._ces_cache = None
+        self._last_metrics = None
+        super().destroy()
