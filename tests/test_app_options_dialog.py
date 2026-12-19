@@ -63,6 +63,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         icon_size='huge',
         window_geometry_mode='size_and_position',
         remember_ui_state=True,
+        initial_graph_type='cie1931',
     )
     dlg = AppOptionsDialog(tk_root, initial, settings_path=tmp_path / 'settings.json')
     try:
@@ -87,6 +88,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         assert dlg._icon_size_var.get() == 'huge'
         assert dlg._window_geometry_mode_var.get() == 'size_and_position'
         assert dlg._remember_ui_state_var.get() is True
+        assert dlg._selected_initial_graph_type() == 'cie1931'
         assert all(str(w.cget('state')) == 'normal' for w in dlg._export_dim_widgets)
 
         # Switching to 'current' disables dimension spinboxes
@@ -125,6 +127,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         assert dlg._icon_size_var.get() == 'normal'
         assert dlg._window_geometry_mode_var.get() == 'off'
         assert dlg._remember_ui_state_var.get() is False
+        assert dlg._selected_initial_graph_type() == 'spectrum'
         assert dlg.build_settings() == AppSettings()
         assert all(str(w.cget('state')) == 'disabled' for w in dlg._export_dim_widgets)
 

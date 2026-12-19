@@ -7,8 +7,10 @@ from tkinter import filedialog, ttk
 
 from tobes_ui.app_settings import (
     AppSettings,
+    DEFAULT_INITIAL_GRAPH_TYPE,
     DEFAULT_OPEN_FILE_TYPE,
     ICON_SIZES,
+    INITIAL_GRAPH_TYPES,
     LOG_LEVELS,
     MAX_EXPORT_DIM,
     MAX_EXPORT_DPI,
@@ -31,6 +33,8 @@ _MODE_TO_LABEL = dict(RAINBOW_MODES)
 _LABEL_TO_MODE = {label: mode for mode, label in RAINBOW_MODES}
 _OPEN_TYPE_TO_LABEL = dict(OPEN_FILE_TYPE_MODES)
 _LABEL_TO_OPEN_TYPE = {label: mode for mode, label in OPEN_FILE_TYPE_MODES}
+_GRAPH_TYPE_TO_LABEL = dict(INITIAL_GRAPH_TYPES)
+_LABEL_TO_GRAPH_TYPE = {label: mode for mode, label in INITIAL_GRAPH_TYPES}
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,12 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._auto_capture_var = tk.BooleanVar(value=settings.auto_capture)
         self._confirm_unsaved_var = tk.BooleanVar(value=settings.confirm_unsaved)
         self._log_level_var = tk.StringVar(value=settings.log_level.upper())
+        self._initial_graph_type_label_var = tk.StringVar(
+            value=_GRAPH_TYPE_TO_LABEL.get(
+                settings.initial_graph_type,
+                _GRAPH_TYPE_TO_LABEL[DEFAULT_INITIAL_GRAPH_TYPE],
+            )
+        )
         self._save_graph_options_var = tk.BooleanVar(value=settings.save_graph_options)
         self._icon_size_var = tk.StringVar(value=settings.icon_size)
         self._window_geometry_mode_var = tk.StringVar(value=settings.window_geometry_mode)
@@ -183,8 +193,25 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         ToolTip(log_combo, "Logging verbosity for tobes-ui (takes effect immediately)")
         log_combo.grid(row=3, column=1, sticky='w', pady=3)
 
-        ttk.Label(section, text="Graph options:").grid(
+        ttk.Label(section, text="Initial graph type:").grid(
             row=4, column=0, sticky='w', padx=(0, 8), pady=3
+        )
+        graph_type_combo = ttk.Combobox(
+            section,
+            textvariable=self._initial_graph_type_label_var,
+            values=[label for _mode, label in INITIAL_GRAPH_TYPES],
+            state='readonly',
+            width=16,
+        )
+        ToolTip(
+            graph_type_combo,
+            "Default graph type opened at startup "
+            "(can be overridden via -t/--graph_type or -q/--quick-graph)",
+        )
+        graph_type_combo.grid(row=4, column=1, sticky='w', pady=3)
+
+        ttk.Label(section, text="Graph options:").grid(
+            row=5, column=0, sticky='w', padx=(0, 8), pady=3
         )
         save_graph_cbox = ttk.Checkbutton(
             section,
@@ -196,11 +223,11 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             "Persist per-graph axis, display, and overlay options to graph_options.json. "
             "When disabled, any existing graph_options.json file is removed.",
         )
-        save_graph_cbox.grid(row=4, column=1, sticky='w', pady=3)
+        save_graph_cbox.grid(row=5, column=1, sticky='w', pady=3)
 
         self._add_radio_row(
             section,
-            5,
+            6,
             "Icon size:",
             ICON_SIZES,
             self._icon_size_var,
@@ -208,7 +235,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         )
         self._add_radio_row(
             section,
-            6,
+            7,
             "Window geometry:",
             WINDOW_GEOMETRY_MODES,
             self._window_geometry_mode_var,
@@ -218,7 +245,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         )
 
         ttk.Label(section, text="UI state:").grid(
-            row=7, column=0, sticky='w', padx=(0, 8), pady=3
+            row=8, column=0, sticky='w', padx=(0, 8), pady=3
         )
         ui_state_cbox = ttk.Checkbutton(
             section,
@@ -231,7 +258,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             "and the history panel sash position across sessions (saved to ui_state.json). "
             "When disabled, any existing ui_state.json file is removed.",
         )
-        ui_state_cbox.grid(row=7, column=1, sticky='w', pady=3)
+        ui_state_cbox.grid(row=8, column=1, sticky='w', pady=3)
         return section
 
     def _build_saving_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
@@ -378,6 +405,11 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._rainbow_custom_widgets = [img_entry, browse_btn]
         return section
 
+    def _selected_initial_graph_type(self) -> str:
+        return _LABEL_TO_GRAPH_TYPE.get(
+            self._initial_graph_type_label_var.get(), DEFAULT_INITIAL_GRAPH_TYPE
+        )
+
     def _selected_open_file_type(self) -> str:
         return _LABEL_TO_OPEN_TYPE.get(
             self._open_file_type_label_var.get(), DEFAULT_OPEN_FILE_TYPE
@@ -497,6 +529,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             icon_size=self._icon_size_var.get(),
             window_geometry_mode=self._window_geometry_mode_var.get(),
             remember_ui_state=bool(self._remember_ui_state_var.get()),
+            initial_graph_type=self._selected_initial_graph_type(),
         )
 
     def validate(self) -> bool:
@@ -532,6 +565,9 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._auto_capture_var.set(defaults.auto_capture)
         self._confirm_unsaved_var.set(defaults.confirm_unsaved)
         self._log_level_var.set(defaults.log_level.upper())
+        self._initial_graph_type_label_var.set(
+            _GRAPH_TYPE_TO_LABEL[defaults.initial_graph_type]
+        )
         self._save_graph_options_var.set(defaults.save_graph_options)
         self._icon_size_var.set(defaults.icon_size)
         self._window_geometry_mode_var.set(defaults.window_geometry_mode)
