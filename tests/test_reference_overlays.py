@@ -194,6 +194,9 @@ def test_graph_spectrum_shows_uv_ir_bands_only_and_shares_band_setting():
         assert len(canvas.axis.patches) == 1 + len(SPECTRUM_NON_VISIBLE_BANDS)
         assert len(canvas.axis.lines) == 2 + len(SPECTRUM_NON_VISIBLE_EDGES)
         assert len(canvas.axis.texts) == len(SPECTRUM_NON_VISIBLE_BANDS)
+        for key in keys:
+            if key[0] in ('band', 'band_edge'):
+                assert graph._overlay_layer.get(key).artist.get_zorder() < graph._im.get_zorder()
         agg.draw()
         graph.destroy()
         assert len(graph._overlay_layer) == 0
@@ -412,17 +415,28 @@ def test_non_visible_spectral_bands_hatching_uv_ir_only_and_dynamic_labels():
     assert len(ax.lines) == len(SPECTRUM_NON_VISIBLE_EDGES)
     assert len(ax.texts) == len(SPECTRUM_NON_VISIBLE_BANDS)
 
-    for key in ('uvc', 'uvb', 'uva'):
-        assert layer.get(('band', key)).artist.get_hatch() == '///'
-    for key in ('nir', 'swir', 'mwir'):
-        assert layer.get(('band', key)).artist.get_hatch() == '\\\\\\'
+    expected_hatches = {
+        'uvc': '///',
+        'uvb': '\\\\\\',
+        'uva': '///',
+        'nir': '\\\\\\',
+        'swir': '///',
+        'mwir': '\\\\\\',
+    }
+    for key, hatch in expected_hatches.items():
+        assert layer.get(('band', key)).artist.get_hatch() == hatch
+    uva = layer.get(('band', 'uva')).artist
+    assert uva.get_x() == pytest.approx(315.0)
+    assert uva.get_width() == pytest.approx(65.0)
+    assert layer.get(('band_edge', 380.0)) is not None
+    assert layer.get(('band_edge', 400.0)) is None
 
     assert layer.get(('band_label', 'uvc')).artist.get_visible() is True
     assert layer.get(('band_label', 'uvc')).artist.get_position()[0] == pytest.approx(240.0)
     assert layer.get(('band_label', 'uvb')).artist.get_visible() is True
     assert layer.get(('band_label', 'uvb')).artist.get_position()[0] == pytest.approx(297.5)
     assert layer.get(('band_label', 'uva')).artist.get_visible() is True
-    assert layer.get(('band_label', 'uva')).artist.get_position()[0] == pytest.approx(357.5)
+    assert layer.get(('band_label', 'uva')).artist.get_position()[0] == pytest.approx(347.5)
     assert layer.get(('band_label', 'nir')).artist.get_visible() is True
     assert layer.get(('band_label', 'nir')).artist.get_position()[0] == pytest.approx(890.0)
     assert layer.get(('band_label', 'swir')).artist.get_visible() is False

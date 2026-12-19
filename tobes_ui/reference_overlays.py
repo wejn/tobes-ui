@@ -39,13 +39,13 @@ SPECTRUM_COLOR_BANDS: tuple[tuple[str, float, float, str], ...] = (
 )
 
 SPECTRUM_NON_VISIBLE_BANDS: tuple[SpectralGuideBand, ...] = (
-    # ISO 20473 UV bands (UVC 100..280, UVB 280..315, UVA 315..400 nm)
+    # ISO 20473 UV bands (UVC 100..280, UVB 280..315, UVA 315..380 nm)
     SpectralGuideBand('uvc', 'UVC', 100.0, 280.0, '#342352', '///'),
-    SpectralGuideBand('uvb', 'UVB', 280.0, 315.0, '#4f3878', '///'),
-    SpectralGuideBand('uva', 'UVA', 315.0, 400.0, '#6b4c9a', '///'),
+    SpectralGuideBand('uvb', 'UVB', 280.0, 315.0, '#4f3878', '\\\\\\'),
+    SpectralGuideBand('uva', 'UVA', 315.0, 380.0, '#6b4c9a', '///'),
     # ISO 20473 IR-A / IR-B + optical MWIR (780..1400, 1400..3000, 3000..8000 nm)
     SpectralGuideBand('nir', 'NIR', 780.0, 1400.0, '#8c3b3b', '\\\\\\'),
-    SpectralGuideBand('swir', 'SWIR', 1400.0, 3000.0, '#6e382e', '\\\\\\'),
+    SpectralGuideBand('swir', 'SWIR', 1400.0, 3000.0, '#6e382e', '///'),
     SpectralGuideBand('mwir', 'MWIR', 3000.0, 8000.0, '#4f3028', '\\\\\\'),
 )
 
@@ -53,7 +53,7 @@ SPECTRUM_NON_VISIBLE_EDGES: tuple[tuple[float, str], ...] = (
     (100.0, '#5a4280'),
     (280.0, '#5a4280'),
     (315.0, '#5a4280'),
-    (400.0, '#5a4280'),
+    (380.0, '#5a4280'),
     (780.0, '#7a3a33'),
     (1400.0, '#7a3a33'),
     (3000.0, '#7a3a33'),
@@ -169,7 +169,7 @@ class ReferenceOverlayLayer:
             facecolor=color,
             edgecolor='none',
             alpha=BAND_ALPHA,
-            zorder=0.5,
+            zorder=-0.5,
             transform=self._axis.get_xaxis_transform(),
             clip_on=True,
             label='_nolegend_',
@@ -186,7 +186,7 @@ class ReferenceOverlayLayer:
             edgecolor=to_rgba(band.color, NON_VISIBLE_HATCH_ALPHA),
             hatch=band.hatch,
             linewidth=0.0,
-            zorder=0.55,
+            zorder=-0.45,
             transform=self._axis.get_xaxis_transform(),
             clip_on=True,
             label='_nolegend_',
@@ -202,7 +202,7 @@ class ReferenceOverlayLayer:
             linestyle=':',
             linewidth=BAND_EDGE_LINEWIDTH,
             alpha=BAND_EDGE_ALPHA,
-            zorder=0.6,
+            zorder=-0.4,
             transform=self._axis.get_xaxis_transform(),
             clip_on=True,
             label='_nolegend_',
