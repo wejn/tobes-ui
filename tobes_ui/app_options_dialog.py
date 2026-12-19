@@ -18,6 +18,7 @@ from tobes_ui.app_settings import (
     MIN_HISTORY_SIZE,
     OPEN_FILE_TYPE_MODES,
     TEMPLATE_PLACEHOLDERS,
+    WINDOW_GEOMETRY_MODES,
 )
 from tobes_ui.rainbow_source import (
     DEFAULT_RAINBOW_MODE,
@@ -64,6 +65,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._log_level_var = tk.StringVar(value=settings.log_level.upper())
         self._save_graph_options_var = tk.BooleanVar(value=settings.save_graph_options)
         self._icon_size_var = tk.StringVar(value=settings.icon_size)
+        self._window_geometry_mode_var = tk.StringVar(value=settings.window_geometry_mode)
         self._open_file_type_label_var = tk.StringVar(
             value=_OPEN_TYPE_TO_LABEL.get(
                 settings.open_file_type, _OPEN_TYPE_TO_LABEL[DEFAULT_OPEN_FILE_TYPE]
@@ -91,6 +93,35 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
         self.bind('<Escape>', self._on_cancel)
         self.bind('<Return>', self._on_apply_save)
+
+    @staticmethod
+    def _add_radio_row(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        section: ttk.LabelFrame,
+        row: int,
+        label: str,
+        options: tuple[tuple[str, str], ...],
+        variable: tk.StringVar,
+        tooltip: str,
+    ) -> None:
+        ttk.Label(section, text=label).grid(
+            row=row, column=0, sticky='w', padx=(0, 8), pady=3
+        )
+        box = ttk.Frame(section)
+        box.grid(row=row, column=1, sticky='w', pady=3)
+        for col, (value, opt_label) in enumerate(options):
+            radio = ttk.Radiobutton(
+                box,
+                text=opt_label,
+                variable=variable,
+                value=value,
+            )
+            ToolTip(radio, tooltip)
+            radio.grid(
+                row=0,
+                column=col,
+                sticky='w',
+                padx=(0, 10) if col < len(options) - 1 else 0,
+            )
 
     def _build_general_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
         section = ttk.LabelFrame(parent, text="General & History", padding=8)
@@ -166,25 +197,24 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         )
         save_graph_cbox.grid(row=4, column=1, sticky='w', pady=3)
 
-        ttk.Label(section, text="Icon size:").grid(
-            row=5, column=0, sticky='w', padx=(0, 8), pady=3
+        self._add_radio_row(
+            section,
+            5,
+            "Icon size:",
+            ICON_SIZES,
+            self._icon_size_var,
+            "Toolbar and history icon size (takes effect immediately)",
         )
-        icon_size_box = ttk.Frame(section)
-        icon_size_box.grid(row=5, column=1, sticky='w', pady=3)
-        for col, (value, label) in enumerate(ICON_SIZES):
-            radio = ttk.Radiobutton(
-                icon_size_box,
-                text=label,
-                variable=self._icon_size_var,
-                value=value,
-            )
-            ToolTip(radio, "Toolbar and history icon size (takes effect immediately)")
-            radio.grid(
-                row=0,
-                column=col,
-                sticky='w',
-                padx=(0, 10) if col < len(ICON_SIZES) - 1 else 0,
-            )
+        self._add_radio_row(
+            section,
+            6,
+            "Window geometry:",
+            WINDOW_GEOMETRY_MODES,
+            self._window_geometry_mode_var,
+            "Restore window size or size & position across sessions (saved to "
+            "window_state.json). Default leaves placement to the window manager "
+            "and removes window_state.json.",
+        )
         return section
 
     def _build_saving_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
@@ -448,6 +478,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             open_file_type=self._selected_open_file_type(),
             save_graph_options=bool(self._save_graph_options_var.get()),
             icon_size=self._icon_size_var.get(),
+            window_geometry_mode=self._window_geometry_mode_var.get(),
         )
 
     def validate(self) -> bool:
@@ -485,6 +516,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._log_level_var.set(defaults.log_level.upper())
         self._save_graph_options_var.set(defaults.save_graph_options)
         self._icon_size_var.set(defaults.icon_size)
+        self._window_geometry_mode_var.set(defaults.window_geometry_mode)
         self._open_file_type_label_var.set(_OPEN_TYPE_TO_LABEL[defaults.open_file_type])
         self._file_template_var.set(defaults.file_template)
         self._skip_save_dialog_var.set(defaults.skip_save_dialog)

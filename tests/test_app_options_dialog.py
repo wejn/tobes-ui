@@ -61,6 +61,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         open_file_type='ohs',
         save_graph_options=True,
         icon_size='huge',
+        window_geometry_mode='size_and_position',
     )
     dlg = AppOptionsDialog(tk_root, initial, settings_path=tmp_path / 'settings.json')
     try:
@@ -83,6 +84,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         assert dlg._selected_open_file_type() == 'ohs'
         assert dlg._save_graph_options_var.get() is True
         assert dlg._icon_size_var.get() == 'huge'
+        assert dlg._window_geometry_mode_var.get() == 'size_and_position'
         assert all(str(w.cget('state')) == 'normal' for w in dlg._export_dim_widgets)
 
         # Switching to 'current' disables dimension spinboxes
@@ -119,6 +121,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         assert dlg._selected_open_file_type() == 'last'
         assert dlg._save_graph_options_var.get() is False
         assert dlg._icon_size_var.get() == 'normal'
+        assert dlg._window_geometry_mode_var.get() == 'off'
         assert dlg.build_settings() == AppSettings()
         assert all(str(w.cget('state')) == 'disabled' for w in dlg._export_dim_widgets)
 
@@ -137,6 +140,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         dlg._open_file_type_label_var.set('CSV files (*.csv)')
         dlg._save_graph_options_var.set(True)
         dlg._icon_size_var.set('small')
+        dlg._window_geometry_mode_var.set('size')
         dlg._on_apply_save()
         assert dlg.result == AppOptionsResult(
             settings=AppSettings(
@@ -153,6 +157,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
                 open_file_type='csv',
                 save_graph_options=True,
                 icon_size='small',
+                window_geometry_mode='size',
             ),
             persist=True,
         )
