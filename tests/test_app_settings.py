@@ -331,3 +331,21 @@ def test_plot_state_history_size_and_spectrum_io_dpi(tmp_path):
     status = io.save_plot(fake_fig, item)
     assert status == f'Saved as {tmp_path / "out.png"}'
     assert calls == [(str(tmp_path / 'out.png'), 600)]
+
+
+def test_conftest_isolates_config_dir_and_icon_size_first(tmp_path):
+    from tobes_ui.app_settings import default_config_dir  # pylint: disable=import-outside-toplevel
+    from tobes_ui.ui_elements import get_icon_size, set_icon_size  # pylint: disable=import-outside-toplevel
+
+    assert default_config_dir().is_relative_to(tmp_path)
+    assert get_icon_size() == DEFAULT_ICON_SIZE
+    set_icon_size('small')
+    assert get_icon_size() == 'small'
+
+
+def test_conftest_isolates_config_dir_and_icon_size_second(tmp_path):
+    from tobes_ui.app_settings import default_config_dir  # pylint: disable=import-outside-toplevel
+    from tobes_ui.ui_elements import get_icon_size  # pylint: disable=import-outside-toplevel
+
+    assert default_config_dir().is_relative_to(tmp_path)
+    assert get_icon_size() == DEFAULT_ICON_SIZE

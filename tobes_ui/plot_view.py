@@ -692,6 +692,8 @@ class PlotView:  # pylint: disable=too-many-public-methods
     def show_history_panel(self, show: bool) -> None:
         """Show or hide the collapsible history panel."""
         main_frame = self.plot_area.main_frame
+        if main_frame is None or (show and self.history.frame is None):
+            return
         if show:
             main_frame.set_collapsible(
                 self.history.frame, max_size=self.history_natural_width
@@ -702,16 +704,18 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
     def show_capture_options_panel(self, show: bool) -> None:
         """Show or hide the capture options panel independently of graph options."""
-        self.plot_area.plot_and_opt_frame.show_collapsible(
-            self.capture.frame, bool(show)
-        )
+        frame = self.plot_area.plot_and_opt_frame
+        if frame is None or self.capture.frame is None:
+            return
+        frame.show_collapsible(self.capture.frame, bool(show))
         self._sync_toggle_button('capture_options_toggle_button', show)
 
     def show_graph_options_panel(self, show: bool) -> None:
         """Show or hide the graph options panel independently of capture options."""
-        self.plot_area.plot_and_opt_frame.show_collapsible(
-            self.plot_area.graph_options_frame, bool(show)
-        )
+        frame = self.plot_area.plot_and_opt_frame
+        if frame is None or self.plot_area.graph_options_frame is None:
+            return
+        frame.show_collapsible(self.plot_area.graph_options_frame, bool(show))
         self._sync_toggle_button('graph_options_toggle_button', show)
 
     def history_panel_visible(self) -> bool:
