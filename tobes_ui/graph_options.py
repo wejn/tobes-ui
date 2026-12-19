@@ -13,6 +13,7 @@ from tobes_ui.app_settings import atomic_write_json
 from tobes_ui.controls.axis_control import AxisControl
 from tobes_ui.controls.display import DisplayControl
 from tobes_ui.controls.gamut import GamutControl
+from tobes_ui.controls.illuminants import IlluminantsControl
 from tobes_ui.controls.overlays import OverlaysControl
 from tobes_ui.logger import LOGGER
 from tobes_ui.types import GraphType
@@ -147,6 +148,18 @@ def build_gamut_option_spec() -> OptionSpec:
         shared=True,
         managed_keys=frozenset(GamutControl.DEFAULT_DATA),
         default=dict(GamutControl.DEFAULT_DATA),
+    )
+
+
+def build_illuminants_option_spec() -> OptionSpec:
+    """Build a shared IlluminantsControl OptionSpec for chromaticity diagrams."""
+    return OptionSpec(
+        key='illuminants',
+        control_cls=IlluminantsControl,
+        title='Illuminants',
+        shared=True,
+        managed_keys=frozenset(IlluminantsControl.DEFAULT_DATA),
+        default=dict(IlluminantsControl.DEFAULT_DATA),
     )
 
 
