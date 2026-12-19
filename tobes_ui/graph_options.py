@@ -12,6 +12,7 @@ from typing import Any, Literal
 from tobes_ui.app_settings import atomic_write_json
 from tobes_ui.controls.axis_control import AxisControl
 from tobes_ui.controls.display import DisplayControl
+from tobes_ui.controls.gamut import GamutControl
 from tobes_ui.controls.overlays import OverlaysControl
 from tobes_ui.logger import LOGGER
 from tobes_ui.types import GraphType
@@ -124,6 +125,18 @@ def build_overlays_option_spec(*, show_bands_toggle: bool = True) -> OptionSpec:
         shared=True,
         managed_keys=frozenset(managed),
         default=default,
+    )
+
+
+def build_gamut_option_spec() -> OptionSpec:
+    """Build a shared GamutControl OptionSpec for chromaticity diagrams."""
+    return OptionSpec(
+        key='gamut',
+        control_cls=GamutControl,
+        title='Gamut',
+        shared=True,
+        managed_keys=frozenset(GamutControl.DEFAULT_DATA),
+        default=dict(GamutControl.DEFAULT_DATA),
     )
 
 

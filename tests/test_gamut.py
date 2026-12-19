@@ -164,3 +164,55 @@ def test_solve_whitepoint_mix_exact_scale_invariance_and_edge_cases():
     many_lines = format_white_mix_text(mock_many, max_channels=4).splitlines()
     assert len(many_lines) == 5  # header + 4 channels
     assert '...' in many_lines[1]
+
+
+def test_gamut_control_and_option_spec_store_sharing():
+    import tkinter as tk  # pylint: disable=import-outside-toplevel
+    from tobes_ui.controls.gamut import GamutControl  # pylint: disable=import-outside-toplevel
+    from tobes_ui.graph_options import (  # pylint: disable=import-outside-toplevel
+        GraphOptionsStore,
+        build_gamut_option_spec,
+    )
+    from tobes_ui.types import GraphType  # pylint: disable=import-outside-toplevel
+
+    spec = build_gamut_option_spec()
+    assert spec.key == 'gamut'
+    assert spec.shared is True
+    assert spec.control_cls is GamutControl
+    assert spec.default_data == {
+        'srgb': False,
+        'dci_p3': False,
+        'adobe_rgb': False,
+        'bt2020': False,
+        'show_hull': False,
+        'white_mix': False,
+    }
+
+    store = GraphOptionsStore()
+    changed, eff = store.set(
+        GraphType.CIE1931, spec, spec.default_data | {'srgb': True, 'show_hull': True}
+    )
+    assert changed is True
+    assert eff['srgb'] is True and eff['show_hull'] is True
+    assert store.get(GraphType.CIE1976UCS, spec) == eff
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.withdraw()
+    events: list[dict] = []
+    try:
+        ctrl = GamutControl(root, data=spec.default_data, on_change=events.append)
+        assert ctrl._build_data() == spec.default_data
+        assert not events
+        ctrl._vars['srgb'].set(True)
+        ctrl._change_cb()
+        ctrl._vars['white_mix'].set(True)
+        ctrl._change_cb()
+        assert len(events) == 2
+        assert events[-1]['srgb'] is True
+        assert events[-1]['white_mix'] is True
+        assert events[-1]['bt2020'] is False
+    finally:
+        root.destroy()
