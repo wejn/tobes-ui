@@ -399,3 +399,102 @@ def test_graph_tm3018_adversarial_spectra_produce_no_warnings_or_crashes():
         assert ax.images[0].get_visible() is True
         assert 'd65' in ax.get_title()
         graph.destroy()
+
+
+def test_graph_tm3018_custom_references_and_incremental_updates(monkeypatch):
+    from pathlib import Path  # pylint: disable=import-outside-toplevel
+    from tobes_ui.graph_base import OptionApplyResult  # pylint: disable=import-outside-toplevel
+    from tobes_ui.loader import Loader  # pylint: disable=import-outside-toplevel
+
+    examples = Path(__file__).resolve().parent.parent / 'examples'
+    candle, _ = Loader.load(str(examples / 'candle-330p.ohs'))
+    halogen, _ = Loader.load(str(examples / 'halogen.json'))
+
+    custom_calls = []
+    orig_custom = graphs_mod.evaluate_tm30_custom
+    monkeypatch.setattr(
+        graphs_mod,
+        'evaluate_tm30_custom',
+        lambda spec, **kw: (custom_calls.append(kw), orig_custom(spec, **kw))[1],
+    )
+
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    ax = canvas.axis
+
+    def _apply_ref(mode, illum='D65', bb_temp=2700):
+        return graph.apply_options(
+            'tm30_reference',
+            {'ref_mode': mode, 'illuminant': illum, 'blackbody_temp': bb_temp},
+        )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        graph = GraphTM3018(canvas, spectrum=candle)
+        agg.draw()
+        assert 'Ref:' not in ax.get_title()
+        assert not custom_calls
+        orig_line_id = id(graph._cvg_handles.gamut_line)
+
+        # Blackbody 2000 K updates CVG incrementally and shows Ref label
+        assert _apply_ref('blackbody', bb_temp=2000) == OptionApplyResult(redraw=True)
+        agg.draw()
+        assert len(custom_calls) == 1
+        assert id(graph._cvg_handles.gamut_line) == orig_line_id
+        assert 'Ref: BB 2000 K' in ax.get_title()
+        assert graph._cvg_handles.corner_values['R_f'].get_text() == '98'
+
+        # Illuminant D65 renders candle even though Rf (~49.5) < 50
+        assert _apply_ref('illuminant', illum='D65') == OptionApplyResult(redraw=True)
+        agg.draw()
+        assert len(custom_calls) == 2
+        assert id(graph._cvg_handles.gamut_line) == orig_line_id
+        assert 'Ref: D65' in ax.get_title()
+        assert int(graph._cvg_handles.corner_values['R_f'].get_text()) < 55
+
+        # History reference with nothing marked shows gray placeholder
+        assert _apply_ref('history') == OptionApplyResult(redraw=True)
+        assert len(custom_calls) == 2
+        assert _visible_placeholder_text(ax) == 'No reference spectrum selected in History'
+        assert _visible_texts(ax)[0].get_color() == 'gray'
+
+        # Setting History reference evaluates and reuses CVG artists
+        graph.update(candle, reference=make_spectrum(dict(halogen.spd), name='Ref Halogen'))
+        agg.draw()
+        assert len(custom_calls) == 3
+        assert id(graph._cvg_handles.gamut_line) == orig_line_id
+        assert 'Ref: Ref Halogen' in ax.get_title()
+
+        # Renaming reference with identical SPD hits cache
+        graph.update(candle, reference=make_spectrum(dict(halogen.spd), name='Renamed Ref'))
+        agg.draw()
+        assert len(custom_calls) == 3
+        assert 'Ref: Renamed Ref' in ax.get_title()
+        graph.destroy()
+
+
+def test_tm30_ces_shared_reference_store_preserves_adapt():
+    from tobes_ui.graph_ces import GraphCES  # pylint: disable=import-outside-toplevel
+    from tobes_ui.graph_options import GraphOptionsStore  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import GraphType  # pylint: disable=import-outside-toplevel
+
+    # Shared GraphOptionsStore keeps CES adapt=False when TM-30 edits shared ref
+    store = GraphOptionsStore()
+    ces_ref_spec = GraphCES.OPTION_PANELS[1]
+    tm30_ref_spec = GraphTM3018.OPTION_PANELS[0]
+    store.set(
+        GraphType.CES,
+        ces_ref_spec,
+        {'ref_mode': 'auto', 'illuminant': 'D65', 'blackbody_temp': 2700, 'adapt': False},
+    )
+    store.set(
+        GraphType.TM30,
+        tm30_ref_spec,
+        {'ref_mode': 'blackbody', 'illuminant': 'A', 'blackbody_temp': 2000},
+    )
+    assert store.get(GraphType.CES, ces_ref_spec) == {
+        'ref_mode': 'blackbody',
+        'illuminant': 'A',
+        'blackbody_temp': 2000,
+        'adapt': False,
+    }

@@ -587,7 +587,11 @@ def test_graph_tm3018_enforces_clean_limits_and_centers_error_text():
     graph = GraphTM3018(canvas, spectrum=narrow)
 
     assert graph.zoomable is False
-    assert not graph.OPTION_PANELS
+    assert len(graph.OPTION_PANELS) == 1
+    ref_spec = graph.OPTION_PANELS[0]
+    assert ref_spec.key == 'tm30_reference'
+    assert ref_spec.shared is True
+    assert 'adapt' not in ref_spec.managed_keys
     ax = canvas.axis
     assert graph.xlim == (-1.5, 1.5)
     assert graph.ylim == (-1.5, 1.5)
