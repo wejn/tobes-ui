@@ -10,6 +10,7 @@ from colour.colorimetry import (
     SDS_ILLUMINANTS,
     SpectralShape,
     reshape_msds,
+    sd_blackbody,
     sd_to_XYZ,
 )
 from colour.models import (
@@ -25,7 +26,10 @@ from colour.quality.cfi2017 import (
     load_TCS_CIE2017,
     tcs_colorimetry_data,
 )
-from colour.quality.tm3018 import averages_area
+from colour.quality.tm3018 import (
+    ColourQuality_Specification_ANSIIESTM3018,
+    averages_area,
+)
 from colour.temperature import uv_to_CCT
 from colour.utilities import domain_range_scale, tstack
 import numpy as np
@@ -36,12 +40,14 @@ from .illuminants import REFERENCE_ILLUMINANTS
 CES_COUNT = 99
 CES_LABELS: tuple[str, ...] = tuple(f'CES{i:02d}' for i in range(1, CES_COUNT + 1))
 
-CES_REF_MODES: tuple[str, ...] = ('auto', 'history', 'illuminant')
+CES_REF_MODES: tuple[str, ...] = ('auto', 'history', 'illuminant', 'blackbody')
 CES_DEFAULT_REF_MODE = 'auto'
 CES_ILLUMINANTS: tuple[str, ...] = tuple(
     spec.illuminant_name for spec in REFERENCE_ILLUMINANTS
 )
 CES_DEFAULT_ILLUMINANT = 'D65'
+CES_BLACKBODY_TEMP_LIMITS: tuple[int, int] = (1000, 25000)
+CES_DEFAULT_BLACKBODY_TEMP = 2700
 
 # Canonical ANSI/IES TM-30-18 hex colors for CES01-CES99.
 CES_BAR_COLORS: tuple[str, ...] = (
@@ -409,27 +415,230 @@ def _evaluate_ces_spd(spectrum) -> CESEval:
     return CESEval(metrics=metrics)
 
 
-def _resolve_reference_sd(ref_mode: str, ref_illuminant: str, ref_spectrum):
-    """Return ``(sd_ref, error)`` for custom CES reference modes."""
+def clamp_ces_blackbody_temp(raw_temp) -> int:
+    """Parse and clamp a blackbody reference temperature to valid Kelvin bounds."""
+    try:
+        fval = float(raw_temp)
+    except (TypeError, ValueError):
+        return CES_DEFAULT_BLACKBODY_TEMP
+    if not math.isfinite(fval):
+        return CES_DEFAULT_BLACKBODY_TEMP
+    lo, hi = CES_BLACKBODY_TEMP_LIMITS
+    return max(lo, min(hi, int(round(fval))))
+
+
+def format_tm30_reference_label(  # pylint: disable=too-many-arguments
+    ref_mode: str,
+    *,
+    illuminant: str = CES_DEFAULT_ILLUMINANT,
+    blackbody_temp: int = CES_DEFAULT_BLACKBODY_TEMP,
+    ref_spectrum=None,
+    adapt: bool = True,
+    max_len: int = 28,
+) -> str | None:
+    """Format a compact display label for a non-auto TM-30 / CES reference."""
+    if ref_mode == 'auto':
+        return None
+    if ref_mode == 'illuminant':
+        label = illuminant
+    elif ref_mode == 'blackbody':
+        label = f'BB {clamp_ces_blackbody_temp(blackbody_temp)} K'
+    else:
+        raw_title = (
+            (ref_spectrum.name or ref_spectrum.graph_title())
+            if ref_spectrum is not None
+            else 'History'
+        )
+        label = (
+            f'{raw_title[:max_len - 3]}...'
+            if len(raw_title) > max_len
+            else raw_title
+        )
+    return label if adapt else f'{label} (unadapted)'
+
+
+def _resolve_reference_sd(
+    ref_mode: str,
+    ref_illuminant: str,
+    ref_blackbody_temp: int,
+    ref_spectrum,
+    sd_test=None,
+):
+    """Return ``(sd_ref, error)`` for custom TM-30 / CES reference modes."""
+    result = (None, f'Unsupported CES reference mode: {ref_mode}')
     if ref_mode == 'illuminant':
         if ref_illuminant not in CES_ILLUMINANTS or ref_illuminant not in SDS_ILLUMINANTS:
-            return None, f'Unsupported CES illuminant: {ref_illuminant}'
-        return SDS_ILLUMINANTS[ref_illuminant], None
-    if ref_mode == 'history':
+            result = (None, f'Unsupported CES illuminant: {ref_illuminant}')
+        else:
+            result = (SDS_ILLUMINANTS[ref_illuminant], None)
+    elif ref_mode == 'blackbody':
+        interval = 5
+        if sd_test is not None and sd_test.shape.interval is not None:
+            iv = float(sd_test.shape.interval)
+            if math.isfinite(iv) and iv <= 2.0:
+                interval = 1
+        temp = clamp_ces_blackbody_temp(ref_blackbody_temp)
+        result = (sd_blackbody(temp, SpectralShape(380, 780, interval)), None)
+    elif ref_mode == 'history':
         if ref_spectrum is None or ref_spectrum.series().empty:
-            return None, 'No reference spectrum selected in History'
-        ref_err = _validate_ref_series(ref_spectrum.series())
-        if ref_err is not None:
-            return None, ref_err
-        return ref_spectrum.to_spectral_distribution(), None
-    return None, f'Unsupported CES reference mode: {ref_mode}'
+            result = (None, 'No reference spectrum selected in History')
+        else:
+            ref_err = _validate_ref_series(ref_spectrum.series())
+            result = (
+                (None, ref_err)
+                if ref_err is not None
+                else (ref_spectrum.to_spectral_distribution(), None)
+            )
+    return result
 
 
-def evaluate_ces(
+def _build_tm30_custom_spec(  # pylint: disable=too-many-locals
+    sd_test_aligned,
+    sd_ref_aligned,
+    data_test,
+    data_ref,
+    cct_duv: tuple[float, float],
+) -> ColourQuality_Specification_ANSIIESTM3018 | None:
+    """Build a TM-30-18 specification object from aligned test/ref colorimetry data."""
+    test_jpapbp = np.asarray(data_test.Jpapbp, dtype=np.float64)
+    ref_jpapbp = np.asarray(data_ref.Jpapbp, dtype=np.float64)
+    ref_jmh = np.asarray(data_ref.JMh, dtype=np.float64)
+    bins = np.clip(np.floor(ref_jmh[:, 2] / 22.5).astype(np.int64), 0, _NUM_HUE_BINS - 1)
+    delta_e = np.linalg.norm(test_jpapbp - ref_jpapbp, axis=1)
+    r_s = np.asarray(delta_E_to_R_f(delta_e), dtype=np.float64)
+
+    avg_test = np.empty((_NUM_HUE_BINS, 2), dtype=np.float64)
+    avg_ref = np.empty((_NUM_HUE_BINS, 2), dtype=np.float64)
+    r_fs = np.empty(_NUM_HUE_BINS, dtype=np.float64)
+    for idx in range(_NUM_HUE_BINS):
+        mask = bins == idx
+        if not np.any(mask):
+            return None
+        avg_test[idx] = np.mean(test_jpapbp[mask, 1:], axis=0)
+        avg_ref[idx] = np.mean(ref_jpapbp[mask, 1:], axis=0)
+        r_fs[idx] = float(delta_E_to_R_f(np.mean(delta_e[mask])))
+
+    average_norms = np.linalg.norm(avg_ref, axis=1)
+    ref_area = float(averages_area(avg_ref))
+    if (
+        not (
+            np.all(np.isfinite(delta_e))
+            and np.all(np.isfinite(r_s))
+            and np.all(np.isfinite(avg_test))
+            and np.all(np.isfinite(avg_ref))
+            and np.all(np.isfinite(average_norms))
+            and np.all(average_norms > 0.0)
+            and math.isfinite(ref_area)
+            and ref_area > 0.0
+        )
+    ):
+        return None
+
+    rf = float(delta_E_to_R_f(np.mean(delta_e)))
+    rg = float(100.0 * averages_area(avg_test) / ref_area)
+    angles = (22.5 * np.arange(_NUM_HUE_BINS, dtype=np.float64) + 11.25) / 180.0 * np.pi
+    cosines, sines = np.cos(angles), np.sin(angles)
+    a_deltas = avg_test[:, 0] - avg_ref[:, 0]
+    b_deltas = avg_test[:, 1] - avg_ref[:, 1]
+    r_cs = 100.0 * (a_deltas * cosines + b_deltas * sines) / average_norms
+    r_hs = (-a_deltas * sines + b_deltas * cosines) / average_norms
+    if not (
+        math.isfinite(rf)
+        and math.isfinite(rg)
+        and np.all(np.isfinite(r_fs))
+        and np.all(np.isfinite(r_cs))
+        and np.all(np.isfinite(r_hs))
+    ):
+        return None
+
+    return ColourQuality_Specification_ANSIIESTM3018(
+        name=sd_test_aligned.name or '',
+        sd_test=sd_test_aligned,
+        sd_reference=sd_ref_aligned,
+        R_f=rf,
+        R_s=r_s,
+        CCT=cct_duv[0],
+        D_uv=cct_duv[1],
+        colorimetry_data=(data_test, data_ref),
+        R_g=rg,
+        bins=bins,
+        averages_test=avg_test,
+        averages_reference=avg_ref,
+        average_norms=average_norms,
+        R_fs=r_fs,
+        R_cs=r_cs,
+        R_hs=r_hs,
+    )
+
+
+def _evaluate_tm30_custom_inner(spectrum, sd_ref_raw):
+    sd_xyz = spectrum_to_sd_and_xyz(spectrum, strictly_positive=False)
+    if sd_xyz is None:
+        return None
+    spd, xyz = sd_xyz
+
+    try:
+        cct_val, duv_val = uv_to_CCT(
+            UCS_to_uv(XYZ_to_UCS(xyz)), method='Ohno 2013', start=1000, end=25000
+        )
+        cct, duv = float(cct_val), float(duv_val)
+    except (TypeError, ValueError, ZeroDivisionError, FloatingPointError):
+        return None
+    if not (math.isfinite(cct) and cct > 0.0 and math.isfinite(duv)):
+        return None
+
+    shape = _select_common_shape(spd, sd_ref_raw)
+    sd_test_aligned = _align_sd_zero_padded(spd, shape)
+    sd_ref_aligned = _align_sd_zero_padded(sd_ref_raw, shape)
+    cmfs_10 = reshape_msds(
+        MSDS_CMFS['CIE 1964 10 Degree Standard Observer'], shape, copy=False
+    )
+    if _compute_whitepoints_10deg(sd_test_aligned, sd_ref_aligned, shape, cmfs_10) is None:
+        return None
+
+    data_test, data_ref = tcs_colorimetry_data(
+        [sd_test_aligned, sd_ref_aligned], load_TCS_CIE2017(shape), cmfs_10
+    )
+    return _build_tm30_custom_spec(
+        sd_test_aligned, sd_ref_aligned, data_test, data_ref, (cct, duv)
+    )
+
+
+def evaluate_tm30_custom(
+    spectrum,
+    *,
+    ref_mode: str,
+    ref_illuminant: str = CES_DEFAULT_ILLUMINANT,
+    ref_blackbody_temp: int = CES_DEFAULT_BLACKBODY_TEMP,
+    ref_spectrum=None,
+) -> tuple[ColourQuality_Specification_ANSIIESTM3018 | None, str | None]:
+    """Evaluate a chromatically adapted TM-30-18 spec against a custom reference."""
+    series_err = _validate_ces_series(spectrum.series())
+    if series_err is not None:
+        return None, series_err.replace('CES unavailable', 'TM-30 unavailable', 1)
+
+    sd_ref, ref_err = _resolve_reference_sd(
+        ref_mode,
+        ref_illuminant,
+        ref_blackbody_temp,
+        ref_spectrum,
+        sd_test=spectrum.to_spectral_distribution() if ref_mode == 'blackbody' else None,
+    )
+    if ref_err is not None or sd_ref is None:
+        return None, ref_err or 'TM-30 reference unavailable'
+
+    spec_full = safe_colour_eval(lambda: _evaluate_tm30_custom_inner(spectrum, sd_ref))
+    if spec_full is None:
+        return None, 'TM-30 unavailable for this spectrum'
+    return spec_full, None
+
+
+def evaluate_ces(  # pylint: disable=too-many-arguments
     spectrum,
     *,
     ref_mode: str = CES_DEFAULT_REF_MODE,
     ref_illuminant: str = CES_DEFAULT_ILLUMINANT,
+    ref_blackbody_temp: int = CES_DEFAULT_BLACKBODY_TEMP,
     ref_spectrum=None,
     adapt: bool = True,
 ) -> CESEval:
@@ -441,7 +650,13 @@ def evaluate_ces(
     if ref_mode == 'auto':
         result = safe_colour_eval(lambda: _evaluate_ces_spd(spectrum))
     else:
-        sd_ref, ref_err = _resolve_reference_sd(ref_mode, ref_illuminant, ref_spectrum)
+        sd_ref, ref_err = _resolve_reference_sd(
+            ref_mode,
+            ref_illuminant,
+            ref_blackbody_temp,
+            ref_spectrum,
+            sd_test=spectrum.to_spectral_distribution() if ref_mode == 'blackbody' else None,
+        )
         if ref_err is not None or sd_ref is None:
             return CESEval(metrics=None, error=ref_err or 'CES reference unavailable')
         result = safe_colour_eval(

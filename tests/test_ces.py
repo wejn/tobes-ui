@@ -11,7 +11,9 @@ import pytest
 
 from tobes_ui.ces import (
     CES_BAR_COLORS,
+    CES_BLACKBODY_TEMP_LIMITS,
     CES_COUNT,
+    CES_DEFAULT_BLACKBODY_TEMP,
     CES_DEFAULT_ILLUMINANT,
     CES_DEFAULT_REF_MODE,
     CES_ILLUMINANTS,
@@ -19,12 +21,16 @@ from tobes_ui.ces import (
     CES_REF_MODES,
     CESEval,
     CESMetrics,
+    clamp_ces_blackbody_temp,
     evaluate_ces,
+    evaluate_tm30_custom,
+    format_tm30_reference_label,
 )
 from tobes_ui.graph_base import OptionApplyResult
 from tobes_ui.graph_ces import GraphCES
 from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.loader import Loader
+from tobes_ui.tm30_cvg import extract_tm30_cvg_data
 from tobes_ui.types import GraphType
 
 from tests.test_graph_options import make_canvas, make_spectrum
@@ -337,7 +343,7 @@ def test_graph_ces_options_store_round_trip():
 
 
 def test_evaluate_ces_custom_illuminant_and_adaptation():
-    assert CES_REF_MODES == ('auto', 'history', 'illuminant')
+    assert CES_REF_MODES == ('auto', 'history', 'illuminant', 'blackbody')
     assert CES_DEFAULT_REF_MODE == 'auto'
     assert CES_DEFAULT_ILLUMINANT == 'D65'
     assert 'D65' in CES_ILLUMINANTS and 'A' in CES_ILLUMINANTS and 'FL11' in CES_ILLUMINANTS
@@ -495,3 +501,74 @@ def test_graph_ces_reference_switching_and_history_cache(monkeypatch):
         agg.draw()
         assert len(eval_calls) == 4 and 'Ref: Renamed Halogen' in ax.get_title()
         graph.destroy()
+
+
+def test_clamp_blackbody_temp_and_reference_label_formatting():
+    lo, hi = CES_BLACKBODY_TEMP_LIMITS
+    assert clamp_ces_blackbody_temp(2000) == 2000
+    assert clamp_ces_blackbody_temp(2000.6) == 2001
+    assert clamp_ces_blackbody_temp(lo - 500) == lo
+    assert clamp_ces_blackbody_temp(hi + 5000) == hi
+    assert clamp_ces_blackbody_temp('bad') == CES_DEFAULT_BLACKBODY_TEMP
+    assert clamp_ces_blackbody_temp(float('nan')) == CES_DEFAULT_BLACKBODY_TEMP
+
+    assert format_tm30_reference_label('auto') is None
+    assert format_tm30_reference_label('illuminant', illuminant='D50') == 'D50'
+    assert (
+        format_tm30_reference_label('illuminant', illuminant='D50', adapt=False)
+        == 'D50 (unadapted)'
+    )
+    assert format_tm30_reference_label('blackbody', blackbody_temp=2000) == 'BB 2000 K'
+    assert (
+        format_tm30_reference_label('blackbody', blackbody_temp=2000, adapt=False)
+        == 'BB 2000 K (unadapted)'
+    )
+    long_spec = make_spectrum({500: 1.0, 600: 1.0}, name='A' * 40)
+    short_lbl = format_tm30_reference_label('history', ref_spectrum=long_spec)
+    assert short_lbl is not None and len(short_lbl) == 28 and short_lbl.endswith('...')
+
+
+def test_evaluate_ces_blackbody_and_tm30_custom_spec():
+    candle_spec, _ = Loader.load(str(EXAMPLES_DIR / 'candle-330p.ohs'))
+    halogen_spec, _ = Loader.load(str(EXAMPLES_DIR / 'halogen.json'))
+    lcd_spec, _ = Loader.load(str(EXAMPLES_DIR / 'lcd-screen.json'))
+    fl2 = _spectrum_from_illuminant('FL2', name='FL2')
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        c_2000 = evaluate_ces(candle_spec, ref_mode='blackbody', ref_blackbody_temp=2000)
+        assert c_2000.error is None and c_2000.metrics is not None
+        assert c_2000.metrics.rf > 95.0
+        assert c_2000.metrics.rg == pytest.approx(98.0, abs=1.5)
+
+        c_6500_ad = evaluate_ces(candle_spec, ref_mode='blackbody', ref_blackbody_temp=6500)
+        c_6500_un = evaluate_ces(
+            candle_spec, ref_mode='blackbody', ref_blackbody_temp=6500, adapt=False
+        )
+        assert c_6500_ad.error is None and c_6500_ad.metrics is not None
+        assert c_6500_un.error is None and c_6500_un.metrics is not None
+        assert c_6500_ad.metrics.rf < 60.0
+        assert c_6500_un.metrics.rf < 5.0
+
+        h_2600 = evaluate_ces(halogen_spec, ref_mode='blackbody', ref_blackbody_temp=2600)
+        assert h_2600.error is None and h_2600.metrics is not None
+        assert h_2600.metrics.rf > 98.0
+
+        for spec, kwargs in (
+            (candle_spec, {'ref_mode': 'blackbody', 'ref_blackbody_temp': 2000}),
+            (fl2, {'ref_mode': 'illuminant', 'ref_illuminant': 'D65'}),
+            (lcd_spec, {'ref_mode': 'history', 'ref_spectrum': halogen_spec}),
+        ):
+            tm30_spec, err = evaluate_tm30_custom(spec, **kwargs)
+            assert err is None and tm30_spec is not None
+            assert extract_tm30_cvg_data(tm30_spec) is not None
+
+        assert evaluate_tm30_custom(fl2, ref_mode='history', ref_spectrum=None)[0] is None
+        assert (
+            evaluate_tm30_custom(fl2, ref_mode='illuminant', ref_illuminant='NOPE')[0] is None
+        )
+        uv_only = make_spectrum({200: 1.0, 260: 2.0}, name='uv')
+        spec_uv, err_uv = evaluate_tm30_custom(
+            uv_only, ref_mode='blackbody', ref_blackbody_temp=2000
+        )
+        assert spec_uv is None and err_uv is not None and 'TM-30 unavailable' in err_uv
