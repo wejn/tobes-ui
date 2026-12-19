@@ -12,6 +12,7 @@ import numpy as np
 from .ces import (
     CES_BAR_COLORS,
     CES_COUNT,
+    CES_DEFAULT_BLACKBODY_TEMP,
     CES_DEFAULT_ILLUMINANT,
     CES_DEFAULT_REF_MODE,
     CES_ILLUMINANTS,
@@ -19,7 +20,9 @@ from .ces import (
     CES_REF_MODES,
     CESEval,
     CESMetrics,
+    clamp_ces_blackbody_temp,
     evaluate_ces,
+    format_tm30_reference_label,
 )
 from .controls.ces import CESControl, CESReferenceControl
 from .graph_base import (
@@ -29,7 +32,7 @@ from .graph_base import (
     OptionApplyResult,
     extract_spectrum,
 )
-from .graph_options import build_ces_option_spec, build_ces_reference_option_spec
+from .graph_options import build_ces_option_spec, build_tm30_reference_option_spec
 
 
 def _contrast_color(rgb: np.ndarray) -> str:
@@ -93,7 +96,10 @@ class GraphCES(Graph):
 
     DEFAULT_TITLE = 'TM-30 CES'
     ZOOMABLE = False
-    OPTION_PANELS = (build_ces_option_spec(), build_ces_reference_option_spec())
+    OPTION_PANELS = (
+        build_ces_option_spec(),
+        build_tm30_reference_option_spec(show_adapt_toggle=True),
+    )
     _GRID_ROWS = 9
     _GRID_COLS = 11
     _CELL_PAD = 0.06
@@ -139,55 +145,54 @@ class GraphCES(Graph):
 
     @property
     def _ref_mode(self) -> str:
-        raw_mode = self._options.get('ces_reference', {}).get(
+        raw_mode = self._options.get('tm30_reference', {}).get(
             'ref_mode', CES_DEFAULT_REF_MODE
         )
         return raw_mode if raw_mode in CES_REF_MODES else CES_DEFAULT_REF_MODE
 
     @property
     def _ref_illuminant(self) -> str:
-        raw_illum = self._options.get('ces_reference', {}).get(
+        raw_illum = self._options.get('tm30_reference', {}).get(
             'illuminant', CES_DEFAULT_ILLUMINANT
         )
         return raw_illum if raw_illum in CES_ILLUMINANTS else CES_DEFAULT_ILLUMINANT
 
     @property
+    def _ref_blackbody_temp(self) -> int:
+        return clamp_ces_blackbody_temp(
+            self._options.get('tm30_reference', {}).get(
+                'blackbody_temp', CES_DEFAULT_BLACKBODY_TEMP
+            )
+        )
+
+    @property
     def _adapt(self) -> bool:
         return bool(
-            self._options.get('ces_reference', {}).get(
+            self._options.get('tm30_reference', {}).get(
                 'adapt', CESReferenceControl.DEFAULT_ADAPT
             )
         )
 
     @property
-    def _ref_option_sig(self) -> tuple[str, str | None, bool]:
+    def _ref_option_sig(self) -> tuple[str, str | None, int | None, bool]:
         mode = self._ref_mode
         illum = self._ref_illuminant if mode == 'illuminant' else None
+        bb_temp = self._ref_blackbody_temp if mode == 'blackbody' else None
         adapt = True if mode == 'auto' else self._adapt
-        return (mode, illum, adapt)
+        return (mode, illum, bb_temp, adapt)
 
     def _reference_spectrum(self):
         return extract_spectrum(self._reference) if self._reference is not None else None
 
     def _active_reference_label(self) -> str | None:
-        mode = self._ref_mode
-        if mode == 'auto':
-            return None
-        if mode == 'illuminant':
-            label = self._ref_illuminant
-        else:
-            ref_spec = self._reference_spectrum()
-            raw_title = (
-                (ref_spec.name or ref_spec.graph_title())
-                if ref_spec is not None
-                else 'History'
-            )
-            label = (
-                f'{raw_title[:self._MAX_REF_LABEL_LEN - 3]}...'
-                if len(raw_title) > self._MAX_REF_LABEL_LEN
-                else raw_title
-            )
-        return label if self._adapt else f'{label} (unadapted)'
+        return format_tm30_reference_label(
+            self._ref_mode,
+            illuminant=self._ref_illuminant,
+            blackbody_temp=self._ref_blackbody_temp,
+            ref_spectrum=self._reference_spectrum() if self._ref_mode == 'history' else None,
+            adapt=self._adapt,
+            max_len=self._MAX_REF_LABEL_LEN,
+        )
 
     def _swatch_tile_geometry(self):
         pad = self._CELL_PAD
@@ -452,7 +457,7 @@ class GraphCES(Graph):
 
     def _compute_ces(self, spectrum) -> CESEval:
         series = spectrum.series()
-        ref_mode, ref_illum, adapt = self._ref_option_sig
+        ref_mode, ref_illum, ref_bb, adapt = self._ref_option_sig
         ref_spec = self._reference_spectrum() if ref_mode == 'history' else None
         ref_series_sig = None
         if ref_spec is not None:
@@ -462,6 +467,7 @@ class GraphCES(Graph):
             (series.wavelengths.tobytes(), series.values.tobytes()),
             ref_mode,
             ref_illum,
+            ref_bb,
             adapt,
             ref_series_sig,
         )
@@ -474,6 +480,7 @@ class GraphCES(Graph):
                 spectrum,
                 ref_mode=ref_mode,
                 ref_illuminant=self._ref_illuminant,
+                ref_blackbody_temp=self._ref_blackbody_temp,
                 ref_spectrum=ref_spec,
                 adapt=adapt,
             )
@@ -527,7 +534,7 @@ class GraphCES(Graph):
                     self._active_reference_label(),
                 )
             return OptionApplyResult(redraw=True)
-        if key == 'ces_reference' and self._ref_option_sig != prev_ref_sig:
+        if key == 'tm30_reference' and self._ref_option_sig != prev_ref_sig:
             spectrum, additional_items = self._last_data
             if spectrum is None:
                 self._clear()

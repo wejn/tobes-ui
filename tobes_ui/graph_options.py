@@ -176,23 +176,6 @@ def build_ces_option_spec() -> OptionSpec:
     )
 
 
-def build_ces_reference_option_spec() -> OptionSpec:
-    """Build a per-graph CESReferenceControl OptionSpec for CES reference selection."""
-    default = {
-        'ref_mode': CESReferenceControl.DEFAULT_REF_MODE,
-        'illuminant': CESReferenceControl.DEFAULT_ILLUMINANT,
-        'adapt': CESReferenceControl.DEFAULT_ADAPT,
-    }
-    return OptionSpec(
-        key='ces_reference',
-        control_cls=CESReferenceControl,
-        title='Reference',
-        shared=False,
-        managed_keys=frozenset(default),
-        default=default,
-    )
-
-
 def build_tm30_reference_option_spec(*, show_adapt_toggle: bool = True) -> OptionSpec:
     """Build a shared CESReferenceControl OptionSpec for TM-30 and CES graphs."""
     managed = {'ref_mode', 'illuminant', 'blackbody_temp'}
