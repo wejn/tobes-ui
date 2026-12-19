@@ -60,13 +60,13 @@ def cie_wavelength_to_rgb(wavelength):
 
 def create_rainbow_strip(start, stop, oversample=5):
     """Create a 1-pixel tall rainbow gradient from violet to red."""
-    width = (stop - start) * oversample
+    width = (stop - start) * oversample + 1
 
     strip = np.zeros((1, width, 3))
 
-    # Map each pixel to a wavelength from 380-780nm
+    # Map each pixel to a wavelength from 380-780nm inclusive
     for i in range(width):
-        wavelength = start + (stop - start) * i / (width - 1)
+        wavelength = start + i / oversample
         strip[0, i] = cie_wavelength_to_rgb(wavelength)
 
     return strip
@@ -95,12 +95,15 @@ import numpy as np
 def get_rainbow_for_range(new_start, new_end):
     """Return rainbow strip (1xX image) with wavelength range (new_start, new_end)."""
 
-    step = 1/OVERSAMPLE
     pad_value = (0.0, 0.0, 0.0)
 
     n = DATA.shape[1]
-    new_coords = np.arange(new_start, new_end + step, step)
-    idx = np.round((new_coords - START) / step).astype(int)
+    if new_end < new_start:
+        count = 0
+    else:
+        count = int(np.floor((new_end - new_start) * OVERSAMPLE + 1e-9)) + 1
+    new_coords = new_start + np.arange(count) / OVERSAMPLE
+    idx = np.round((new_coords - START) * OVERSAMPLE).astype(int)
     out = np.full((1, len(new_coords), 3), pad_value, dtype=DATA.dtype)
     valid = (idx >= 0) & (idx < n)
     out[0, valid] = DATA[0, idx[valid]]
