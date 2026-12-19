@@ -35,7 +35,7 @@ _CIE_OBSERVER_NAMES = {
 def _cie_observer_strip(mode: str) -> np.ndarray:
     """Compute a cached ``(1, width, 3)`` sRGB rainbow strip for a CIE observer."""
     cmfs = colour.MSDS_CMFS[_CIE_OBSERVER_NAMES[mode]]
-    width = (END - START) * OVERSAMPLE
+    width = (END - START) * OVERSAMPLE + 1
     wls = np.linspace(START, END, width)
     xyz = np.column_stack([
         np.interp(wls, cmfs.wavelengths, cmfs.values[:, ch])
@@ -92,16 +92,14 @@ def _resample_strip(
     strip: np.ndarray,
     new_start: float,
     new_end: float,
-    *,
-    endpoint: bool = True,
 ) -> np.ndarray:
     """Interpolate a ``(1, N, 3)`` strip covering ``[START, END]`` onto ``[new_start, new_end]``."""
-    step = 1 / OVERSAMPLE
-    new_coords = np.round(np.arange(new_start, new_end + step, step), 9)
-    if endpoint:
-        src_x = np.linspace(START, END, strip.shape[1])
+    if new_end < new_start:
+        count = 0
     else:
-        src_x = np.round(np.linspace(START, END - step, strip.shape[1]), 9)
+        count = int(np.floor((new_end - new_start) * OVERSAMPLE + 1e-9)) + 1
+    new_coords = np.round(new_start + np.arange(count) / OVERSAMPLE, 9)
+    src_x = np.round(np.linspace(START, END, strip.shape[1]), 9)
     out = np.zeros((1, len(new_coords), 3), dtype=np.float64)
     for ch in range(3):
         out[0, :, ch] = np.interp(new_coords, src_x, strip[0, :, ch], left=0.0, right=0.0)
@@ -120,12 +118,12 @@ def get_rainbow_strip(
         return get_rainbow_for_range(new_start, new_end)
 
     if mode in _CIE_OBSERVER_NAMES:
-        return _resample_strip(_cie_observer_strip(mode), new_start, new_end, endpoint=False)
+        return _resample_strip(_cie_observer_strip(mode), new_start, new_end)
 
     if mode == 'custom':
         try:
             custom_strip = load_custom_rainbow_image(image_path)
-            return _resample_strip(custom_strip, new_start, new_end, endpoint=True)
+            return _resample_strip(custom_strip, new_start, new_end)
         except ValueError as exc:
             LOGGER.warning("Falling back to default rainbow strip: %s", exc)
             return get_rainbow_for_range(new_start, new_end)

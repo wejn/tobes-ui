@@ -157,3 +157,37 @@ def test_graph_apply_app_settings_hook_and_spectrum_constructor(tmp_path):
     )
     assert sg.apply_app_settings(settings) is False
     assert sg.apply_app_settings(AppSettings(rainbow_mode='cie_1931_2')) is True
+
+
+def test_rainbow_exact_sample_grid_and_endpoints():
+    from tobes_ui.rainbow import (  # pylint: disable=import-outside-toplevel
+        DATA,
+        END,
+        OVERSAMPLE,
+        START,
+    )
+
+    expected_width = (END - START) * OVERSAMPLE + 1
+    assert DATA.shape == (1, expected_width, 3)
+
+    default = get_rainbow_for_range(START, END)
+    assert default.shape == (1, expected_width, 3)
+    assert np.array_equal(default, DATA)
+    assert np.any(default[0, -1] > 0.0)
+
+    # No floating-point np.arange overshoot on problem ranges
+    for lo, hi, expected_len in (
+        (380, 780, 2001),
+        (380, 781, 2006),
+        (340, 1010, 3351),
+    ):
+        assert get_rainbow_for_range(lo, hi).shape == (1, expected_len, 3)
+        assert get_rainbow_strip(lo, hi, mode='cie_2015_2').shape == (1, expected_len, 3)
+
+    # Inverted ranges return empty strips
+    assert get_rainbow_for_range(400, 380).shape == (1, 0, 3)
+    assert get_rainbow_strip(400, 380, mode='cie_2015_2').shape == (1, 0, 3)
+
+    cie_2015_2 = get_rainbow_strip(START, END, mode='cie_2015_2')
+    assert cie_2015_2.shape == (1, expected_width, 3)
+    assert np.allclose(cie_2015_2, DATA, atol=1e-6)
