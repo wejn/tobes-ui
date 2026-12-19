@@ -61,6 +61,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._auto_capture_var = tk.BooleanVar(value=settings.auto_capture)
         self._confirm_unsaved_var = tk.BooleanVar(value=settings.confirm_unsaved)
         self._log_level_var = tk.StringVar(value=settings.log_level.upper())
+        self._save_graph_options_var = tk.BooleanVar(value=settings.save_graph_options)
         self._open_file_type_label_var = tk.StringVar(
             value=_OPEN_TYPE_TO_LABEL.get(
                 settings.open_file_type, _OPEN_TYPE_TO_LABEL[DEFAULT_OPEN_FILE_TYPE]
@@ -147,6 +148,21 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         )
         ToolTip(log_combo, "Logging verbosity for tobes-ui (takes effect immediately)")
         log_combo.grid(row=3, column=1, sticky='w', pady=3)
+
+        ttk.Label(section, text="Graph options:").grid(
+            row=4, column=0, sticky='w', padx=(0, 8), pady=3
+        )
+        save_graph_cbox = ttk.Checkbutton(
+            section,
+            text="Save graph options across sessions",
+            variable=self._save_graph_options_var,
+        )
+        ToolTip(
+            save_graph_cbox,
+            "Persist per-graph axis, display, and overlay options to graph_options.json. "
+            "When disabled, any existing graph_options.json file is removed.",
+        )
+        save_graph_cbox.grid(row=4, column=1, sticky='w', pady=3)
         return section
 
     def _build_saving_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
@@ -408,6 +424,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             rainbow_image_path=rainbow_path,
             log_level=self._log_level_var.get().strip().lower(),
             open_file_type=self._selected_open_file_type(),
+            save_graph_options=bool(self._save_graph_options_var.get()),
         )
 
     def validate(self) -> bool:
@@ -443,6 +460,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._auto_capture_var.set(defaults.auto_capture)
         self._confirm_unsaved_var.set(defaults.confirm_unsaved)
         self._log_level_var.set(defaults.log_level.upper())
+        self._save_graph_options_var.set(defaults.save_graph_options)
         self._open_file_type_label_var.set(_OPEN_TYPE_TO_LABEL[defaults.open_file_type])
         self._file_template_var.set(defaults.file_template)
         self._skip_save_dialog_var.set(defaults.skip_save_dialog)

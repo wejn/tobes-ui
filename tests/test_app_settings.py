@@ -19,6 +19,7 @@ from tobes_ui.app_settings import (
     DEFAULT_HISTORY_SIZE,
     DEFAULT_LOG_LEVEL,
     DEFAULT_OPEN_FILE_TYPE,
+    DEFAULT_SAVE_GRAPH_OPTIONS,
     DEFAULT_SKIP_SAVE_DIALOG,
     LOG_LEVELS,
     MAX_EXPORT_DIM,
@@ -60,6 +61,7 @@ def test_app_settings_defaults_validation_and_template_checks():
     assert defaults.rainbow_image_path == ''
     assert defaults.log_level == DEFAULT_LOG_LEVEL
     assert defaults.open_file_type == DEFAULT_OPEN_FILE_TYPE
+    assert defaults.save_graph_options is DEFAULT_SAVE_GRAPH_OPTIONS is False
     assert LOG_LEVELS == ('debug', 'info', 'warn', 'error', 'fatal')
     assert [m for m, _l in OPEN_FILE_TYPE_MODES] == [
         'last', 'json', 'csv', 'ohs', 'supported', 'all'
@@ -79,6 +81,7 @@ def test_app_settings_defaults_validation_and_template_checks():
         rainbow_image_path='/tmp/custom.png',
         log_level='debug',
         open_file_type='csv',
+        save_graph_options=True,
     )
     assert AppSettings.from_dict(custom.to_dict()) == custom
     assert custom.to_dict()['version'] == SCHEMA_VERSION
@@ -105,6 +108,9 @@ def test_app_settings_defaults_validation_and_template_checks():
 
     with pytest.raises(ValueError, match='Skip save dialog'):
         AppSettings(skip_save_dialog='yes')  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match='Save graph options'):
+        AppSettings(save_graph_options='yes')  # type: ignore[arg-type]
 
     with pytest.raises(ValueError, match='Export size mode'):
         AppSettings(export_size_mode='stretch')
@@ -151,6 +157,7 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         'rainbow_image_path': 99,  # invalid -> fallback
         'log_level': 'nope',  # invalid -> fallback
         'open_file_type': 'bmp',  # invalid -> fallback
+        'save_graph_options': 'yes',  # invalid -> fallback
     })
     assert parsed == AppSettings(
         history_size=DEFAULT_HISTORY_SIZE,
@@ -166,6 +173,7 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         rainbow_image_path='',
         log_level=DEFAULT_LOG_LEVEL,
         open_file_type=DEFAULT_OPEN_FILE_TYPE,
+        save_graph_options=DEFAULT_SAVE_GRAPH_OPTIONS,
     )
 
     assert AppSettings.from_dict({'log_level': ' WARNING '}).log_level == 'warn'

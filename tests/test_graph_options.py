@@ -29,7 +29,7 @@ from tests.gui_helpers import (
 
 matplotlib.use('Agg')
 
-# pylint: disable=missing-function-docstring,missing-class-docstring,too-few-public-methods
+# pylint: disable=missing-function-docstring,missing-class-docstring,too-few-public-methods,too-many-lines
 
 
 class _DummyCanvas:
@@ -1094,18 +1094,29 @@ def test_graph_options_store_persistence_round_trip_and_recovery(tmp_path):
     reloaded.load()
     assert reloaded.get(GraphType.LINE, shared_disp)['raw_data'] is False
 
+    # remove() is safe when unbacked, removes existing file, and returns False if absent
+    assert GraphOptionsStore().remove() is False
+    assert cfg_path.exists()
+    assert reloaded.remove() is True
+    assert not cfg_path.exists()
+    assert reloaded.remove() is False
+
 
 def test_plot_gui_persists_and_reloads_graph_options(tmp_path, monkeypatch):
+    from tobes_ui.app_settings import AppSettings  # pylint: disable=import-outside-toplevel
+
     cfg_path = tmp_path / 'graph_options.json'
 
-    def _build_gui(store):
+    def _build_gui(store, *, save_graph_options: bool):
         root = HeadlessRoot()
         return PlotGUI(
             root,
             spectrometer=None,
             graph_type=GraphType.LINE,
             refresh_type=RefreshType.DISABLED,
-            settings_store=_MemorySettingsStore(),
+            settings_store=_MemorySettingsStore(
+                AppSettings(save_graph_options=save_graph_options)
+            ),
             graph_options_store=store,
             view=FakePlotView(
                 root,
@@ -1114,8 +1125,9 @@ def test_plot_gui_persists_and_reloads_graph_options(tmp_path, monkeypatch):
             ),
         )
 
+    # 1. Opt-in save_graph_options=True persists and reloads across sessions
     store1 = GraphOptionsStore(path=cfg_path)
-    gui1 = _build_gui(store1)
+    gui1 = _build_gui(store1, save_graph_options=True)
     try:
         gui1._on_graph_option_change('display', {'raw_data': True, 'show_shadows': True})  # pylint: disable=protected-access
         gui1._on_graph_option_change(  # pylint: disable=protected-access
@@ -1133,11 +1145,41 @@ def test_plot_gui_persists_and_reloads_graph_options(tmp_path, monkeypatch):
         gui1.close()
 
     store2 = GraphOptionsStore(path=cfg_path)
-    gui2 = _build_gui(store2)
+    gui2 = _build_gui(store2, save_graph_options=True)
     try:
         assert gui2._graph._options['display']['raw_data'] is True  # pylint: disable=protected-access
         assert gui2._graph._options['display']['show_shadows'] is True  # pylint: disable=protected-access
         assert gui2._graph._options['y_axis']['scale'] == 'log'  # pylint: disable=protected-access
         assert gui2._graph.ylim == pytest.approx((5.0, 50.0))  # pylint: disable=protected-access
+
+        # Disabling with persist=False stops saving new changes without deleting file yet
+        gui2.apply_app_settings(AppSettings(save_graph_options=False), persist=False)
+        assert cfg_path.exists()
+        saved_text = cfg_path.read_text(encoding='utf-8')
+        gui2._on_graph_option_change('display', {'raw_data': False, 'show_shadows': False})  # pylint: disable=protected-access
+        assert cfg_path.read_text(encoding='utf-8') == saved_text
+
+        # Disabling with persist=True removes the file from disk
+        gui2.apply_app_settings(AppSettings(save_graph_options=False), persist=True)
+        assert not cfg_path.exists()
+
+        # Re-enabling with persist=True immediately writes current in-memory options
+        gui2.apply_app_settings(AppSettings(save_graph_options=True), persist=True)
+        assert cfg_path.exists()
+        raw = json.loads(cfg_path.read_text(encoding='utf-8'))
+        assert raw['shared']['display']['raw_data'] is False
     finally:
         gui2.close()
+
+    # 2. Default save_graph_options=False removes pre-existing file on startup and ignores it
+    assert cfg_path.exists()
+    store3 = GraphOptionsStore(path=cfg_path)
+    gui3 = _build_gui(store3, save_graph_options=False)
+    try:
+        assert not cfg_path.exists()
+        assert gui3._graph._options['y_axis']['scale'] == 'linear'  # pylint: disable=protected-access
+        gui3._on_graph_option_change('display', {'raw_data': True})  # pylint: disable=protected-access
+        assert not cfg_path.exists()
+        assert gui3._graph._options['display']['raw_data'] is True  # pylint: disable=protected-access
+    finally:
+        gui3.close()

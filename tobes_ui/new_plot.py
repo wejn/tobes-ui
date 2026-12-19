@@ -102,7 +102,10 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             if graph_options_store is None
             else graph_options_store
         )
-        self._graph_options_store.load()
+        if self._settings.save_graph_options:
+            self._graph_options_store.load()
+        else:
+            self._remove_persisted_graph_options()
         self._graph_lim_fetchers = {
             'xlim': self._xlim,
             'ylim': self._ylim,
@@ -294,6 +297,18 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
     def _current_app_settings(self) -> AppSettings:
         return self._settings
 
+    def _save_persisted_graph_options(self) -> None:
+        try:
+            self._graph_options_store.save()
+        except OSError as exc:
+            LOGGER.warning("Failed to save graph options: %s", exc)
+
+    def _remove_persisted_graph_options(self) -> None:
+        try:
+            self._graph_options_store.remove()
+        except OSError as exc:
+            LOGGER.warning("Failed to remove graph options file: %s", exc)
+
     def apply_app_settings(
         self, settings: AppSettings, *, persist: bool = True
     ) -> None:
@@ -318,6 +333,10 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 self._update_status(f'Failed to save application options: {exc}')
             else:
                 self._update_status('Application options saved.')
+            if settings.save_graph_options:
+                self._save_persisted_graph_options()
+            else:
+                self._remove_persisted_graph_options()
         else:
             self._update_status('Application options applied (not saved).')
 
@@ -578,10 +597,8 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         changed, effective = self._graph_options_store.set(self._graph_type, spec, value)
         if not changed:
             return
-        try:
-            self._graph_options_store.save()
-        except OSError as exc:
-            LOGGER.warning("Failed to save graph options: %s", exc)
+        if self._settings.save_graph_options:
+            self._save_persisted_graph_options()
         LOGGER.debug("graph option %s -> %s", key, effective)
         result = self._graph.apply_options(key, effective)
         if result.xlim_changed and self._graph.zoomable:

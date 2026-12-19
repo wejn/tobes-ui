@@ -48,6 +48,7 @@ VALID_OPEN_FILE_TYPES = frozenset(mode for mode, _label in OPEN_FILE_TYPE_MODES)
 DEFAULT_AUTO_CAPTURE = True
 DEFAULT_CONFIRM_UNSAVED = True
 DEFAULT_SKIP_SAVE_DIALOG = False
+DEFAULT_SAVE_GRAPH_OPTIONS = False
 
 TEMPLATE_PLACEHOLDERS = (
     'name',
@@ -170,6 +171,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
     rainbow_image_path: str = ''
     log_level: str = DEFAULT_LOG_LEVEL
     open_file_type: str = DEFAULT_OPEN_FILE_TYPE
+    save_graph_options: bool = DEFAULT_SAVE_GRAPH_OPTIONS
 
     def __post_init__(self) -> None:
         _validate_int_range(
@@ -193,6 +195,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
         _validate_str('Rainbow image path', self.rainbow_image_path)
         _validate_log_level(self.log_level)
         _validate_open_file_type(self.open_file_type)
+        _validate_bool('Save graph options', self.save_graph_options)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize settings into a versioned JSON-compatible dictionary."""
@@ -211,6 +214,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             'rainbow_image_path': self.rainbow_image_path,
             'log_level': self.log_level,
             'open_file_type': self.open_file_type,
+            'save_graph_options': self.save_graph_options,
         }
 
     @classmethod
@@ -288,6 +292,12 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             ),
             open_file_type=_coerce_field(
                 raw, 'open_file_type', _validate_open_file_type, defaults.open_file_type
+            ),
+            save_graph_options=_coerce_field(
+                raw,
+                'save_graph_options',
+                lambda v: _validate_bool('Save graph options', v),
+                defaults.save_graph_options,
             ),
         )
 

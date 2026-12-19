@@ -59,6 +59,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         rainbow_image_path='',
         log_level='info',
         open_file_type='ohs',
+        save_graph_options=True,
     )
     dlg = AppOptionsDialog(tk_root, initial, settings_path=tmp_path / 'settings.json')
     try:
@@ -79,6 +80,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         assert dlg._selected_rainbow_mode() == 'cie_1931_2'
         assert dlg._log_level_var.get() == 'INFO'
         assert dlg._selected_open_file_type() == 'ohs'
+        assert dlg._save_graph_options_var.get() is True
         assert all(str(w.cget('state')) == 'normal' for w in dlg._export_dim_widgets)
 
         # Switching to 'current' disables dimension spinboxes
@@ -113,6 +115,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         assert dlg._error_var.get() == ''
         assert dlg._log_level_var.get() == 'WARN'
         assert dlg._selected_open_file_type() == 'last'
+        assert dlg._save_graph_options_var.get() is False
         assert dlg.build_settings() == AppSettings()
         assert all(str(w.cget('state')) == 'disabled' for w in dlg._export_dim_widgets)
 
@@ -129,6 +132,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         dlg._export_height_var.set('720')
         dlg._log_level_var.set('DEBUG')
         dlg._open_file_type_label_var.set('CSV files (*.csv)')
+        dlg._save_graph_options_var.set(True)
         dlg._on_apply_save()
         assert dlg.result == AppOptionsResult(
             settings=AppSettings(
@@ -143,6 +147,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
                 export_height=720,
                 log_level='debug',
                 open_file_type='csv',
+                save_graph_options=True,
             ),
             persist=True,
         )

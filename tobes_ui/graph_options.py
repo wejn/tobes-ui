@@ -306,6 +306,19 @@ class GraphOptionsStore:
             return
         atomic_write_json(self._path, self.to_dict(), prefix='.graph_options-')
 
+    def remove(self) -> bool:
+        """Remove persisted graph options file from disk if present.
+
+        Returns ``True`` if a file was removed, ``False`` if unbacked or absent.
+        """
+        if self._path is None:
+            return False
+        try:
+            self._path.unlink()
+        except FileNotFoundError:
+            return False
+        return True
+
 
 class GraphOptionsPanel:  # pylint: disable=too-few-public-methods
     """Composition wrapper rendering wrapping option control panels from specs."""
