@@ -11,7 +11,7 @@ import numpy as np
 from .artist_pool import ArtistPool
 
 SPECTRUM_COLOR_BANDS: tuple[tuple[str, float, float, str], ...] = (
-    # https://en.wikipedia.org/wiki/Visible_spectrum
+    # ISO 20473 visible range (380..780 nm) with distinct far-red (750..780 nm)
     ('violet', 380.0, 450.0, '#7f00ff'),
     ('blue', 450.0, 485.0, '#0000ff'),
     ('cyan', 485.0, 500.0, '#00ffff'),
@@ -19,6 +19,7 @@ SPECTRUM_COLOR_BANDS: tuple[tuple[str, float, float, str], ...] = (
     ('yellow', 565.0, 590.0, '#ffff00'),
     ('orange', 590.0, 625.0, '#ffa500'),
     ('red', 625.0, 750.0, '#ff0000'),
+    ('far_red', 750.0, 780.0, '#b30000'),
 )
 
 PHOTOSENSITIVITY_STYLES: dict[str, tuple[str, str]] = {

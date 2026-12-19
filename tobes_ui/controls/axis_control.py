@@ -26,7 +26,7 @@ def compute_axis_increment(
 class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-instance-attributes
     """Control for given axis display mode."""
 
-    VISIBLE_SPECTRUM = (380, 750)
+    VISIBLE_SPECTRUM = (380, 780)
     DEFAULT_MODE = 'auto'
     DEFAULT_SCALE = 'linear'
     VALID_SCALES = ('linear', 'log')

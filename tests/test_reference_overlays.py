@@ -327,7 +327,7 @@ def test_xy_graphs_blackbody_overlay_tracks_xlim_log_y_and_excludes_legend():
             agg.draw()
             assert graph._overlay_layer.get(('curve', 'blackbody')).artist is bb_artist
             assert bb_artist.get_xdata()[0] == pytest.approx(380.0)
-            assert bb_artist.get_xdata()[-1] == pytest.approx(750.0)
+            assert bb_artist.get_xdata()[-1] == pytest.approx(780.0)
 
             if graph.SUPPORTS_LOG_Y:
                 graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})

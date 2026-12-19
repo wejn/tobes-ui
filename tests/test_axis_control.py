@@ -107,3 +107,7 @@ def test_clamped_spinbox_float_validation_formatting_and_callable_increment():
     assert sb._format_value(-0.0) == '0'  # pylint: disable=protected-access
     assert sb._format_value(65535.0) == '65535'  # pylint: disable=protected-access
     assert sb._format_value(38079.5216) == '38079.5'  # pylint: disable=protected-access
+
+
+def test_visible_spectrum_follows_iso_20473():
+    assert AxisControl.VISIBLE_SPECTRUM == (380, 780)
