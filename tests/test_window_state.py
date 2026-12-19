@@ -24,7 +24,7 @@ from tobes_ui.window_state import (
 )
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access
-# pylint: disable=too-few-public-methods,too-many-statements
+# pylint: disable=too-few-public-methods,too-many-locals,too-many-statements
 
 
 def test_geometry_spec_parsing_and_formatting():
@@ -398,3 +398,189 @@ def test_configure_window_scale_geometry_false_skips_double_scaling(tmp_path):
         assert parsed_restored[1] == expected_h
     finally:
         root.destroy()
+
+
+def _make_live_plot_gui(root, settings_store, window_state_store):
+    from tobes_ui.graph_options import GraphOptionsStore  # pylint: disable=import-outside-toplevel
+    from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import RefreshType  # pylint: disable=import-outside-toplevel
+
+    return PlotGUI(
+        root,
+        None,
+        refresh_type=RefreshType.DISABLED,
+        settings_store=settings_store,
+        graph_options_store=GraphOptionsStore(),
+        window_state_store=window_state_store,
+    )
+
+
+def test_plot_gui_saves_and_restores_size_and_position_without_double_scaling(tmp_path):
+    from tobes_ui.app_settings import (  # pylint: disable=import-outside-toplevel
+        AppSettings,
+        AppSettingsStore,
+    )
+
+    cfg_path = tmp_path / 'settings.json'
+    state_path = tmp_path / 'window_state.json'
+    s_store = AppSettingsStore(cfg_path)
+    s_store.save(AppSettings(window_geometry_mode='size_and_position'))
+
+    try:
+        root1 = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root1.overrideredirect(True)
+    gui1 = _make_live_plot_gui(root1, s_store, WindowStateStore(state_path))
+    try:
+        scale = ui_dpi_scale(root1)
+        screen_w = int(root1.winfo_screenwidth())
+        screen_h = int(root1.winfo_screenheight())
+        target_w = min(int(round(920 * scale)), screen_w - 40)
+        target_h = min(int(round(620 * scale)), screen_h - 40)
+        target_x, target_y = 20, 25
+        root1.geometry(f'{target_w}x{target_h}+{target_x}+{target_y}')
+        root1.update()
+        expected = parse_geometry_spec(root1.geometry())
+        assert expected is not None
+    finally:
+        gui1.close()
+
+    assert state_path.exists()
+    saved_data = json.loads(state_path.read_text(encoding='utf-8'))['windows']['main']
+    assert (saved_data['width'], saved_data['height']) == (expected[0], expected[1])
+    assert (saved_data['x'], saved_data['y']) == (expected[2], expected[3])
+
+    root2 = tk.Tk()
+    root2.overrideredirect(True)
+    gui2 = _make_live_plot_gui(root2, s_store, WindowStateStore(state_path))
+    try:
+        root2.update()
+        restored = parse_geometry_spec(root2.geometry())
+        assert restored == expected
+    finally:
+        gui2.close()
+
+
+def test_plot_gui_size_mode_and_apply_vs_apply_save_semantics(tmp_path):
+    from tobes_ui.app_settings import (  # pylint: disable=import-outside-toplevel
+        AppSettings,
+        AppSettingsStore,
+    )
+
+    cfg_path = tmp_path / 'settings.json'
+    state_path = tmp_path / 'window_state.json'
+    s_store = AppSettingsStore(cfg_path)
+    s_store.save(AppSettings(window_geometry_mode='size'))
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.overrideredirect(True)
+    gui = _make_live_plot_gui(root, s_store, WindowStateStore(state_path))
+    try:
+        scale = ui_dpi_scale(root)
+        screen_w = int(root.winfo_screenwidth())
+        screen_h = int(root.winfo_screenheight())
+        width = min(int(round(900 * scale)), screen_w - 40)
+        height = min(int(round(600 * scale)), screen_h - 40)
+        root.geometry(f'{width}x{height}+30+30')
+        root.update()
+
+        # Apply (persist=False) switching to 'off' must NOT write or remove window_state.json
+        assert not state_path.exists()
+        gui.apply_app_settings(AppSettings(window_geometry_mode='off'), persist=False)
+        assert not state_path.exists()
+
+        # Restore 'size' and Apply & Save -> writes width/height WITHOUT x/y
+        gui.apply_app_settings(AppSettings(window_geometry_mode='size'), persist=True)
+        assert state_path.exists()
+        saved_main = json.loads(state_path.read_text(encoding='utf-8'))['windows']['main']
+        assert 'x' not in saved_main and 'y' not in saved_main
+
+        # Apply (persist=False) to 'off' leaves existing window_state.json intact
+        gui.apply_app_settings(AppSettings(window_geometry_mode='off'), persist=False)
+        assert state_path.exists()
+
+        # Apply & Save with 'off' removes window_state.json
+        gui.apply_app_settings(AppSettings(window_geometry_mode='off'), persist=True)
+        assert not state_path.exists()
+    finally:
+        gui.close()
+
+    # Starting PlotGUI with 'off' removes stale window_state.json
+    state_path.write_text(
+        json.dumps({'version': 1, 'windows': {'main': {'width': 900, 'height': 600}}}),
+        encoding='utf-8',
+    )
+    assert state_path.exists()
+    root_stale = tk.Tk()
+    root_stale.withdraw()
+    gui_stale = _make_live_plot_gui(root_stale, s_store, WindowStateStore(state_path))
+    try:
+        assert not state_path.exists()
+    finally:
+        gui_stale.close()
+
+
+def test_wavelength_calibration_gui_preserves_main_window_state(monkeypatch, tmp_path):
+    from tobes_ui.common_gui import AcquisitionRunner  # pylint: disable=import-outside-toplevel
+    from tobes_ui.wavelength_calibration import (  # pylint: disable=import-outside-toplevel
+        WavelengthCalibrationGUI,
+    )
+
+    state_path = tmp_path / 'window_state.json'
+    store = WindowStateStore(state_path)
+    main_geom = WindowGeometry(width=1100, height=720, x=40, y=50, maximized=False)
+    store.set('main', main_geom)
+    store.save()
+
+    class _WLCStub:
+        def supports_wavelength_calibration(self):
+            return True
+
+        def read_wavelength_calibration(self):
+            return [380.0, 1.0, 0.0, 0.0]
+
+        def property_set(self, _key, _value):
+            return None
+
+    monkeypatch.setattr('tobes_ui.wavelength_calibration.configure_default_styles', lambda _r: None)
+    monkeypatch.setattr(WavelengthCalibrationGUI, '_setup_ui', lambda _self: None)
+    monkeypatch.setattr(AcquisitionRunner, 'start', lambda _self: None)
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.overrideredirect(True)
+    gui = WavelengthCalibrationGUI(
+        root,
+        _WLCStub(),
+        window_geometry_mode='size_and_position',
+        window_state_store=WindowStateStore(state_path),
+    )
+    try:
+        scale = ui_dpi_scale(root)
+        screen_w = int(root.winfo_screenwidth())
+        screen_h = int(root.winfo_screenheight())
+        width = min(int(round(880 * scale)), screen_w - 40)
+        height = min(int(round(580 * scale)), screen_h - 40)
+        root.geometry(f'{width}x{height}+15+20')
+        root.update()
+        expected_cal = parse_geometry_spec(root.geometry())
+        assert expected_cal is not None
+    finally:
+        gui.close()
+
+    reloaded = WindowStateStore(state_path)
+    reloaded.load()
+    assert reloaded.get('main') == main_geom
+    assert reloaded.get('calibration') == WindowGeometry(
+        width=expected_cal[0],
+        height=expected_cal[1],
+        x=expected_cal[2],
+        y=expected_cal[3],
+        maximized=False,
+    )

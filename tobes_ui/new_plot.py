@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Plot GUI presenter/controller coordinating acquisition, state, graphs, and PlotView."""
 
+# pylint: disable=too-many-lines
+
 from dataclasses import replace
 from datetime import datetime
 import sys
@@ -14,6 +16,7 @@ from tobes_ui.app_settings import (
     AppSettings,
     AppSettingsStore,
     default_graph_options_path,
+    default_window_state_path,
     log_level_enum,
 )
 from tobes_ui.common import Timer
@@ -22,7 +25,6 @@ from tobes_ui.common_gui import (
     AcquisitionRunner,
     SpectrumPipeline,
     close_window,
-    configure_window,
     create_hidpi_root,
 )
 from tobes_ui.graph_options import GraphOptionsStore
@@ -41,6 +43,11 @@ from tobes_ui.spectrometer import Spectrometer
 from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import ActionSpec, GraphTypeDropdown, set_icon_size
+from tobes_ui.window_state import (
+    WindowStateStore,
+    apply_window_maximized,
+    restore_window_geometry,
+)
 
 _UNSET = object()
 
@@ -57,7 +64,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         item['graph_key']: item['name'] for item in GraphTypeDropdown.GRAPHS
     }
 
-    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         self,
         root,
         spectrometer,
@@ -70,6 +77,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         log_level: LogLevel | str | None = None,
         settings_store: AppSettingsStore | None = None,
         graph_options_store: GraphOptionsStore | None = None,
+        window_state_store: WindowStateStore | None = None,
         view: PlotView | None = None,
         acquisition: AcquisitionRunner | None = None,
         io: SpectrumIO | None = None,
@@ -78,7 +86,6 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._root = root
         self._pipeline = SpectrumPipeline(raw_only=False)
         self._init_acquisition(root, spectrometer, refresh_type, acquisition)
-        configure_window(root, self.APP_TITLE, self.action_quit)
 
         self._settings_store = (
             AppSettingsStore() if settings_store is None else settings_store
@@ -89,6 +96,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             file_template=file_template,
             log_level=log_level,
         )
+        restore_maximized = self._init_window_state(settings_store, window_state_store)
         set_level(log_level_enum(self._settings.log_level))
         self._state = PlotState(
             history_size=self._settings.history_size,
@@ -122,6 +130,8 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._view = PlotView(root, initial_title=self.APP_TITLE) if view is None else view
         if view is None:
             self._view.build(self._make_view_config())
+        if restore_maximized:
+            apply_window_maximized(self._root, True)
 
         self._view.set_auto_capture_state(self._state.auto_capture)
         self._view.set_has_live(self._state.has_live)
@@ -151,6 +161,33 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             if acquisition is not None
             else (refresh_type if spectrometer else RefreshType.DISABLED)
         )
+
+    def _init_window_state(
+        self,
+        settings_store: AppSettingsStore | None,
+        window_state_store: WindowStateStore | None,
+    ) -> bool:
+        if window_state_store is not None:
+            self._window_state_store = window_state_store
+        elif settings_store is None:
+            self._window_state_store = WindowStateStore(path=default_window_state_path())
+        elif settings_store.path is None:
+            self._window_state_store = WindowStateStore()
+        else:
+            self._window_state_store = WindowStateStore(
+                path=settings_store.path.with_name('window_state.json')
+            )
+        self._window_tracker, restore_maximized = restore_window_geometry(
+            self._root,
+            self.APP_TITLE,
+            self.action_quit,
+            window_key='main',
+            mode=self._settings.window_geometry_mode,
+            store=self._window_state_store,
+        )
+        if self._settings.window_geometry_mode == 'off':
+            self._remove_persisted_window_state()
+        return restore_maximized
 
     def _init_acquisition(
         self,
@@ -310,6 +347,24 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         except OSError as exc:
             LOGGER.warning("Failed to remove graph options file: %s", exc)
 
+    def _save_persisted_window_state(self) -> None:
+        geom = self._window_tracker.capture(
+            include_position=self._settings.window_geometry_mode == 'size_and_position'
+        )
+        if geom is None:
+            return
+        self._window_state_store.set('main', geom)
+        try:
+            self._window_state_store.save()
+        except OSError as exc:
+            LOGGER.warning("Failed to save window state: %s", exc)
+
+    def _remove_persisted_window_state(self) -> None:
+        try:
+            self._window_state_store.remove()
+        except OSError as exc:
+            LOGGER.warning("Failed to remove window state file: %s", exc)
+
     def apply_app_settings(
         self, settings: AppSettings, *, persist: bool = True
     ) -> None:
@@ -342,6 +397,10 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 self._save_persisted_graph_options()
             else:
                 self._remove_persisted_graph_options()
+            if settings.window_geometry_mode == 'off':
+                self._remove_persisted_window_state()
+            else:
+                self._save_persisted_window_state()
         else:
             self._update_status('Application options applied (not saved).')
 
@@ -733,8 +792,13 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         """Public idempotent shutdown entry point."""
         self._on_close()
 
+    def _before_close(self) -> None:
+        self._cancel_pending_motion()
+        if self._settings.window_geometry_mode != 'off':
+            self._save_persisted_window_state()
+
     def _on_close(self):
-        close_window(self._root, self._acquisition, before_close=self._cancel_pending_motion)
+        close_window(self._root, self._acquisition, before_close=self._before_close)
 
     def _confirm_discard_dirty(
         self, title: str, action_phrase: str, dirty_count: int

@@ -424,7 +424,10 @@ def main():  # pylint: disable=too-many-locals
                 print("Spectrometer doesn't support WL calibration.")
                 sys.exit(2)
             root = create_hidpi_root(tk.Tk)
-            gui = WavelengthCalibrationGUI(root, meter)
+            geom_mode = AppSettingsStore().load().window_geometry_mode
+            gui = WavelengthCalibrationGUI(
+                root, meter, window_geometry_mode=geom_mode
+            )
             _run_tk_gui(root, gui, meter=meter)
         case _:
             print(f"Unsupported mode: {argv.mode}")

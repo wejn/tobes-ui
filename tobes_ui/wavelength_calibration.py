@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Calibration for Ocean Optics spectrometer"""
 
-# pylint: disable=fixme,too-many-instance-attributes,too-many-locals,too-many-branches,too-many-statements
+# pylint: disable=fixme,too-many-instance-attributes,too-many-locals,too-many-branches,too-many-statements,too-many-lines
 
 import pprint # pylint: disable=unused-import
 import sys
@@ -27,6 +27,10 @@ from tobes_ui.controls.smoothing import SmoothingControl
 from tobes_ui.controls.peak_detection import PeakDetectionControl
 from tobes_ui.controls.reference_match import ReferenceMatchControl
 from tobes_ui.controls.x_axis_zoom import XAxisZoomControl
+from tobes_ui.app_settings import (
+    DEFAULT_WINDOW_GEOMETRY_MODE,
+    default_window_state_path,
+)
 from tobes_ui.common import AttrDict, SlidingMax
 from tobes_ui.common_gui import (
     AcquisitionCallbacks,
@@ -36,7 +40,6 @@ from tobes_ui.common_gui import (
     attach_window_dpi_awareness,
     close_window,
     configure_default_styles,
-    configure_window,
     create_hidpi_root,
     set_status_label,
     sync_tk_canvas_size,
@@ -46,6 +49,11 @@ from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
 from tobes_ui.spectrometer import Spectrometer
 from tobes_ui.strong_lines_container import StrongLinesContainer
 from tobes_ui.types import RefreshType
+from tobes_ui.window_state import (
+    WindowStateStore,
+    apply_window_maximized,
+    restore_window_geometry,
+)
 from tobes_ui.wrap_frame import WrapFrame
 
 
@@ -54,7 +62,14 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
 
     WINDOW_TITLE = "Wavelength Calibration :: tobes-ui"
 
-    def __init__(self, root, spectrometer):
+    def __init__(
+        self,
+        root,
+        spectrometer,
+        *,
+        window_geometry_mode: str = DEFAULT_WINDOW_GEOMETRY_MODE,
+        window_state_store: WindowStateStore | None = None,
+    ):
         if not spectrometer.supports_wavelength_calibration():
             raise ValueError("Spectrometer doesn't support WL calibration.")
 
@@ -90,9 +105,28 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
             self._pipeline.reset,
         )
         self._acquisition = AcquisitionRunner(root, spectrometer, callbacks)
-        configure_window(root, self.WINDOW_TITLE, self._on_close)
+        store = (
+            window_state_store
+            if window_state_store is not None
+            else (
+                WindowStateStore(path=default_window_state_path())
+                if window_geometry_mode != 'off'
+                else WindowStateStore()
+            )
+        )
+        tracker, restore_maximized = restore_window_geometry(
+            root,
+            self.WINDOW_TITLE,
+            self._on_close,
+            window_key='calibration',
+            mode=window_geometry_mode,
+            store=store,
+        )
+        self._window_state = (window_geometry_mode, store, tracker)
         configure_default_styles(self._root)
         self._setup_ui()
+        if restore_maximized:
+            apply_window_maximized(self._root, True)
         self._update_status('Ready.')
         self._acquisition.start()
 
@@ -108,12 +142,25 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
     def _update_status(self, message):
         set_status_label(self._ui_elements.get('status_label'), message)
 
+    def _save_window_state(self) -> None:
+        mode, store, tracker = self._window_state
+        if mode == 'off':
+            return
+        geom = tracker.capture(include_position=mode == 'size_and_position')
+        if geom is None:
+            return
+        store.set('calibration', geom)
+        try:
+            store.save()
+        except OSError as exc:
+            LOGGER.warning("Failed to save calibration window state: %s", exc)
+
     def close(self):
         """Public idempotent shutdown entry point."""
         self._on_close()
 
     def _on_close(self):
-        close_window(self._root, self._acquisition)
+        close_window(self._root, self._acquisition, before_close=self._save_window_state)
 
     def _setup_ui(self):
         self._root.grid_rowconfigure(0, weight=1)

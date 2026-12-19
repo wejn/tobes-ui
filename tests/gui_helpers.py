@@ -18,6 +18,7 @@ from tobes_ui.plot_view import (
 from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import ShortcutRegistry
+from tobes_ui.window_state import WindowStateStore
 
 
 class _MemorySettingsStore:
@@ -63,9 +64,12 @@ class HeadlessRoot:  # pylint: disable=too-many-instance-attributes
         """Record WM protocol callback."""
         self.protocols[name] = func
 
-    def geometry(self, value):
-        """Record window geometry."""
+    def geometry(self, value=None):
+        """Record or return window geometry."""
+        if value is None:
+            return self.geometry_value or ''
         self.geometry_value = value
+        return None
 
     def minsize(self, width, height):
         """Record minimum window size."""
@@ -469,6 +473,7 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,too-many-local
         history_size=history_size,
         settings_store=store,
         graph_options_store=GraphOptionsStore(),
+        window_state_store=WindowStateStore(),
         view=fake_view,
         acquisition=acquisition,
         io=io,
