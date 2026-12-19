@@ -1060,7 +1060,7 @@ def test_packaged_icons_are_96x96_rgba():
 
     icon_dir = Path('tobes_ui/icons')
     pngs = sorted(icon_dir.glob('*.png'))
-    assert len(pngs) == 28
+    assert len(pngs) == 29
     for path in pngs:
         with Image.open(path) as img:
             assert img.size == (96, 96), f'{path.name} has size {img.size}'

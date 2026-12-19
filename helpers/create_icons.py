@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate all 28 cohesive 96x96 RGBA toolbar, history, and graph-type icons."""
+"""Generate all 29 cohesive 96x96 RGBA toolbar, history, and graph-type icons."""
 
 from collections.abc import Callable, Sequence
 import math
@@ -540,6 +540,34 @@ def _build_tm30_graph(canvas: _Canvas) -> None:
     canvas.polyline(gamut_pts, fill=CRIMSON, width=9, closed=True)
 
 
+def _build_ces_graph(canvas: _Canvas) -> None:
+    """GraphType: 3x3 TM-30 CES color chart swatch grid inside a rounded frame."""
+    canvas.draw.rounded_rectangle(
+        [24.0, 24.0, 168.0, 168.0],
+        radius=18.0,
+        fill=SURFACE,
+        outline=INK,
+        width=9,
+    )
+    swatches = (
+        (202, 97, 131, 255), (218, 96, 74, 255), (254, 180, 95, 255),
+        (235, 217, 105, 255), (101, 152, 74, 255), (0, 161, 138, 255),
+        (48, 145, 196, 255), (97, 88, 157, 255), (174, 74, 121, 255),
+    )
+    cell = 34.0
+    gap = 8.0
+    origin = (SIZE - (3.0 * cell + 2.0 * gap)) / 2.0
+    for idx, color in enumerate(swatches):
+        row, col = divmod(idx, 3)
+        x0 = origin + col * (cell + gap)
+        y0 = origin + row * (cell + gap)
+        canvas.draw.rounded_rectangle(
+            [x0, y0, x0 + cell, y0 + cell],
+            radius=5.0,
+            fill=color,
+        )
+
+
 def _build_overlay_graph(canvas: _Canvas) -> None:
     """GraphType: clean axes with three distinct overlaid spectral curves."""
     _axes(canvas, (24.0, 26.0, 166.0, 164.0), width=11)
@@ -604,13 +632,14 @@ ICON_BUILDERS: dict[str, Callable[[_Canvas], None]] = {
     'cie1960ucs_graph': _build_cie1960ucs_graph,
     'cie1976ucs_graph': _build_cie1976ucs_graph,
     'tm30_graph': _build_tm30_graph,
+    'ces_graph': _build_ces_graph,
     'cri_graph': _build_cri_graph,
     'overlay_graph': _build_overlay_graph,
 }
 
 
 def main() -> None:
-    """Regenerate all 28 active 96x96 RGBA icon PNGs."""
+    """Regenerate all 29 active 96x96 RGBA icon PNGs."""
     ICON_DIR.mkdir(parents=True, exist_ok=True)
     for name, builder in ICON_BUILDERS.items():
         canvas = _Canvas(SIZE)
