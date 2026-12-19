@@ -18,6 +18,7 @@ from tobes_ui.app_settings import (
     default_graph_options_path,
     default_ui_state_path,
     default_window_state_path,
+    initial_graph_type_enum,
     log_level_enum,
 )
 from tobes_ui.common import Timer
@@ -71,7 +72,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         root,
         spectrometer,
         initial_data=None,
-        graph_type=GraphType.SPECTRUM,
+        graph_type: GraphType | None = None,
         refresh_type=RefreshType.DISABLED,
         file_template=None,
         history_size=None,
@@ -149,11 +150,17 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             )
             LOGGER.debug("Initial data: %s", self._state.history)
 
-        if graph_type is not None:
-            self._view.set_active_graph_type(graph_type)
         if initial_graph is _UNSET:
-            self.action_set_graph_type(graph_type)
+            effective_graph_type = (
+                initial_graph_type_enum(self._settings.initial_graph_type)
+                if graph_type is None
+                else graph_type
+            )
+            self._view.set_active_graph_type(effective_graph_type)
+            self.action_set_graph_type(effective_graph_type)
         else:
+            if graph_type is not None:
+                self._view.set_active_graph_type(graph_type)
             self._graph_type = graph_type
             self._graph = initial_graph
             if self._graph is not None:

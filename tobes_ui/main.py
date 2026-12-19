@@ -20,6 +20,7 @@ from tobes_ui.app_settings import (
     AppSettingsStore,
     DEFAULT_FILE_TEMPLATE,
     DEFAULT_HISTORY_SIZE,
+    DEFAULT_INITIAL_GRAPH_TYPE,
     DEFAULT_LOG_LEVEL,
     log_level_enum,
 )
@@ -121,8 +122,11 @@ def parse_args():
     graph_opts_group.add_argument(
         '-t', '--graph_type',
         type=graph_type,
-        default=GraphType.SPECTRUM,
-        help=f"Graph type ({', '.join([e.name for e in GraphType])}) (default SPECTRUM)"
+        default=None,
+        help=(
+            f"Graph type ({', '.join(e.name for e in GraphType)}) "
+            f"(default: app setting or {DEFAULT_INITIAL_GRAPH_TYPE.upper()})"
+        ),
     )
 
     refresh_opts_group = parser.add_mutually_exclusive_group()

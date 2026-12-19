@@ -360,3 +360,56 @@ def test_main_uses_persisted_log_level_unless_cli_overrides(monkeypatch, tmp_pat
     main_mod.main()
     assert configured[-1] == (LogLevel.ERROR, None)
     assert gui_kwargs[-1]['log_level'] is LogLevel.ERROR
+
+
+def test_parse_args_and_main_graph_type_override(monkeypatch):
+    """CLI -t/-q override initial_graph_type setting; omitting them passes None."""
+    import sys  # pylint: disable=import-outside-toplevel
+    import tobes_ui.main as main_mod  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import GraphType  # pylint: disable=import-outside-toplevel
+
+    monkeypatch.setattr(sys, 'argv', ['tobes-ui'])
+    default_argv = main_mod.parse_args()
+    assert default_argv.graph_type is None
+    assert default_argv.quick_graph is False
+
+    monkeypatch.setattr(sys, 'argv', ['tobes-ui', '-t', 'cie1931'])
+    explicit_argv = main_mod.parse_args()
+    assert explicit_argv.graph_type is GraphType.CIE1931
+    assert explicit_argv.quick_graph is False
+
+    monkeypatch.setattr(sys, 'argv', ['tobes-ui', '-q'])
+    quick_argv = main_mod.parse_args()
+    assert quick_argv.quick_graph is True
+    assert quick_argv.graph_type is None
+
+    gui_kwargs = []
+
+    class _DummyRoot:
+        def mainloop(self):
+            return None
+
+    class _DummyGui:
+        def __init__(self, *_a, **kwargs):
+            gui_kwargs.append(kwargs)
+
+        def start(self):
+            return None
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(main_mod, 'configure_logging', lambda *_a: None)
+    monkeypatch.setattr(main_mod, '_install_signal_handlers', lambda: None)
+    monkeypatch.setattr(main_mod.matplotlib, 'use', lambda *_a: None)
+    monkeypatch.setattr(main_mod.tk, 'Tk', _DummyRoot)
+    monkeypatch.setattr(main_mod, 'PlotGUI', _DummyGui)
+
+    for argv, expected in (
+        (default_argv, None),
+        (explicit_argv, GraphType.CIE1931),
+        (quick_argv, GraphType.LINE),
+    ):
+        monkeypatch.setattr(main_mod, 'parse_args', lambda a=argv: a)
+        main_mod.main()
+        assert gui_kwargs[-1]['graph_type'] is expected

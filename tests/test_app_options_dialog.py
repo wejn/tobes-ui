@@ -538,3 +538,67 @@ def test_plot_gui_log_level_persists_overrides_and_applies_live(monkeypatch, tmp
             gui_cli._on_close()
     finally:
         LOGGER.setLevel(orig_level)
+
+
+def test_plot_gui_initial_graph_type_setting_and_cli_override(tmp_path):
+    from tests.gui_helpers import FakePlotView  # pylint: disable=import-outside-toplevel
+
+    store = AppSettingsStore(tmp_path / 'settings.json')
+    store.save(AppSettings(initial_graph_type='cie1931'))
+
+    # 1. Default startup (graph_type=None) uses persisted initial_graph_type
+    active_calls = []
+
+    class _TrackingView(FakePlotView):
+        def set_active_graph_type(self, graph_type: GraphType) -> None:
+            active_calls.append(graph_type)
+            super().set_active_graph_type(graph_type)
+
+    root = HeadlessRoot()
+    view = _TrackingView(root, plot_area=PlotAreaWidgets(plot_canvas=make_canvas()))
+    gui = PlotGUI(
+        root,
+        spectrometer=None,
+        refresh_type=RefreshType.DISABLED,
+        settings_store=store,
+        graph_options_store=GraphOptionsStore(),
+        view=view,
+    )
+    try:
+        assert gui._graph_type is GraphType.CIE1931
+        assert active_calls[-1] is GraphType.CIE1931
+
+        # 2. Updating initial_graph_type persists without switching active graph mid-session
+        gui.apply_app_settings(AppSettings(initial_graph_type='tm30'), persist=True)
+        assert gui._graph_type is GraphType.CIE1931
+        assert store.load().initial_graph_type == 'tm30'
+    finally:
+        gui._on_close()
+
+    # 3. Explicit CLI graph_type overrides persisted value without clobbering saved setting
+    store.save(AppSettings(initial_graph_type='cie1931'))
+    cli_active_calls = []
+
+    class _TrackingCliView(FakePlotView):
+        def set_active_graph_type(self, graph_type: GraphType) -> None:
+            cli_active_calls.append(graph_type)
+            super().set_active_graph_type(graph_type)
+
+    root_cli = HeadlessRoot()
+    view_cli = _TrackingCliView(root_cli, plot_area=PlotAreaWidgets(plot_canvas=make_canvas()))
+    gui_cli = PlotGUI(
+        root_cli,
+        spectrometer=None,
+        refresh_type=RefreshType.DISABLED,
+        graph_type=GraphType.TM30,
+        settings_store=store,
+        graph_options_store=GraphOptionsStore(),
+        view=view_cli,
+    )
+    try:
+        assert gui_cli._graph_type is GraphType.TM30
+        assert cli_active_calls[-1] is GraphType.TM30
+        assert gui_cli._settings.initial_graph_type == 'cie1931'
+        assert store.load().initial_graph_type == 'cie1931'
+    finally:
+        gui_cli._on_close()
