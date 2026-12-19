@@ -176,7 +176,7 @@ class FakeAcquisitionRunner(AcquisitionRunner):
         self._state.closed = True
 
 
-class FakePlotView:  # pylint: disable=too-many-public-methods
+class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-public-methods
     """Headless PlotView test double mirroring the full PlotView surface."""
 
     def __init__(
@@ -203,9 +203,14 @@ class FakePlotView:  # pylint: disable=too-many-public-methods
         )
         if self.status_bar.last_window_title is None:
             self.status_bar.last_window_title = initial_title
+        self.reload_icons_calls = 0
 
     def build(self, _config) -> None:
         """Accept config cleanly without creating Tk widgets."""
+
+    def reload_icons(self) -> None:
+        """Record an icon reload request in headless tests."""
+        self.reload_icons_calls += 1
 
     def set_status(self, message: str) -> None:
         """Update status label stub when present."""

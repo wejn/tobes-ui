@@ -54,10 +54,13 @@ class ToolbarWidgets:
 
 
 @dataclass
-class HistoryWidgets:
+class HistoryWidgets:  # pylint: disable=too-many-instance-attributes
     """Typed references to history panel widgets."""
 
     frame: tk.Frame | None = None
+    inner_frame: tk.Frame | None = None
+    buttons_frame: WrapFrame | None = None
+    button_groups: list[tk.Frame] = field(default_factory=list)
     table: HistoryTreeview | None = None
     scrollbar: ttk.Scrollbar | None = None
     last_spectrum_button: Button | None = None
@@ -195,6 +198,26 @@ class PlotView:  # pylint: disable=too-many-public-methods
         self.set_status('Ready.')
         attach_window_dpi_awareness(self.root, self.on_dpi_change)
 
+    def reload_icons(self) -> None:
+        """Reload all toolbar and history icons and refresh wrapping history bounds."""
+        for widget in (*self.toolbar.buttons.values(), *self.history.buttons.values()):
+            reload_icon = getattr(widget, 'reload_icon', None)
+            if callable(reload_icon):
+                reload_icon()
+            reload_icons = getattr(widget, 'reload_icons', None)
+            if callable(reload_icons):
+                reload_icons()
+        try:
+            self.root.update_idletasks()
+        except tk.TclError:
+            pass
+        self._sync_history_button_layout()
+        if (
+            self.plot_area.main_frame is not None
+            and self.history.frame is not None
+        ):
+            self.plot_area.main_frame.refresh_collapsible_bounds(self.history.frame)
+
     def on_dpi_change(self) -> None:
         """Refresh Matplotlib canvas DPR/size and toolbar/history icons after DPI change."""
         canvas = self.plot_area.plot_canvas
@@ -203,13 +226,7 @@ class PlotView:  # pylint: disable=too-many-public-methods
             if callable(update_dpr):
                 update_dpr()
             sync_tk_canvas_size(canvas)
-        for widget in (*self.toolbar.buttons.values(), *self.history.buttons.values()):
-            reload_icon = getattr(widget, 'reload_icon', None)
-            if callable(reload_icon):
-                reload_icon()
-            reload_icons = getattr(widget, 'reload_icons', None)
-            if callable(reload_icons):
-                reload_icons()
+        self.reload_icons()
 
     def build_icon_frame(
         self,
@@ -275,6 +292,47 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
         return created
 
+    def create_wrapping_button_groups(
+        self, wrap_frame: WrapFrame, tool_groups
+    ) -> tuple[dict[str, Any], list[tk.Frame]]:
+        """Create grouped button subframes managed by ``wrap_frame``."""
+        non_empty_groups = [group for group in tool_groups if group]
+        created: dict[str, Any] = {}
+        group_frames: list[tk.Frame] = []
+
+        for group in non_empty_groups:
+            group_frame = tk.Frame(wrap_frame)
+            for col, tool in enumerate(group):
+                if isinstance(tool, ActionSpec):
+                    widget = create_action_widget(
+                        group_frame, tool, root=self.root, registry=self.shortcuts
+                    )
+                    created[tool.name] = widget
+                else:
+                    ui_element, factory = tool
+                    widget = factory(group_frame)
+                    if ui_element:
+                        created[ui_element] = widget
+                widget.grid(row=0, column=col, padx=1, pady=1)
+            group_frames.append(group_frame)
+
+        wrap_frame.add_many(group_frames)
+        return created, group_frames
+
+    def _sync_history_button_layout(self) -> None:
+        """Keep history column wide enough for its largest button group and reflow."""
+        if self.history.buttons_frame is None:
+            return
+        try:
+            min_group_w = max(
+                (g.winfo_reqwidth() for g in self.history.button_groups), default=0
+            )
+            if self.history.inner_frame is not None and min_group_w > 0:
+                self.history.inner_frame.grid_columnconfigure(0, minsize=min_group_w + 12)
+            self.history.buttons_frame.reflow()
+        except tk.TclError:
+            pass
+
     def build_main_frame(self, parent, config: PlotViewConfig):
         """Build horizontal paned main frame with collapsible history and plot/options."""
         main_frame = CollapsiblePanedWindow(
@@ -331,15 +389,18 @@ class PlotView:  # pylint: disable=too-many-public-methods
         label = ttk.Label(frame, text="History")
         label.grid(row=0, column=0, sticky="n", pady=5)
 
-        buttons = tk.Frame(frame)
-        buttons.grid(row=1, column=0, sticky="n")
-        buttons.grid_columnconfigure(0, weight=1)
+        buttons = WrapFrame(frame, padx=6, pady=2)
+        buttons.grid(row=1, column=0, sticky="ew")
 
-        created = self.create_button_groups(
-            buttons, history_action_groups, stretch_sep_last=False
+        created, group_frames = self.create_wrapping_button_groups(
+            buttons, history_action_groups
         )
+        self.history.inner_frame = frame
+        self.history.buttons_frame = buttons
+        self.history.button_groups = group_frames
         self.history.buttons.update(created)
         self.history.last_spectrum_button = created.get('last_spectrum_button')
+        self._sync_history_button_layout()
 
         tree_frame = tk.Frame(frame)
         tree_frame.grid(row=2, column=0, sticky='nsew')

@@ -853,3 +853,46 @@ def test_plot_gui_hidpi_icons_canvas_and_cursor_blit():
         assert gui._graph._cursor.blit() is True
     finally:
         gui.close()
+
+
+def test_history_toolbar_wraps_groups_without_clipping():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.overrideredirect(True)
+
+    gui = PlotGUI(
+        root, None, refresh_type=RefreshType.DISABLED, graph_options_store=GraphOptionsStore()
+    )
+    try:
+        buttons_frame = gui._view.history.buttons_frame
+        groups = gui._view.history.button_groups
+        assert isinstance(buttons_frame, WrapFrame)
+        assert len(groups) == 3
+
+        root.geometry(_scaled_geometry(root, 1024, 680))
+        gui.action_show_history_panel(True)
+        root.update()
+        root.update_idletasks()
+        root.update()
+
+        bf_w = buttons_frame.winfo_width()
+        for grp in groups:
+            assert grp.winfo_x() >= 0
+            assert grp.winfo_x() + grp.winfo_width() <= bf_w
+
+        # Explicit narrow reflow wraps groups across multiple rows without clipping
+        narrow_w = max(g.winfo_reqwidth() for g in groups) + 14
+        buttons_frame.reflow(narrow_w)
+        narrow_ys = {int(grp.place_info()['y']) for grp in groups}
+        assert len(narrow_ys) >= 2
+        for grp in groups:
+            assert int(grp.place_info()['x']) + int(grp.place_info()['width']) <= narrow_w
+
+        # Explicit wide reflow places all groups back on a single row
+        wide_w = sum(g.winfo_reqwidth() for g in groups) + 6 * (len(groups) + 1)
+        buttons_frame.reflow(wide_w)
+        assert len({int(grp.place_info()['y']) for grp in groups}) == 1
+    finally:
+        gui.close()
