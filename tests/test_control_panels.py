@@ -9,6 +9,7 @@ import pytest
 from tobes_ui.calibration.x_axis_control import XAxisControl
 from tobes_ui.controls.axis_control import AxisControl
 from tobes_ui.controls.capture import CaptureControl
+from tobes_ui.controls.ces import CESControl
 from tobes_ui.controls.common import ControlPanel
 from tobes_ui.controls.display import DisplayControl
 from tobes_ui.controls.integration import IntegrationControl
@@ -45,6 +46,7 @@ ALL_CONTROL_PANELS = [
     (AxisControl, {'show_log': True, 'absolute_limits': (-1e6, 1e9), 'spinbox_width': 7}),
     (CaptureControl, {}),
     (CaptureControl, {'show_dark_corr': False, 'show_nl_corr': False, 'show_max_fps': True}),
+    (CESControl, {}),
     (DisplayControl, {}),
     (DisplayControl, {'show_legend_toggle': True}),
     (DisplayControl, {'show_shadows_toggle': True}),
@@ -799,3 +801,25 @@ def test_display_control_bb_locus_and_isotherms_toggles(tk_root):
     assert events[-1] == {'show_bb_locus': False, 'show_isotherms': False}
     assert disp_locus.controls_state == {'show_bb_locus': False, 'show_isotherms': False}
     disp_locus.destroy()
+
+
+def test_ces_control_init_state_and_user_change(tk_root):
+    events = []
+    ctrl = CESControl(tk_root, on_change=events.append)
+    assert not events
+    assert ctrl.controls_state == {'mode': 'swatches'}
+
+    ctrl._mode.set('bars')
+    assert events == [{'mode': 'bars'}]
+    assert ctrl.controls_state == {'mode': 'bars'}
+    ctrl.destroy()
+
+    fallback_events = []
+    fallback_ctrl = CESControl(
+        tk_root,
+        data={'mode': 'invalid_mode'},
+        on_change=fallback_events.append,
+    )
+    assert not fallback_events
+    assert fallback_ctrl.controls_state == {'mode': 'swatches'}
+    fallback_ctrl.destroy()

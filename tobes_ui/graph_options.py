@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from tobes_ui.app_settings import atomic_write_json
 from tobes_ui.controls.axis_control import AxisControl
+from tobes_ui.controls.ces import CESControl
 from tobes_ui.controls.display import DisplayControl
 from tobes_ui.controls.gamut import GamutControl
 from tobes_ui.controls.illuminants import IlluminantsControl
@@ -160,6 +161,18 @@ def build_illuminants_option_spec() -> OptionSpec:
         shared=True,
         managed_keys=frozenset(IlluminantsControl.DEFAULT_DATA),
         default=dict(IlluminantsControl.DEFAULT_DATA),
+    )
+
+
+def build_ces_option_spec() -> OptionSpec:
+    """Build a per-graph CESControl OptionSpec for CES color chart views."""
+    return OptionSpec(
+        key='ces',
+        control_cls=CESControl,
+        title='CES View',
+        shared=False,
+        managed_keys=frozenset(CESControl.DEFAULT_DATA),
+        default=dict(CESControl.DEFAULT_DATA),
     )
 
 
