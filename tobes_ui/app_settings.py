@@ -67,6 +67,7 @@ DEFAULT_AUTO_CAPTURE = True
 DEFAULT_CONFIRM_UNSAVED = True
 DEFAULT_SKIP_SAVE_DIALOG = False
 DEFAULT_SAVE_GRAPH_OPTIONS = False
+DEFAULT_REMEMBER_UI_STATE = False
 
 TEMPLATE_PLACEHOLDERS = (
     'name',
@@ -207,6 +208,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
     save_graph_options: bool = DEFAULT_SAVE_GRAPH_OPTIONS
     icon_size: str = DEFAULT_ICON_SIZE
     window_geometry_mode: str = DEFAULT_WINDOW_GEOMETRY_MODE
+    remember_ui_state: bool = DEFAULT_REMEMBER_UI_STATE
 
     def __post_init__(self) -> None:
         _validate_int_range(
@@ -233,6 +235,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
         _validate_bool('Save graph options', self.save_graph_options)
         _validate_icon_size(self.icon_size)
         _validate_window_geometry_mode(self.window_geometry_mode)
+        _validate_bool('Remember UI state', self.remember_ui_state)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize settings into a versioned JSON-compatible dictionary."""
@@ -254,6 +257,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             'save_graph_options': self.save_graph_options,
             'icon_size': self.icon_size,
             'window_geometry_mode': self.window_geometry_mode,
+            'remember_ui_state': self.remember_ui_state,
         }
 
     @classmethod
@@ -347,6 +351,12 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
                 _validate_window_geometry_mode,
                 defaults.window_geometry_mode,
             ),
+            remember_ui_state=_coerce_field(
+                raw,
+                'remember_ui_state',
+                lambda v: _validate_bool('Remember UI state', v),
+                defaults.remember_ui_state,
+            ),
         )
 
 
@@ -374,6 +384,11 @@ def default_graph_options_path() -> Path:
 def default_window_state_path() -> Path:
     """Return platform-appropriate path for persisted window geometry state."""
     return default_config_dir() / 'window_state.json'
+
+
+def default_ui_state_path() -> Path:
+    """Return platform-appropriate path for persisted UI panel and sash state."""
+    return default_config_dir() / 'ui_state.json'
 
 
 def atomic_write_json(

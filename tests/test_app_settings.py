@@ -20,6 +20,7 @@ from tobes_ui.app_settings import (
     DEFAULT_ICON_SIZE,
     DEFAULT_LOG_LEVEL,
     DEFAULT_OPEN_FILE_TYPE,
+    DEFAULT_REMEMBER_UI_STATE,
     DEFAULT_SAVE_GRAPH_OPTIONS,
     DEFAULT_SKIP_SAVE_DIALOG,
     DEFAULT_WINDOW_GEOMETRY_MODE,
@@ -68,6 +69,7 @@ def test_app_settings_defaults_validation_and_template_checks():
     assert defaults.save_graph_options is DEFAULT_SAVE_GRAPH_OPTIONS is False
     assert defaults.icon_size == DEFAULT_ICON_SIZE == 'normal'
     assert defaults.window_geometry_mode == DEFAULT_WINDOW_GEOMETRY_MODE == 'off'
+    assert defaults.remember_ui_state is DEFAULT_REMEMBER_UI_STATE is False
     assert LOG_LEVELS == ('debug', 'info', 'warn', 'error', 'fatal')
     assert [m for m, _l in OPEN_FILE_TYPE_MODES] == [
         'last', 'json', 'csv', 'ohs', 'supported', 'all'
@@ -92,6 +94,7 @@ def test_app_settings_defaults_validation_and_template_checks():
         save_graph_options=True,
         icon_size='huge',
         window_geometry_mode='size_and_position',
+        remember_ui_state=True,
     )
     assert AppSettings.from_dict(custom.to_dict()) == custom
     assert custom.to_dict()['version'] == SCHEMA_VERSION
@@ -152,6 +155,10 @@ def test_app_settings_defaults_validation_and_template_checks():
         with pytest.raises(ValueError, match='Window geometry mode'):
             AppSettings(window_geometry_mode=bad_geom_mode)  # type: ignore[arg-type]
 
+    for bad_ui_state in ('yes', 1, None):
+        with pytest.raises(ValueError, match='Remember UI state'):
+            AppSettings(remember_ui_state=bad_ui_state)  # type: ignore[arg-type]
+
     assert log_level_enum('debug') is LogLevel.DEBUG
     assert log_level_enum('WARNING') is LogLevel.WARN
     assert log_level_enum('critical') is LogLevel.FATAL
@@ -178,6 +185,7 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         'save_graph_options': 'yes',  # invalid -> fallback
         'icon_size': 'gigantic',  # invalid -> fallback
         'window_geometry_mode': 'invalid',  # invalid -> fallback
+        'remember_ui_state': 'true',  # invalid -> fallback
     })
     assert parsed == AppSettings(
         history_size=DEFAULT_HISTORY_SIZE,
@@ -196,6 +204,7 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         save_graph_options=DEFAULT_SAVE_GRAPH_OPTIONS,
         icon_size=DEFAULT_ICON_SIZE,
         window_geometry_mode=DEFAULT_WINDOW_GEOMETRY_MODE,
+        remember_ui_state=DEFAULT_REMEMBER_UI_STATE,
     )
 
     assert AppSettings.from_dict({'log_level': ' WARNING '}).log_level == 'warn'
@@ -232,6 +241,7 @@ def test_app_settings_store_round_trip_corrupt_recovery_and_paths(tmp_path, monk
     # Platform path checks
     from tobes_ui.app_settings import (  # pylint: disable=import-outside-toplevel
         default_graph_options_path,
+        default_ui_state_path,
         default_window_state_path,
     )
 
@@ -245,6 +255,10 @@ def test_app_settings_store_round_trip_corrupt_recovery_and_paths(tmp_path, monk
     assert (
         default_window_state_path()
         == tmp_path / 'xdg' / 'tobes-ui' / 'window_state.json'
+    )
+    assert (
+        default_ui_state_path()
+        == tmp_path / 'xdg' / 'tobes-ui' / 'ui_state.json'
     )
 
     monkeypatch.setattr('tobes_ui.app_settings.sys.platform', 'win32')
