@@ -4,7 +4,7 @@ import tkinter as tk
 
 import pytest
 
-from tobes_ui.app_options_dialog import AppOptionsDialog
+from tobes_ui.app_options_dialog import AppOptionsDialog, AppOptionsResult
 from tobes_ui.app_settings import (
     AppSettings,
     AppSettingsStore,
@@ -21,7 +21,7 @@ from tests.gui_helpers import HeadlessRoot, make_headless_plot_gui
 from tests.test_graph_options import make_canvas, make_spectrum
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access
-# pylint: disable=too-few-public-methods,too-many-locals
+# pylint: disable=too-few-public-methods,too-many-locals,too-many-statements
 
 
 @pytest.fixture(name='tk_root')
@@ -35,7 +35,16 @@ def _tk_root_fixture():
     root.destroy()
 
 
-def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
+def _collect_button_texts(widget) -> list[str]:
+    texts = []
+    for child in widget.winfo_children():
+        if child.winfo_class() == 'TButton':
+            texts.append(str(child.cget('text')))
+        texts.extend(_collect_button_texts(child))
+    return texts
+
+
+def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_path):
     initial = AppSettings(
         history_size=75,
         file_template='{name}-{graph_type}',
@@ -53,6 +62,10 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
     dlg = AppOptionsDialog(tk_root, initial, settings_path=tmp_path / 'settings.json')
     try:
         assert dlg.title() == 'Application Options'
+        btn_texts = _collect_button_texts(dlg)
+        for label in ('Reset defaults', 'Cancel', 'Apply', 'Apply & Save'):
+            assert label in btn_texts
+        assert 'OK' not in btn_texts
         assert dlg._history_size_var.get() == '75'
         assert dlg._file_template_var.get() == '{name}-{graph_type}'
         assert dlg._export_dpi_var.get() == '200'
@@ -71,7 +84,7 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         dlg._sync_export_dim_state()
         assert all(str(w.cget('state')) == 'disabled' for w in dlg._export_dim_widgets)
 
-        # Invalid inputs populate inline error and block OK without destroying dialog
+        # Invalid inputs populate inline error and block both Apply and Apply & Save
         for attr, bad_val in (
             ('_history_size_var', '0'),
             ('_history_size_var', 'abc'),
@@ -88,7 +101,9 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
             getattr(dlg, attr).set(bad_val)
             assert dlg.validate() is False
             assert dlg._error_var.get() != ''
-            dlg._on_ok()
+            dlg._on_apply()
+            assert dlg.result is None
+            dlg._on_apply_save()
             assert dlg.result is None
 
         # Reset defaults clears errors and restores default values
@@ -98,7 +113,7 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         assert dlg.build_settings() == AppSettings()
         assert all(str(w.cget('state')) == 'disabled' for w in dlg._export_dim_widgets)
 
-        # Modify fields and confirm OK
+        # Modify fields and confirm Apply & Save
         dlg._history_size_var.set('30')
         dlg._file_template_var.set('{name}-{timestamp}')
         dlg._export_dpi_var.set('600')
@@ -110,18 +125,35 @@ def test_app_options_dialog_validation_reset_cancel_and_ok(tk_root, tmp_path):
         dlg._export_width_var.set('1280')
         dlg._export_height_var.set('720')
         dlg._log_level_var.set('DEBUG')
-        dlg._on_ok()
-        assert dlg.result == AppSettings(
-            history_size=30,
-            file_template='{name}-{timestamp}',
-            export_dpi=600,
-            auto_capture=False,
-            confirm_unsaved=False,
-            skip_save_dialog=True,
-            export_size_mode='fixed',
-            export_width=1280,
-            export_height=720,
-            log_level='debug',
+        dlg._on_apply_save()
+        assert dlg.result == AppOptionsResult(
+            settings=AppSettings(
+                history_size=30,
+                file_template='{name}-{timestamp}',
+                export_dpi=600,
+                auto_capture=False,
+                confirm_unsaved=False,
+                skip_save_dialog=True,
+                export_size_mode='fixed',
+                export_width=1280,
+                export_height=720,
+                log_level='debug',
+            ),
+            persist=True,
+        )
+    finally:
+        if dlg.winfo_exists():
+            dlg.destroy()
+
+
+def test_app_options_dialog_apply_sets_persist_false(tk_root):
+    dlg = AppOptionsDialog(tk_root, AppSettings(log_level='info'))
+    try:
+        dlg._history_size_var.set('12')
+        dlg._on_apply()
+        assert dlg.result == AppOptionsResult(
+            settings=AppSettings(history_size=12, log_level='info'),
+            persist=False,
         )
     finally:
         if dlg.winfo_exists():
@@ -172,10 +204,13 @@ def test_app_options_dialog_rainbow_section_validation_and_browse(
         )
         dlg._on_browse_rainbow_image()
         assert dlg._rainbow_image_var.get() == str(good_nx1)
-        dlg._on_ok()
-        assert dlg.result == AppSettings(
-            rainbow_mode='custom',
-            rainbow_image_path=str(good_nx1),
+        dlg._on_apply_save()
+        assert dlg.result == AppOptionsResult(
+            settings=AppSettings(
+                rainbow_mode='custom',
+                rainbow_image_path=str(good_nx1),
+            ),
+            persist=True,
         )
     finally:
         if dlg.winfo_exists():
@@ -247,7 +282,29 @@ def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, 
     assert gui._state.history_size == 5
     assert not store.path.exists()
 
-    # 2. Confirm smaller history_size + new template/DPI/auto_capture/skip/export_size via dialog
+    # 2. Apply (persist=False) updates in-memory state/IO/toolbar WITHOUT writing disk
+    statuses = []
+    monkeypatch.setattr(gui, '_update_status', statuses.append)
+    applied_only = AppSettings(
+        history_size=4,
+        file_template='{name}-session',
+        export_dpi=250,
+        auto_capture=False,
+    )
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.show_app_options_dialog',
+        lambda *_a, **_kw: AppOptionsResult(applied_only, persist=False),
+    )
+    gui._action_app_options()
+    assert gui._state.history_size == 4
+    assert gui._settings.file_template == '{name}-session'
+    assert gui._io.file_template == '{name}-session'
+    assert gui._io.dpi == 250
+    assert gui._state.auto_capture is False
+    assert not store.path.exists()
+    assert 'applied (not saved)' in statuses[-1]
+
+    # 3. Confirm Apply & Save (persist=True) updates state/IO and writes settings.json
     updated = AppSettings(
         history_size=2,
         file_template='{name}-{graph_type}',
@@ -258,7 +315,10 @@ def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, 
         export_width=1440,
         export_height=900,
     )
-    monkeypatch.setattr('tobes_ui.new_plot.show_app_options_dialog', lambda *_a, **_kw: updated)
+    monkeypatch.setattr(
+        'tobes_ui.new_plot.show_app_options_dialog',
+        lambda *_a, **_kw: AppOptionsResult(updated, persist=True),
+    )
     gui._action_app_options()
 
     assert gui._state.history_size == 2
@@ -275,6 +335,7 @@ def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, 
     assert gui._state.auto_capture is False
     assert auto_btn.states[-1] is False and snap_btn.disabled is False
     assert store.load() == updated
+    assert statuses[-1] == 'Application options saved.'
 
     # Toggling auto-capture updates _current_app_settings() without field drift
     gui.action_auto_capture_into_history(True)
@@ -395,10 +456,23 @@ def test_plot_gui_log_level_persists_overrides_and_applies_live(monkeypatch, tmp
         try:
             assert LOGGER.level == LogLevel.INFO.value
 
-            # 2. Confirming new log level via dialog updates LOGGER live and persists
+            # 2. Apply (persist=False) updates LOGGER live without altering disk
             monkeypatch.setattr(
                 'tobes_ui.new_plot.show_app_options_dialog',
-                lambda *_a, **_kw: AppSettings(log_level='error'),
+                lambda *_a, **_kw: AppOptionsResult(
+                    AppSettings(log_level='debug'), persist=False
+                ),
+            )
+            gui._action_app_options()
+            assert LOGGER.level == LogLevel.DEBUG.value
+            assert store.load().log_level == 'info'
+
+            # 3. Apply & Save (persist=True) updates LOGGER live and persists
+            monkeypatch.setattr(
+                'tobes_ui.new_plot.show_app_options_dialog',
+                lambda *_a, **_kw: AppOptionsResult(
+                    AppSettings(log_level='error'), persist=True
+                ),
             )
             gui._action_app_options()
             assert LOGGER.level == LogLevel.ERROR.value

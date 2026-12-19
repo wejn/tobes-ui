@@ -317,16 +317,18 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 self._update_status(f'Failed to save application options: {exc}')
             else:
                 self._update_status('Application options saved.')
+        else:
+            self._update_status('Application options applied (not saved).')
 
     def _action_app_options(self):
         """Open the Application Options dialog and apply/persist confirmed changes."""
-        updated = show_app_options_dialog(
+        outcome = show_app_options_dialog(
             self._root,
             self._current_app_settings(),
             settings_path=self._settings_store.path,
         )
-        if updated is not None:
-            self.apply_app_settings(updated)
+        if outcome is not None:
+            self.apply_app_settings(outcome.settings, persist=outcome.persist)
 
     def _apply_state_change(self, delta: StateChange, descriptor: str = 'state change'):
         """Apply a PlotState delta to HistoryTreeview, controls, labels, and graph."""

@@ -1,5 +1,6 @@
 """Modal Tkinter dialog for editing persisted Application Options."""
 
+from dataclasses import dataclass
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, ttk
@@ -26,6 +27,14 @@ _MODE_TO_LABEL = dict(RAINBOW_MODES)
 _LABEL_TO_MODE = {label: mode for mode, label in RAINBOW_MODES}
 
 
+@dataclass(frozen=True)
+class AppOptionsResult:
+    """Outcome of confirming :class:`AppOptionsDialog`."""
+
+    settings: AppSettings
+    persist: bool
+
+
 class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-many-instance-attributes
     """Popup form for viewing and editing :class:`AppSettings`."""
 
@@ -41,7 +50,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self.resizable(False, False)
 
         self._parent = parent
-        self.result: AppSettings | None = None
+        self.result: AppOptionsResult | None = None
         self._validated: AppSettings | None = None
 
         self._history_size_var = tk.StringVar(value=str(settings.history_size))
@@ -69,7 +78,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
 
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
         self.bind('<Escape>', self._on_cancel)
-        self.bind('<Return>', self._on_ok)
+        self.bind('<Return>', self._on_apply_save)
 
     def _build_general_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
         section = ttk.LabelFrame(parent, text="General & History", padding=8)
@@ -326,10 +335,20 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         ttk.Button(
             btn_frame, text="Reset defaults", command=self._on_reset_defaults
         ).pack(side='left')
-        ttk.Button(btn_frame, text="OK", command=self._on_ok).pack(
-            side='right', padx=(6, 0)
+        apply_save_btn = ttk.Button(
+            btn_frame, text="Apply & Save", command=self._on_apply_save
         )
-        ttk.Button(btn_frame, text="Cancel", command=self._on_cancel).pack(side='right')
+        ToolTip(apply_save_btn, "Apply options and save them to disk")
+        apply_save_btn.pack(side='right', padx=(6, 0))
+        apply_btn = ttk.Button(btn_frame, text="Apply", command=self._on_apply)
+        ToolTip(
+            apply_btn,
+            "Apply options for the current session only (do not write to disk)",
+        )
+        apply_btn.pack(side='right', padx=(6, 0))
+        cancel_btn = ttk.Button(btn_frame, text="Cancel", command=self._on_cancel)
+        ToolTip(cancel_btn, "Discard changes and close")
+        cancel_btn.pack(side='right')
 
     @staticmethod
     def _parse_int(raw: str, label: str) -> int:
@@ -371,11 +390,17 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._error_var.set('')
         return True
 
-    def _on_ok(self, _event=None) -> None:
+    def _confirm(self, *, persist: bool) -> None:
         if not self.validate():
             return
-        self.result = self._validated
+        self.result = AppOptionsResult(settings=self._validated, persist=persist)
         self.destroy()
+
+    def _on_apply(self, _event=None) -> None:
+        self._confirm(persist=False)
+
+    def _on_apply_save(self, _event=None) -> None:
+        self._confirm(persist=True)
 
     def _on_cancel(self, _event=None) -> None:
         self.result = None
@@ -399,7 +424,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._sync_rainbow_state()
         self._error_var.set('')
 
-    def show_modal(self) -> AppSettings | None:
+    def show_modal(self) -> AppOptionsResult | None:
         """Display the dialog modally, block until closed, and return result."""
         if self._parent is not None and self._parent.winfo_viewable():
             self.transient(self._parent)
@@ -415,7 +440,7 @@ def show_app_options_dialog(
     settings: AppSettings,
     *,
     settings_path: Path | None = None,
-) -> AppSettings | None:
-    """Open :class:`AppOptionsDialog` modally and return confirmed settings or ``None``."""
+) -> AppOptionsResult | None:
+    """Open :class:`AppOptionsDialog` modally and return confirmed result or ``None``."""
     dialog = AppOptionsDialog(parent, settings, settings_path=settings_path)
     return dialog.show_modal()
