@@ -896,3 +896,53 @@ def test_history_toolbar_wraps_groups_without_clipping():
         assert len({int(grp.place_info()['y']) for grp in groups}) == 1
     finally:
         gui.close()
+
+
+def test_plot_gui_switches_icon_size_live_without_clipping_history():
+    from tobes_ui.app_settings import AppSettings  # pylint: disable=import-outside-toplevel
+    from tobes_ui.ui_elements import (  # pylint: disable=import-outside-toplevel
+        icon_pixel_size,
+        set_icon_size,
+    )
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.overrideredirect(True)
+
+    gui = PlotGUI(
+        root, None, refresh_type=RefreshType.DISABLED, graph_options_store=GraphOptionsStore()
+    )
+    try:
+        root.geometry(_scaled_geometry(root, 1024, 680))
+        gui.action_show_history_panel(True)
+        root.update()
+
+        t_btn = gui._view.toolbar.buttons['plot_save_button']
+        h_btn = gui._view.history.buttons['add_spectra_button']
+        buttons_frame = gui._view.history.buttons_frame
+        groups = gui._view.history.button_groups
+
+        for preset in ('huge', 'small', 'normal'):
+            gui.apply_app_settings(AppSettings(icon_size=preset), persist=False)
+            root.update()
+            root.update_idletasks()
+            root.update()
+
+            expected = icon_pixel_size(root, size=preset)
+            assert (t_btn._image_holder.width(), t_btn._image_holder.height()) == (
+                expected,
+                expected,
+            )
+            assert (h_btn._image_holder.width(), h_btn._image_holder.height()) == (
+                expected,
+                expected,
+            )
+            bf_w = buttons_frame.winfo_width()
+            for grp in groups:
+                assert grp.winfo_x() >= 0
+                assert grp.winfo_x() + grp.winfo_width() <= bf_w
+    finally:
+        set_icon_size('normal')
+        gui.close()

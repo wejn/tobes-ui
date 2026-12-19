@@ -1031,7 +1031,11 @@ def test_packaged_icons_are_96x96_rgba():
 
 
 def test_icon_pixel_size_scales_with_dpi_and_falls_back_cleanly(monkeypatch):
-    from tobes_ui.ui_elements import icon_pixel_size  # pylint: disable=import-outside-toplevel
+    from tobes_ui.ui_elements import (  # pylint: disable=import-outside-toplevel
+        get_icon_size,
+        icon_pixel_size,
+        set_icon_size,
+    )
 
     class _FakeWidget:
         def __init__(self, dpi):
@@ -1049,6 +1053,25 @@ def test_icon_pixel_size_scales_with_dpi_and_falls_back_cleanly(monkeypatch):
     assert icon_pixel_size(_FakeWidget(192.0)) == 48
     assert icon_pixel_size(_FakeWidget(288.0)) == 72
     assert icon_pixel_size(_FakeWidget(tk.TclError('bad'))) == 24
+
+    prev = get_icon_size()
+    try:
+        with pytest.raises(ValueError, match='Icon size'):
+            set_icon_size('jumbo')
+        assert set_icon_size('small') == 'small'
+        assert get_icon_size() == 'small'
+        assert icon_pixel_size(_FakeWidget(96.0)) == 16
+        assert icon_pixel_size(_FakeWidget(138.0)) == 23
+        assert icon_pixel_size(_FakeWidget(192.0)) == 32
+
+        assert set_icon_size('huge') == 'huge'
+        assert icon_pixel_size(_FakeWidget(96.0)) == 32
+        assert icon_pixel_size(_FakeWidget(138.0)) == 46
+        assert icon_pixel_size(_FakeWidget(192.0)) == 64
+
+        assert icon_pixel_size(_FakeWidget(96.0), size='normal') == 24
+    finally:
+        set_icon_size(prev)
 
     monkeypatch.setattr(tk, '_default_root', None)
     assert icon_pixel_size() == 24

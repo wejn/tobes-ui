@@ -18,11 +18,34 @@ from tobes_ui.logger import LOGGER
 from tobes_ui.tooltip import ToolTip
 from tobes_ui.types import GraphType
 
-BASE_ICON_SIZE = 24
+ICON_BASE_SIZES: dict[str, int] = {
+    'small': 16,
+    'normal': 24,
+    'huge': 32,
+}
+BASE_ICON_SIZE = ICON_BASE_SIZES['normal']
+_ICON_STATE = {'size': 'normal'}
 
 
-def icon_pixel_size(widget: Any = None) -> int:
+def get_icon_size() -> str:
+    """Return the active icon size preset name."""
+    return _ICON_STATE['size']
+
+
+def set_icon_size(size: str) -> str:
+    """Set the active icon size preset (``'small'``, ``'normal'``, or ``'huge'``)."""
+    if size not in ICON_BASE_SIZES:
+        raise ValueError(
+            f'Icon size must be one of {tuple(ICON_BASE_SIZES)}, got {size!r}'
+        )
+    _ICON_STATE['size'] = size
+    return size
+
+
+def icon_pixel_size(widget: Any = None, *, size: str | None = None) -> int:
     """Return target icon pixel dimension scaled for the display DPI (96 DPI baseline)."""
+    preset = _ICON_STATE['size'] if size is None else size
+    base = ICON_BASE_SIZES.get(preset, BASE_ICON_SIZE)
     target = widget if widget is not None else getattr(tk, '_default_root', None)
     if target is not None and hasattr(target, 'winfo_fpixels'):
         try:
@@ -32,7 +55,7 @@ def icon_pixel_size(widget: Any = None) -> int:
     else:
         dpi = 96.0
     scale = max(1.0, dpi / 96.0)
-    return max(BASE_ICON_SIZE, int(round(BASE_ICON_SIZE * scale)))
+    return max(base, int(round(base * scale)))
 
 
 @lru_cache(maxsize=128)

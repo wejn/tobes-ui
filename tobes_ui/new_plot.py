@@ -40,7 +40,7 @@ from tobes_ui.plot_view import (
 from tobes_ui.spectrometer import Spectrometer
 from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.types import GraphType, RefreshType
-from tobes_ui.ui_elements import ActionSpec, GraphTypeDropdown
+from tobes_ui.ui_elements import ActionSpec, GraphTypeDropdown, set_icon_size
 
 _UNSET = object()
 
@@ -118,6 +118,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._pending_motion_event = None
         self._motion_after_id = None
 
+        set_icon_size(self._settings.icon_size)
         self._view = PlotView(root, initial_title=self.APP_TITLE) if view is None else view
         if view is None:
             self._view.build(self._make_view_config())
@@ -317,10 +318,14 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             delta = self._state.set_history_size(settings.history_size)
             self._apply_state_change(delta, 'history size')
 
+        icon_size_changed = settings.icon_size != self._settings.icon_size
         self._settings = settings
         set_level(log_level_enum(settings.log_level))
+        set_icon_size(settings.icon_size)
         self._sync_io_from_settings()
         self.action_auto_capture_into_history(settings.auto_capture)
+        if icon_size_changed:
+            self._view.reload_icons()
 
         if self._graph is not None and self._graph.apply_app_settings(settings):
             self._graph.redraw()

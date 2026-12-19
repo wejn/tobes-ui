@@ -45,6 +45,14 @@ OPEN_FILE_TYPE_MODES: tuple[tuple[str, str], ...] = (
 DEFAULT_OPEN_FILE_TYPE = 'last'
 VALID_OPEN_FILE_TYPES = frozenset(mode for mode, _label in OPEN_FILE_TYPE_MODES)
 
+ICON_SIZES: tuple[tuple[str, str], ...] = (
+    ('small', 'Small'),
+    ('normal', 'Normal'),
+    ('huge', 'Huge'),
+)
+DEFAULT_ICON_SIZE = 'normal'
+VALID_ICON_SIZES = frozenset(size for size, _label in ICON_SIZES)
+
 DEFAULT_AUTO_CAPTURE = True
 DEFAULT_CONFIRM_UNSAVED = True
 DEFAULT_SKIP_SAVE_DIALOG = False
@@ -147,6 +155,14 @@ def _validate_open_file_type(value: Any) -> str:
     return value
 
 
+def _validate_icon_size(value: Any) -> str:
+    if not isinstance(value, str) or value not in VALID_ICON_SIZES:
+        raise ValueError(
+            f'Icon size must be one of {tuple(mode for mode, _label in ICON_SIZES)}, got {value!r}'
+        )
+    return value
+
+
 def log_level_enum(level: str | LogLevel) -> LogLevel:
     """Resolve ``level`` (string name or :class:`LogLevel`) to a :class:`LogLevel` enum."""
     if isinstance(level, LogLevel):
@@ -172,6 +188,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
     log_level: str = DEFAULT_LOG_LEVEL
     open_file_type: str = DEFAULT_OPEN_FILE_TYPE
     save_graph_options: bool = DEFAULT_SAVE_GRAPH_OPTIONS
+    icon_size: str = DEFAULT_ICON_SIZE
 
     def __post_init__(self) -> None:
         _validate_int_range(
@@ -196,6 +213,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
         _validate_log_level(self.log_level)
         _validate_open_file_type(self.open_file_type)
         _validate_bool('Save graph options', self.save_graph_options)
+        _validate_icon_size(self.icon_size)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize settings into a versioned JSON-compatible dictionary."""
@@ -215,6 +233,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             'log_level': self.log_level,
             'open_file_type': self.open_file_type,
             'save_graph_options': self.save_graph_options,
+            'icon_size': self.icon_size,
         }
 
     @classmethod
@@ -298,6 +317,9 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
                 'save_graph_options',
                 lambda v: _validate_bool('Save graph options', v),
                 defaults.save_graph_options,
+            ),
+            icon_size=_coerce_field(
+                raw, 'icon_size', _validate_icon_size, defaults.icon_size
             ),
         )
 

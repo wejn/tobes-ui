@@ -8,6 +8,7 @@ from tkinter import filedialog, ttk
 from tobes_ui.app_settings import (
     AppSettings,
     DEFAULT_OPEN_FILE_TYPE,
+    ICON_SIZES,
     LOG_LEVELS,
     MAX_EXPORT_DIM,
     MAX_EXPORT_DPI,
@@ -62,6 +63,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._confirm_unsaved_var = tk.BooleanVar(value=settings.confirm_unsaved)
         self._log_level_var = tk.StringVar(value=settings.log_level.upper())
         self._save_graph_options_var = tk.BooleanVar(value=settings.save_graph_options)
+        self._icon_size_var = tk.StringVar(value=settings.icon_size)
         self._open_file_type_label_var = tk.StringVar(
             value=_OPEN_TYPE_TO_LABEL.get(
                 settings.open_file_type, _OPEN_TYPE_TO_LABEL[DEFAULT_OPEN_FILE_TYPE]
@@ -163,6 +165,26 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             "When disabled, any existing graph_options.json file is removed.",
         )
         save_graph_cbox.grid(row=4, column=1, sticky='w', pady=3)
+
+        ttk.Label(section, text="Icon size:").grid(
+            row=5, column=0, sticky='w', padx=(0, 8), pady=3
+        )
+        icon_size_box = ttk.Frame(section)
+        icon_size_box.grid(row=5, column=1, sticky='w', pady=3)
+        for col, (value, label) in enumerate(ICON_SIZES):
+            radio = ttk.Radiobutton(
+                icon_size_box,
+                text=label,
+                variable=self._icon_size_var,
+                value=value,
+            )
+            ToolTip(radio, "Toolbar and history icon size (takes effect immediately)")
+            radio.grid(
+                row=0,
+                column=col,
+                sticky='w',
+                padx=(0, 10) if col < len(ICON_SIZES) - 1 else 0,
+            )
         return section
 
     def _build_saving_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
@@ -425,6 +447,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             log_level=self._log_level_var.get().strip().lower(),
             open_file_type=self._selected_open_file_type(),
             save_graph_options=bool(self._save_graph_options_var.get()),
+            icon_size=self._icon_size_var.get(),
         )
 
     def validate(self) -> bool:
@@ -461,6 +484,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._confirm_unsaved_var.set(defaults.confirm_unsaved)
         self._log_level_var.set(defaults.log_level.upper())
         self._save_graph_options_var.set(defaults.save_graph_options)
+        self._icon_size_var.set(defaults.icon_size)
         self._open_file_type_label_var.set(_OPEN_TYPE_TO_LABEL[defaults.open_file_type])
         self._file_template_var.set(defaults.file_template)
         self._skip_save_dialog_var.set(defaults.skip_save_dialog)

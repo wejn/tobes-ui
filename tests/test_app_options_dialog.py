@@ -60,6 +60,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         log_level='info',
         open_file_type='ohs',
         save_graph_options=True,
+        icon_size='huge',
     )
     dlg = AppOptionsDialog(tk_root, initial, settings_path=tmp_path / 'settings.json')
     try:
@@ -81,6 +82,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         assert dlg._log_level_var.get() == 'INFO'
         assert dlg._selected_open_file_type() == 'ohs'
         assert dlg._save_graph_options_var.get() is True
+        assert dlg._icon_size_var.get() == 'huge'
         assert all(str(w.cget('state')) == 'normal' for w in dlg._export_dim_widgets)
 
         # Switching to 'current' disables dimension spinboxes
@@ -116,6 +118,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         assert dlg._log_level_var.get() == 'WARN'
         assert dlg._selected_open_file_type() == 'last'
         assert dlg._save_graph_options_var.get() is False
+        assert dlg._icon_size_var.get() == 'normal'
         assert dlg.build_settings() == AppSettings()
         assert all(str(w.cget('state')) == 'disabled' for w in dlg._export_dim_widgets)
 
@@ -133,6 +136,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         dlg._log_level_var.set('DEBUG')
         dlg._open_file_type_label_var.set('CSV files (*.csv)')
         dlg._save_graph_options_var.set(True)
+        dlg._icon_size_var.set('small')
         dlg._on_apply_save()
         assert dlg.result == AppOptionsResult(
             settings=AppSettings(
@@ -148,6 +152,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
                 log_level='debug',
                 open_file_type='csv',
                 save_graph_options=True,
+                icon_size='small',
             ),
             persist=True,
         )
@@ -325,7 +330,9 @@ def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, 
         export_width=1440,
         export_height=900,
         open_file_type='csv',
+        icon_size='huge',
     )
+    assert gui._view.reload_icons_calls == 0
     monkeypatch.setattr(
         'tobes_ui.new_plot.show_app_options_dialog',
         lambda *_a, **_kw: AppOptionsResult(updated, persist=True),
@@ -344,10 +351,15 @@ def test_plot_gui_app_options_updates_history_size_io_and_persists(monkeypatch, 
     assert gui._io.export_width == 1440
     assert gui._io.export_height == 900
     assert gui._io.open_file_type == 'csv'
+    assert gui._view.reload_icons_calls == 1
     assert gui._state.auto_capture is False
     assert auto_btn.states[-1] is False and snap_btn.disabled is False
     assert store.load() == updated
     assert statuses[-1] == 'Application options saved.'
+
+    # Unchanged icon_size must not trigger redundant icon reload
+    gui.apply_app_settings(updated, persist=False)
+    assert gui._view.reload_icons_calls == 1
 
     # Toggling auto-capture updates _current_app_settings() without field drift
     gui.action_auto_capture_into_history(True)
