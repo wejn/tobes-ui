@@ -107,6 +107,14 @@ def _flush_tk(root) -> None:
     root.update()
 
 
+def _dpi_scale(root) -> float:
+    from tkinter import font as tkfont  # pylint: disable=import-outside-toplevel
+
+    dpi_scale = root.winfo_fpixels('1i') / 96.0
+    font_scale = tkfont.nametofont('TkDefaultFont').metrics('linespace') / 17.0
+    return max(1.0, dpi_scale, font_scale)
+
+
 def test_plot_gui_remembers_open_panels_toggle_buttons_and_history_sash(tmp_path):
     import tkinter as tk  # pylint: disable=import-outside-toplevel
     import pytest  # pylint: disable=import-outside-toplevel
@@ -178,34 +186,38 @@ def test_plot_gui_closed_history_sash_capture_preservation_and_disable_removal(t
         'a': _long_named_spectrum('Very Long Spectrum Name For Sash Width Verification Alpha'),
     }
 
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    scale = _dpi_scale(root)
+    seeded_sash = int(round(340 * scale))
+    wide_geo = f'{int(round(1200 * scale))}x{int(round(700 * scale))}+0+0'
+
     # Pre-seed history closed, capture open, specific sash
     UiStateStore(ui_path).save(
         UiState(
             history_open=False,
             capture_options_open=True,
             graph_options_open=False,
-            history_sash=340,
+            history_sash=seeded_sash,
         )
     )
 
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f'Tk display unavailable: {exc}')
     root.overrideredirect(True)
-    root.geometry('1200x700+0+0')
+    root.geometry(wide_geo)
     gui = _make_live_gui(root, s_store, UiStateStore(ui_path), initial_data=long_data)
     try:
         _flush_tk(root)
         # History starts closed; capture stays closed without spectrometer
         assert gui._view.history_panel_visible() is False
         assert gui._view.capture_options_panel_visible() is False
-        assert gui._view.get_history_sash() == 340
+        assert gui._view.get_history_sash() == seeded_sash
 
         # Opening History now uses the pre-seeded sash
         gui.action_show_history_panel(True)
         _flush_tk(root)
-        assert abs(gui._view.get_history_sash() - 340) <= 4
+        assert abs(gui._view.get_history_sash() - seeded_sash) <= 4
 
         # Apply (persist=False) disabling remember_ui_state keeps ui_state.json intact
         gui.apply_app_settings(AppSettings(remember_ui_state=False), persist=False)
@@ -249,30 +261,36 @@ def test_plot_gui_restores_and_preserves_history_sash_when_empty(tmp_path):
     s_store = AppSettingsStore(tmp_path / 'settings.json')
     s_store.save(AppSettings(remember_ui_state=True))
     ui_path = tmp_path / 'ui_state.json'
-    UiStateStore(ui_path).save(UiState(history_open=True, history_sash=360))
 
     # 1. Empty history & no spectrometer restores saved sash and preserves it on close
     try:
         root1 = tk.Tk()
     except tk.TclError as exc:
         pytest.skip(f'Tk display unavailable: {exc}')
+    scale = _dpi_scale(root1)
+    saved_sash = int(round(400 * scale))
+    wide_geo = f'{int(round(1200 * scale))}x{int(round(700 * scale))}+0+0'
+    narrow_w = int(round((saved_sash - 60 * scale) * 2))
+    narrow_geo = f'{narrow_w}x{int(round(500 * scale))}+0+0'
+    UiStateStore(ui_path).save(UiState(history_open=True, history_sash=saved_sash))
+
     root1.overrideredirect(True)
-    root1.geometry('1200x700+0+0')
+    root1.geometry(wide_geo)
     gui1 = _make_live_gui(root1, s_store, UiStateStore(ui_path), initial_data={})
     try:
         _flush_tk(root1)
         assert gui1._view.history_panel_visible() is True
-        assert abs(gui1._view.get_history_sash() - 360) <= 4
-        assert abs(gui1._view.history.frame.winfo_width() - 359) <= 6
+        assert abs(gui1._view.get_history_sash() - saved_sash) <= 4
+        assert abs(gui1._view.history.frame.winfo_width() - (saved_sash - 1)) <= 6
     finally:
         gui1.close()
-    assert abs(UiStateStore(ui_path).load().history_sash - 360) <= 4
+    assert abs(UiStateStore(ui_path).load().history_sash - saved_sash) <= 4
 
     # 2. Narrow window clamps visually while preserving saved sash until resized wider
-    UiStateStore(ui_path).save(UiState(history_open=True, history_sash=360))
+    UiStateStore(ui_path).save(UiState(history_open=True, history_sash=saved_sash))
     root2 = tk.Tk()
     root2.overrideredirect(True)
-    root2.geometry('520x500+0+0')
+    root2.geometry(narrow_geo)
     gui2 = _make_live_gui(root2, s_store, UiStateStore(ui_path), initial_data={})
     try:
         _flush_tk(root2)
@@ -280,29 +298,35 @@ def test_plot_gui_restores_and_preserves_history_sash_when_empty(tmp_path):
         assert gui2._view.history.frame.winfo_width() <= main_frame.winfo_width() // 2
     finally:
         gui2.close()
-    assert UiStateStore(ui_path).load().history_sash == 360
+    assert UiStateStore(ui_path).load().history_sash == saved_sash
 
     root3 = tk.Tk()
     root3.overrideredirect(True)
-    root3.geometry('520x500+0+0')
+    root3.geometry(narrow_geo)
     gui3 = _make_live_gui(root3, s_store, UiStateStore(ui_path), initial_data={})
     try:
         _flush_tk(root3)
         main_frame = gui3._view.plot_area.main_frame
         assert gui3._view.history.frame.winfo_width() <= main_frame.winfo_width() // 2
 
-        root3.geometry('1200x700+0+0')
+        root3.geometry(wide_geo)
         _flush_tk(root3)
-        assert abs(gui3._view.get_history_sash() - 360) <= 4
-        assert abs(gui3._view.history.frame.winfo_width() - 359) <= 6
+        assert abs(gui3._view.get_history_sash() - saved_sash) <= 4
+        assert abs(gui3._view.history.frame.winfo_width() - (saved_sash - 1)) <= 6
 
         # 3. Manual drag narrower updates both live sash and persisted ui_state.json
+        req_w = gui3._view.history.frame.winfo_reqwidth()
+        drag_target = min(
+            saved_sash - 40,
+            max(req_w + 30, int(round(260 * scale))),
+        )
+        assert req_w + 10 < drag_target < saved_sash - 10
         sx, _sy = main_frame.sash_coord(0)
         main_frame.event_generate('<ButtonPress-1>', x=sx + 1, y=40)
-        main_frame.event_generate('<B1-Motion>', x=260, y=40)
-        main_frame.event_generate('<ButtonRelease-1>', x=260, y=40)
+        main_frame.event_generate('<B1-Motion>', x=drag_target, y=40)
+        main_frame.event_generate('<ButtonRelease-1>', x=drag_target, y=40)
         _flush_tk(root3)
-        assert abs(gui3._view.get_history_sash() - 260) <= 4
+        assert abs(gui3._view.get_history_sash() - drag_target) <= 4
     finally:
         gui3.close()
-    assert abs(UiStateStore(ui_path).load().history_sash - 260) <= 4
+    assert abs(UiStateStore(ui_path).load().history_sash - drag_target) <= 4

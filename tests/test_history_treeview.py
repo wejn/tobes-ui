@@ -308,9 +308,10 @@ def test_history_treeview_flag_columns_scale_at_200_percent_dpi_and_refresh(tk_r
             glyph_max = max(
                 f.measure(s) for f in fonts for s in (cfg.text, *cfg.sample_values)
             )
+            expected_w = max(32, glyph_max + 24)
             assert int(col_info['width']) == int(col_info['minwidth'])
-            assert int(col_info['width']) >= int(base_widths[col_key] * 1.75)
-            assert int(col_info['width']) >= glyph_max + 24
+            assert int(col_info['width']) == expected_w
+            assert int(col_info['width']) >= base_widths[col_key] + 12
             assert int(fresh_info['width']) == int(col_info['width'])
 
         assert int(tv.column('name')['minwidth']) >= 120
