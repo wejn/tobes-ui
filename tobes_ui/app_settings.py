@@ -53,6 +53,16 @@ ICON_SIZES: tuple[tuple[str, str], ...] = (
 DEFAULT_ICON_SIZE = 'normal'
 VALID_ICON_SIZES = frozenset(size for size, _label in ICON_SIZES)
 
+WINDOW_GEOMETRY_MODES: tuple[tuple[str, str], ...] = (
+    ('off', 'Default'),
+    ('size', 'Remember size'),
+    ('size_and_position', 'Remember size & position'),
+)
+DEFAULT_WINDOW_GEOMETRY_MODE = 'off'
+VALID_WINDOW_GEOMETRY_MODES = frozenset(
+    mode for mode, _label in WINDOW_GEOMETRY_MODES
+)
+
 DEFAULT_AUTO_CAPTURE = True
 DEFAULT_CONFIRM_UNSAVED = True
 DEFAULT_SKIP_SAVE_DIALOG = False
@@ -163,6 +173,13 @@ def _validate_icon_size(value: Any) -> str:
     return value
 
 
+def _validate_window_geometry_mode(value: Any) -> str:
+    if not isinstance(value, str) or value not in VALID_WINDOW_GEOMETRY_MODES:
+        valid = tuple(mode for mode, _label in WINDOW_GEOMETRY_MODES)
+        raise ValueError(f'Window geometry mode must be one of {valid}, got {value!r}')
+    return value
+
+
 def log_level_enum(level: str | LogLevel) -> LogLevel:
     """Resolve ``level`` (string name or :class:`LogLevel`) to a :class:`LogLevel` enum."""
     if isinstance(level, LogLevel):
@@ -189,6 +206,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
     open_file_type: str = DEFAULT_OPEN_FILE_TYPE
     save_graph_options: bool = DEFAULT_SAVE_GRAPH_OPTIONS
     icon_size: str = DEFAULT_ICON_SIZE
+    window_geometry_mode: str = DEFAULT_WINDOW_GEOMETRY_MODE
 
     def __post_init__(self) -> None:
         _validate_int_range(
@@ -214,6 +232,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
         _validate_open_file_type(self.open_file_type)
         _validate_bool('Save graph options', self.save_graph_options)
         _validate_icon_size(self.icon_size)
+        _validate_window_geometry_mode(self.window_geometry_mode)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize settings into a versioned JSON-compatible dictionary."""
@@ -234,6 +253,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             'open_file_type': self.open_file_type,
             'save_graph_options': self.save_graph_options,
             'icon_size': self.icon_size,
+            'window_geometry_mode': self.window_geometry_mode,
         }
 
     @classmethod
@@ -321,6 +341,12 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             icon_size=_coerce_field(
                 raw, 'icon_size', _validate_icon_size, defaults.icon_size
             ),
+            window_geometry_mode=_coerce_field(
+                raw,
+                'window_geometry_mode',
+                _validate_window_geometry_mode,
+                defaults.window_geometry_mode,
+            ),
         )
 
 
@@ -343,6 +369,11 @@ def default_settings_path() -> Path:
 def default_graph_options_path() -> Path:
     """Return platform-appropriate path for persisted per-graph display/axis options."""
     return default_config_dir() / 'graph_options.json'
+
+
+def default_window_state_path() -> Path:
+    """Return platform-appropriate path for persisted window geometry state."""
+    return default_config_dir() / 'window_state.json'
 
 
 def atomic_write_json(

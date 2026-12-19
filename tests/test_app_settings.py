@@ -22,6 +22,7 @@ from tobes_ui.app_settings import (
     DEFAULT_OPEN_FILE_TYPE,
     DEFAULT_SAVE_GRAPH_OPTIONS,
     DEFAULT_SKIP_SAVE_DIALOG,
+    DEFAULT_WINDOW_GEOMETRY_MODE,
     ICON_SIZES,
     LOG_LEVELS,
     MAX_EXPORT_DIM,
@@ -32,6 +33,7 @@ from tobes_ui.app_settings import (
     MIN_HISTORY_SIZE,
     OPEN_FILE_TYPE_MODES,
     SCHEMA_VERSION,
+    WINDOW_GEOMETRY_MODES,
     default_settings_path,
     log_level_enum,
     validate_file_template,
@@ -65,11 +67,13 @@ def test_app_settings_defaults_validation_and_template_checks():
     assert defaults.open_file_type == DEFAULT_OPEN_FILE_TYPE
     assert defaults.save_graph_options is DEFAULT_SAVE_GRAPH_OPTIONS is False
     assert defaults.icon_size == DEFAULT_ICON_SIZE == 'normal'
+    assert defaults.window_geometry_mode == DEFAULT_WINDOW_GEOMETRY_MODE == 'off'
     assert LOG_LEVELS == ('debug', 'info', 'warn', 'error', 'fatal')
     assert [m for m, _l in OPEN_FILE_TYPE_MODES] == [
         'last', 'json', 'csv', 'ohs', 'supported', 'all'
     ]
     assert [m for m, _l in ICON_SIZES] == ['small', 'normal', 'huge']
+    assert [m for m, _l in WINDOW_GEOMETRY_MODES] == ['off', 'size', 'size_and_position']
 
     custom = AppSettings(
         history_size=120,
@@ -87,6 +91,7 @@ def test_app_settings_defaults_validation_and_template_checks():
         open_file_type='csv',
         save_graph_options=True,
         icon_size='huge',
+        window_geometry_mode='size_and_position',
     )
     assert AppSettings.from_dict(custom.to_dict()) == custom
     assert custom.to_dict()['version'] == SCHEMA_VERSION
@@ -143,6 +148,10 @@ def test_app_settings_defaults_validation_and_template_checks():
         with pytest.raises(ValueError, match='Open file type'):
             AppSettings(open_file_type=bad_open_type)  # type: ignore[arg-type]
 
+    for bad_geom_mode in ('always', 'SIZE', 123):
+        with pytest.raises(ValueError, match='Window geometry mode'):
+            AppSettings(window_geometry_mode=bad_geom_mode)  # type: ignore[arg-type]
+
     assert log_level_enum('debug') is LogLevel.DEBUG
     assert log_level_enum('WARNING') is LogLevel.WARN
     assert log_level_enum('critical') is LogLevel.FATAL
@@ -168,6 +177,7 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         'open_file_type': 'bmp',  # invalid -> fallback
         'save_graph_options': 'yes',  # invalid -> fallback
         'icon_size': 'gigantic',  # invalid -> fallback
+        'window_geometry_mode': 'invalid',  # invalid -> fallback
     })
     assert parsed == AppSettings(
         history_size=DEFAULT_HISTORY_SIZE,
@@ -185,6 +195,7 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
         open_file_type=DEFAULT_OPEN_FILE_TYPE,
         save_graph_options=DEFAULT_SAVE_GRAPH_OPTIONS,
         icon_size=DEFAULT_ICON_SIZE,
+        window_geometry_mode=DEFAULT_WINDOW_GEOMETRY_MODE,
     )
 
     assert AppSettings.from_dict({'log_level': ' WARNING '}).log_level == 'warn'
@@ -221,6 +232,7 @@ def test_app_settings_store_round_trip_corrupt_recovery_and_paths(tmp_path, monk
     # Platform path checks
     from tobes_ui.app_settings import (  # pylint: disable=import-outside-toplevel
         default_graph_options_path,
+        default_window_state_path,
     )
 
     monkeypatch.setattr('tobes_ui.app_settings.sys.platform', 'linux')
@@ -229,6 +241,10 @@ def test_app_settings_store_round_trip_corrupt_recovery_and_paths(tmp_path, monk
     assert (
         default_graph_options_path()
         == tmp_path / 'xdg' / 'tobes-ui' / 'graph_options.json'
+    )
+    assert (
+        default_window_state_path()
+        == tmp_path / 'xdg' / 'tobes-ui' / 'window_state.json'
     )
 
     monkeypatch.setattr('tobes_ui.app_settings.sys.platform', 'win32')

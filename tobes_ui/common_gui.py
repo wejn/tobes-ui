@@ -162,49 +162,62 @@ def attach_window_dpi_awareness(
     return True
 
 
-def configure_window(
+def _resolve_window_sizing(
+    root,
+    geometry: str,
+    minsize: tuple[int, int],
+    *,
+    scale_geometry: bool,
+) -> tuple[str, tuple[int, int]]:
+    scale = ui_dpi_scale(root)
+    if (
+        scale <= 1.0
+        or not hasattr(root, 'winfo_screenwidth')
+        or not hasattr(root, 'winfo_screenheight')
+    ):
+        return (geometry, minsize)
+    try:
+        screen_w = int(root.winfo_screenwidth())
+        screen_h = int(root.winfo_screenheight())
+    except (tk.TclError, ValueError, TypeError):
+        screen_w, screen_h = 0, 0
+    match = _GEOMETRY_RE.match(geometry) if scale_geometry else None
+    if match is not None:
+        scaled_w = int(round(int(match.group(1)) * scale))
+        scaled_h = int(round(int(match.group(2)) * scale))
+        if screen_w > 0 and screen_h > 0:
+            scaled_w = min(scaled_w, int(screen_w * 0.9))
+            scaled_h = min(scaled_h, int(screen_h * 0.85))
+        return (
+            f'{scaled_w}x{scaled_h}',
+            (
+                min(int(round(minsize[0] * scale)), scaled_w),
+                min(int(round(minsize[1] * scale)), scaled_h),
+            ),
+        )
+    min_w = int(round(minsize[0] * scale))
+    min_h = int(round(minsize[1] * scale))
+    if screen_w > 0 and screen_h > 0 and not scale_geometry:
+        min_w = min(min_w, screen_w)
+        min_h = min(min_h, screen_h)
+    return (geometry, (min_w, min_h))
+
+
+def configure_window(  # pylint: disable=too-many-arguments
     root,
     title: str,
     on_close: Callable[[], None],
     *,
     geometry: str = DEFAULT_GEOMETRY,
     minsize: tuple[int, int] = DEFAULT_MINSIZE,
+    scale_geometry: bool = True,
 ) -> None:
     """Configure standard window title, geometry, minsize, and close protocol."""
     root.title(title)
     root.protocol("WM_DELETE_WINDOW", on_close)
-
-    effective_geometry = geometry
-    effective_minsize = minsize
-    scale = ui_dpi_scale(root)
-    if (
-        scale > 1.0
-        and hasattr(root, 'winfo_screenwidth')
-        and hasattr(root, 'winfo_screenheight')
-    ):
-        try:
-            screen_w = int(root.winfo_screenwidth())
-            screen_h = int(root.winfo_screenheight())
-        except (tk.TclError, ValueError, TypeError):
-            screen_w, screen_h = 0, 0
-        match = _GEOMETRY_RE.match(geometry)
-        if match is not None:
-            scaled_w = int(round(int(match.group(1)) * scale))
-            scaled_h = int(round(int(match.group(2)) * scale))
-            if screen_w > 0 and screen_h > 0:
-                scaled_w = min(scaled_w, int(screen_w * 0.9))
-                scaled_h = min(scaled_h, int(screen_h * 0.85))
-            effective_geometry = f'{scaled_w}x{scaled_h}'
-            effective_minsize = (
-                min(int(round(minsize[0] * scale)), scaled_w),
-                min(int(round(minsize[1] * scale)), scaled_h),
-            )
-        else:
-            effective_minsize = (
-                int(round(minsize[0] * scale)),
-                int(round(minsize[1] * scale)),
-            )
-
+    effective_geometry, effective_minsize = _resolve_window_sizing(
+        root, geometry, minsize, scale_geometry=scale_geometry
+    )
     root.geometry(effective_geometry)
     root.minsize(*effective_minsize)
 
