@@ -35,8 +35,9 @@ from .graph_base import (
     item_key,
 )
 from .graph_cri import GraphCRI
-from .graph_options import build_gamut_option_spec
+from .graph_options import build_gamut_option_spec, build_illuminants_option_spec
 from .graph_overlay import GraphOverlay
+from .illuminants import DEFAULT_ILLUMINANT_OPTIONS, LocusIlluminantsOverlay
 from .rainbow_source import DEFAULT_RAINBOW_MODE, get_rainbow_strip
 from .tm30_cvg import (
     discover_tm30_cvg_handles,
@@ -355,6 +356,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
             show_isotherms_toggle=True,
         ),
         build_gamut_option_spec(),
+        build_illuminants_option_spec(),
     )
 
     REQUIRED_CONSTANTS = (
@@ -408,6 +410,9 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._gamut_overlay = LocusGamutOverlay(
             self._axis, type(self).XY_TO_TGT  # pylint: disable=no-member
         )
+        self._illuminants_overlay = LocusIlluminantsOverlay(
+            self._axis, type(self).XY_TO_TGT  # pylint: disable=no-member
+        )
         self._cursor = GraphCursor(self._axis, canvas=self._canvas)
         self._xlim = self._axis.get_xlim()
         self._ylim = self._axis.get_ylim()
@@ -451,6 +456,13 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
     def _gamut_options(self) -> dict[str, bool]:
         raw = self._options.get('gamut', {})
         return {k: bool(raw.get(k, v)) for k, v in DEFAULT_GAMUT_OPTIONS.items()}
+
+    def _illuminants_options(self) -> dict[str, bool]:
+        raw = self._options.get('illuminants', {})
+        return {k: bool(raw.get(k, v)) for k, v in DEFAULT_ILLUMINANT_OPTIONS.items()}
+
+    def _sync_illuminants_overlay(self) -> None:
+        self._illuminants_overlay.sync(self._illuminants_options())
 
     def _compute_locus_xyz_and_point(self, spectrum):
         """Compute ``(XYZ, target_xy_or_uv)`` for ``spectrum``, or ``None`` if empty."""
@@ -587,6 +599,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
                 f'{x_name}={self._current_point[0]:.4f}, {y_name}={self._current_point[1]:.4f}',
             ))
         entries.extend(self._gamut_overlay.legend_entries)
+        entries.extend(self._illuminants_overlay.legend_entries)
         if not self._show_legend or not entries:
             self._remove_legend()
             return
@@ -614,13 +627,14 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._legend_labels = labels
 
     def _clear(self):
-        """Hide plotted chromaticity point, clear shadows, sync gamuts, and restore title."""
+        """Hide plotted chromaticity point, clear shadows, sync overlays, and restore title."""
         self._current_point = None
         if self._point is not None:
             self._point.set_data([], [])
             self._point.set_visible(False)
         self._shadow_pool.clear()
         self._sync_gamut_overlay(None, [])
+        self._sync_illuminants_overlay()
         self._sync_legend()
         self._axis.set_title(self.DEFAULT_TITLE)  # pylint: disable=no-member
 
@@ -654,11 +668,12 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         return self._cursor.hide()
 
     def destroy(self):
-        """Clear cursor, legend, shadow dots, and gamut overlays and destroy locus graph."""
+        """Clear cursor, legend, shadows, gamut, and illuminants and destroy locus graph."""
         self._cursor.destroy()
         self._remove_legend()
         self._shadow_pool.clear()
         self._gamut_overlay.destroy()
+        self._illuminants_overlay.destroy()
         super().destroy()
 
     def _update(self, spectrum, additional_items):
@@ -685,6 +700,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
 
         self._sync_shadows(spectrum, additional_items)
         self._sync_gamut_overlay(spectrum, additional_items)
+        self._sync_illuminants_overlay()
         self._sync_legend()
 
         self._axis.set_title(spectrum.graph_title())
@@ -693,12 +709,13 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._ylim = self._axis.get_ylim()
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
-        """Toggle shadows, legend, BB locus, isotherms, or gamut overlays on option changes."""
+        """Toggle display, gamut, or illuminant overlays on option changes."""
         prev_shadows = self._show_shadows
         prev_legend = self._show_legend
         prev_bb = self._show_bb_locus
         prev_iso = self._show_isotherms
         prev_gamut = self._gamut_options()
+        prev_illum = self._illuminants_options()
         super().apply_options(key, options)
         if key == 'display':
             redraw = False
@@ -716,6 +733,10 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         if key == 'gamut' and self._gamut_options() != prev_gamut:
             spectrum, additional_items = self._last_data
             self._sync_gamut_overlay(spectrum, additional_items)
+            self._sync_legend()
+            return OptionApplyResult(redraw=True)
+        if key == 'illuminants' and self._illuminants_options() != prev_illum:
+            self._sync_illuminants_overlay()
             self._sync_legend()
             return OptionApplyResult(redraw=True)
         return OptionApplyResult()
