@@ -205,8 +205,8 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         )
         ToolTip(
             graph_type_combo,
-            "Default graph type opened at startup "
-            "(can be overridden via -t/--graph_type or -q/--quick-graph)",
+            "Default graph type opened at startup.\n"
+            "Can be overridden via -t/--graph_type or -q/--quick-graph.",
         )
         graph_type_combo.grid(row=4, column=1, sticky='w', pady=3)
 
@@ -220,7 +220,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         )
         ToolTip(
             save_graph_cbox,
-            "Persist per-graph axis, display, and overlay options to graph_options.json. "
+            "Persist per-graph axis, display, and overlay options to graph_options.json.\n"
             "When disabled, any existing graph_options.json file is removed.",
         )
         save_graph_cbox.grid(row=5, column=1, sticky='w', pady=3)
@@ -239,9 +239,9 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             "Window geometry:",
             WINDOW_GEOMETRY_MODES,
             self._window_geometry_mode_var,
-            "Restore window size or size & position across sessions (saved to "
-            "window_state.json). Default leaves placement to the window manager "
-            "and removes window_state.json.",
+            "Restore window size or size & position across sessions "
+            "(saved to window_state.json).\n"
+            "Default leaves placement to the window manager and removes window_state.json.",
         )
 
         ttk.Label(section, text="UI state:").grid(
@@ -254,8 +254,8 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         )
         ToolTip(
             ui_state_cbox,
-            "Remember which panels (history, capture options, graph options) are open "
-            "and the history panel sash position across sessions (saved to ui_state.json). "
+            "Remember which panels (history, capture options, graph options) are open\n"
+            "and the history panel sash position across sessions (saved to ui_state.json).\n"
             "When disabled, any existing ui_state.json file is removed.",
         )
         ui_state_cbox.grid(row=8, column=1, sticky='w', pady=3)
