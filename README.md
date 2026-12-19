@@ -122,6 +122,10 @@ Other locuses, e.g. CIE1931 (with shadows enabled):
 
 ![CIE1931 locus with shadows](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/cie1931-shadows.png)
 
+Plus gamut / references:
+
+![CIE1931 locus with analytical bench](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/cie1931-analytical.png)
+
 CRI:
 
 ![CRI graph](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/cri.png)
