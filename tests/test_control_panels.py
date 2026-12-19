@@ -9,7 +9,7 @@ import pytest
 from tobes_ui.calibration.x_axis_control import XAxisControl
 from tobes_ui.controls.axis_control import AxisControl
 from tobes_ui.controls.capture import CaptureControl
-from tobes_ui.controls.ces import CESControl
+from tobes_ui.controls.ces import CESControl, CESReferenceControl
 from tobes_ui.controls.common import ControlPanel
 from tobes_ui.controls.display import DisplayControl
 from tobes_ui.controls.integration import IntegrationControl
@@ -47,6 +47,7 @@ ALL_CONTROL_PANELS = [
     (CaptureControl, {}),
     (CaptureControl, {'show_dark_corr': False, 'show_nl_corr': False, 'show_max_fps': True}),
     (CESControl, {}),
+    (CESReferenceControl, {}),
     (DisplayControl, {}),
     (DisplayControl, {'show_legend_toggle': True}),
     (DisplayControl, {'show_shadows_toggle': True}),
@@ -822,4 +823,46 @@ def test_ces_control_init_state_and_user_change(tk_root):
     )
     assert not fallback_events
     assert fallback_ctrl.controls_state == {'mode': 'swatches'}
+    fallback_ctrl.destroy()
+
+
+def test_ces_reference_control_init_state_and_user_change(tk_root):
+    events = []
+    ctrl = CESReferenceControl(tk_root, on_change=events.append)
+    assert not events
+    assert ctrl.controls_state == {'ref_mode': 'auto', 'illuminant': 'D65', 'adapt': True}
+    assert str(ctrl._illuminant_combo.cget('state')) == 'disabled'
+    assert str(ctrl._adapt_cbox.cget('state')) == 'disabled'
+
+    ctrl._ref_mode.set('history')
+    assert str(ctrl._illuminant_combo.cget('state')) == 'disabled'
+    assert str(ctrl._adapt_cbox.cget('state')) == 'normal'
+    assert events[-1] == {'ref_mode': 'history', 'illuminant': 'D65', 'adapt': True}
+
+    ctrl._ref_mode.set('illuminant')
+    assert str(ctrl._illuminant_combo.cget('state')) == 'readonly'
+    assert str(ctrl._adapt_cbox.cget('state')) == 'normal'
+    assert events[-1] == {'ref_mode': 'illuminant', 'illuminant': 'D65', 'adapt': True}
+
+    ctrl._illuminant.set('A')
+    ctrl._change_cb()
+    assert events[-1] == {'ref_mode': 'illuminant', 'illuminant': 'A', 'adapt': True}
+
+    ctrl._adapt.set(False)
+    ctrl._change_cb()
+    assert events[-1] == {'ref_mode': 'illuminant', 'illuminant': 'A', 'adapt': False}
+    ctrl.destroy()
+
+    fallback_events = []
+    fallback_ctrl = CESReferenceControl(
+        tk_root,
+        data={'ref_mode': 'invalid', 'illuminant': 'NOPE', 'adapt': False},
+        on_change=fallback_events.append,
+    )
+    assert not fallback_events
+    assert fallback_ctrl.controls_state == {
+        'ref_mode': 'auto',
+        'illuminant': 'D65',
+        'adapt': False,
+    }
     fallback_ctrl.destroy()

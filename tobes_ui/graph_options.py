@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from tobes_ui.app_settings import atomic_write_json
 from tobes_ui.controls.axis_control import AxisControl
-from tobes_ui.controls.ces import CESControl
+from tobes_ui.controls.ces import CESControl, CESReferenceControl
 from tobes_ui.controls.display import DisplayControl
 from tobes_ui.controls.gamut import GamutControl
 from tobes_ui.controls.illuminants import IlluminantsControl
@@ -173,6 +173,18 @@ def build_ces_option_spec() -> OptionSpec:
         shared=False,
         managed_keys=frozenset(CESControl.DEFAULT_DATA),
         default=dict(CESControl.DEFAULT_DATA),
+    )
+
+
+def build_ces_reference_option_spec() -> OptionSpec:
+    """Build a per-graph CESReferenceControl OptionSpec for CES reference selection."""
+    return OptionSpec(
+        key='ces_reference',
+        control_cls=CESReferenceControl,
+        title='Reference',
+        shared=False,
+        managed_keys=frozenset(CESReferenceControl.DEFAULT_DATA),
+        default=dict(CESReferenceControl.DEFAULT_DATA),
     )
 
 
