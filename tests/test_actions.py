@@ -496,20 +496,20 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
             'Remove the current spectrum data\n(key: F12)',
         ),
         'history_start_button': (
-            ('<Alt-Up>', '<Alt-Home>'),
-            'Go to the start of history\n(keys: Alt+Up (↑), Alt+Home)',
+            ('<Alt-Up>', '<Alt-Home>', '<Control-Home>'),
+            'Go to the start of history\n(keys: Alt+Up (↑), Alt+Home, Ctrl+Home)',
         ),
         'history_back_button': (
-            ('<Alt-Left>', '<Control-Prior>'),
-            'Go back in history\n(keys: Alt+Left (←), Ctrl+PgUp)',
+            ('<Alt-Left>', '<Control-Left>', '<Control-Prior>'),
+            'Go back in history\n(keys: Alt+Left (←), Ctrl+Left (←), Ctrl+PgUp)',
         ),
         'history_forward_button': (
-            ('<Alt-Right>', '<Control-Next>'),
-            'Go forward in history\n(keys: Alt+Right (→), Ctrl+PgDn)',
+            ('<Alt-Right>', '<Control-Right>', '<Control-Next>'),
+            'Go forward in history\n(keys: Alt+Right (→), Ctrl+Right (→), Ctrl+PgDn)',
         ),
         'history_end_button': (
-            ('<Alt-Down>', '<Alt-End>'),
-            'Go to the end of history\n(keys: Alt+Down (↓), Alt+End)',
+            ('<Alt-Down>', '<Alt-End>', '<Control-End>'),
+            'Go to the end of history\n(keys: Alt+Down (↓), Alt+End, Ctrl+End)',
         ),
     }
     for name, (expected_shortcuts, expected_tooltip) in expected_refactored.items():
@@ -539,12 +539,8 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
         '<Control-X>',
         '<Control-Delete>',
         '<Shift-Delete>',
-        '<Control-Left>',
-        '<Control-Right>',
         '<Control-Up>',
         '<Control-Down>',
-        '<Control-Home>',
-        '<Control-End>',
     })
 
     # Spot-check safe & refactored key shortcuts across all groups
@@ -577,6 +573,10 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
         '<Alt-Down>',
         '<Alt-Home>',
         '<Alt-End>',
+        '<Control-Left>',
+        '<Control-Right>',
+        '<Control-Home>',
+        '<Control-End>',
         '<Control-Prior>',
         '<Control-Next>',
         '<Control-Key-1>',
@@ -745,7 +745,7 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
         'Quit application\n(keys: Ctrl+Esc, Ctrl+Q)'
     )
     assert tooltip_by_widget[hist_created['history_back_button']] == (
-        'Go back in history\n(keys: Alt+Left (←), Ctrl+PgUp)'
+        'Go back in history\n(keys: Alt+Left (←), Ctrl+Left (←), Ctrl+PgUp)'
     )
 
     # Dispatch representative bindings directly through root
@@ -755,6 +755,10 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
     gui._root.fire('<Shift-F2>')
     gui._root.fire('<F12>')
     gui._root.fire('<Alt-Left>')
+    gui._root.fire('<Control-Left>')
+    gui._root.fire('<Control-Right>')
+    gui._root.fire('<Control-Home>')
+    gui._root.fire('<Control-End>')
     gui._root.fire('<Control-Key-8>')
 
     assert events == [
@@ -764,6 +768,10 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
         ('plot_save',),
         ('delete', 'current'),
         ('move', -1, None),
+        ('move', -1, None),
+        ('move', 1, None),
+        ('move', None, 0),
+        ('move', None, -1),
         ('graph', GraphType.TM30),
     ]
 
