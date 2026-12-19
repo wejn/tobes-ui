@@ -4,7 +4,7 @@ import json
 
 from tobes_ui.ui_state import UI_STATE_SCHEMA_VERSION, UiState, UiStateStore
 
-# pylint: disable=missing-function-docstring,protected-access,too-many-arguments,too-many-locals
+# pylint: disable=missing-function-docstring,protected-access,too-many-arguments,too-many-locals,too-many-statements
 
 
 def test_ui_state_serialization_and_validation():
@@ -239,3 +239,70 @@ def test_plot_gui_closed_history_sash_capture_preservation_and_disable_removal(t
         assert not ui_path.exists()
     finally:
         gui3.close()
+
+
+def test_plot_gui_restores_and_preserves_history_sash_when_empty(tmp_path):
+    import tkinter as tk  # pylint: disable=import-outside-toplevel
+    import pytest  # pylint: disable=import-outside-toplevel
+    from tobes_ui.app_settings import AppSettings, AppSettingsStore  # pylint: disable=import-outside-toplevel
+
+    s_store = AppSettingsStore(tmp_path / 'settings.json')
+    s_store.save(AppSettings(remember_ui_state=True))
+    ui_path = tmp_path / 'ui_state.json'
+    UiStateStore(ui_path).save(UiState(history_open=True, history_sash=360))
+
+    # 1. Empty history & no spectrometer restores saved sash and preserves it on close
+    try:
+        root1 = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root1.overrideredirect(True)
+    root1.geometry('1200x700+0+0')
+    gui1 = _make_live_gui(root1, s_store, UiStateStore(ui_path), initial_data={})
+    try:
+        _flush_tk(root1)
+        assert gui1._view.history_panel_visible() is True
+        assert abs(gui1._view.get_history_sash() - 360) <= 4
+        assert abs(gui1._view.history.frame.winfo_width() - 359) <= 6
+    finally:
+        gui1.close()
+    assert abs(UiStateStore(ui_path).load().history_sash - 360) <= 4
+
+    # 2. Narrow window clamps visually while preserving saved sash until resized wider
+    UiStateStore(ui_path).save(UiState(history_open=True, history_sash=360))
+    root2 = tk.Tk()
+    root2.overrideredirect(True)
+    root2.geometry('520x500+0+0')
+    gui2 = _make_live_gui(root2, s_store, UiStateStore(ui_path), initial_data={})
+    try:
+        _flush_tk(root2)
+        main_frame = gui2._view.plot_area.main_frame
+        assert gui2._view.history.frame.winfo_width() <= main_frame.winfo_width() // 2
+    finally:
+        gui2.close()
+    assert UiStateStore(ui_path).load().history_sash == 360
+
+    root3 = tk.Tk()
+    root3.overrideredirect(True)
+    root3.geometry('520x500+0+0')
+    gui3 = _make_live_gui(root3, s_store, UiStateStore(ui_path), initial_data={})
+    try:
+        _flush_tk(root3)
+        main_frame = gui3._view.plot_area.main_frame
+        assert gui3._view.history.frame.winfo_width() <= main_frame.winfo_width() // 2
+
+        root3.geometry('1200x700+0+0')
+        _flush_tk(root3)
+        assert abs(gui3._view.get_history_sash() - 360) <= 4
+        assert abs(gui3._view.history.frame.winfo_width() - 359) <= 6
+
+        # 3. Manual drag narrower updates both live sash and persisted ui_state.json
+        sx, _sy = main_frame.sash_coord(0)
+        main_frame.event_generate('<ButtonPress-1>', x=sx + 1, y=40)
+        main_frame.event_generate('<B1-Motion>', x=260, y=40)
+        main_frame.event_generate('<ButtonRelease-1>', x=260, y=40)
+        _flush_tk(root3)
+        assert abs(gui3._view.get_history_sash() - 260) <= 4
+    finally:
+        gui3.close()
+    assert abs(UiStateStore(ui_path).load().history_sash - 260) <= 4
