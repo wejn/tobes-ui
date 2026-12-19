@@ -15,6 +15,8 @@ from tobes_ui.reference_overlays import (
     PHOTOSENSITIVITY_STYLES,
     ReferenceOverlayLayer,
     SPECTRUM_COLOR_BANDS,
+    SPECTRUM_NON_VISIBLE_BANDS,
+    SPECTRUM_NON_VISIBLE_EDGES,
     blackbody_curve,
     photosensitivity_curve,
 )
@@ -41,9 +43,13 @@ def test_reference_overlay_layer_artist_reuse_and_no_leaks():
         spectrum_bands=True, photopic=True, scotopic=True, melanopic=True
     )
     assert changed is True
-    assert len(layer) == len(SPECTRUM_COLOR_BANDS) + len(PHOTOSENSITIVITY_STYLES)
-    assert len(ax.patches) == len(SPECTRUM_COLOR_BANDS)
-    assert len(ax.lines) == len(PHOTOSENSITIVITY_STYLES)
+    n_patches = len(SPECTRUM_COLOR_BANDS) + len(SPECTRUM_NON_VISIBLE_BANDS)
+    n_edges = len(SPECTRUM_NON_VISIBLE_EDGES)
+    n_labels = len(SPECTRUM_NON_VISIBLE_BANDS)
+    assert len(layer) == n_patches + n_edges + n_labels + len(PHOTOSENSITIVITY_STYLES)
+    assert len(ax.patches) == n_patches
+    assert len(ax.lines) == n_edges + len(PHOTOSENSITIVITY_STYLES)
+    assert len(ax.texts) == n_labels
 
     band_artist = layer.get(('band', 'blue')).artist
     scotopic_artist = layer.get(('curve', 'scotopic')).artist
@@ -70,16 +76,16 @@ def test_reference_overlay_layer_artist_reuse_and_no_leaks():
     assert layer.get(('curve', 'photopic')) is None
     assert layer.get(('band', 'blue')).artist is band_artist
     assert layer.get(('curve', 'scotopic')).artist is scotopic_artist
-    assert len(ax.lines) == 2
+    assert len(ax.lines) == n_edges + 2
 
     # Unknown photosensitivity curve name raises ValueError
     with pytest.raises(ValueError, match='Unknown photosensitivity curve'):
         photosensitivity_curve('unknown')
 
-    # clear() removes all remaining patches and lines cleanly
+    # clear() removes all remaining patches, lines, and texts cleanly
     assert layer.clear() is True
     assert len(layer) == 0
-    assert not ax.lines and not ax.patches
+    assert not ax.lines and not ax.patches and not ax.texts
     assert layer.clear() is False
 
 
@@ -137,20 +143,25 @@ def test_xy_graph_overlays_default_empty_toggle_and_preserve_limits_and_zoom():
 
         graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})
         agg.draw()
+        n_patches = len(SPECTRUM_COLOR_BANDS) + len(SPECTRUM_NON_VISIBLE_BANDS)
+        n_edges = len(SPECTRUM_NON_VISIBLE_EDGES)
+        n_labels = len(SPECTRUM_NON_VISIBLE_BANDS)
         assert graph._overlay_layer.get(('band', 'green')).artist is saved_band
         assert graph._overlay_layer.get(('curve', 'melanopic')).artist is saved_melanopic
-        assert len(canvas.axis.patches) == len(SPECTRUM_COLOR_BANDS)
-        assert len(canvas.axis.lines) == 1 + len(PHOTOSENSITIVITY_STYLES)
+        assert len(canvas.axis.patches) == n_patches
+        assert len(canvas.axis.lines) == 1 + n_edges + len(PHOTOSENSITIVITY_STYLES)
+        assert len(canvas.axis.texts) == n_labels
 
         # Clearing spectrum leaves overlay artists managed cleanly without leaking
         graph.update(None, [])
-        assert len(canvas.axis.patches) == len(SPECTRUM_COLOR_BANDS)
-        assert len(canvas.axis.lines) == 1 + len(PHOTOSENSITIVITY_STYLES)
+        assert len(canvas.axis.patches) == n_patches
+        assert len(canvas.axis.lines) == 1 + n_edges + len(PHOTOSENSITIVITY_STYLES)
+        assert len(canvas.axis.texts) == n_labels
 
         # Destroy cleans up everything
         graph.destroy()
         assert len(graph._overlay_layer) == 0
-        assert not canvas.axis.lines and not canvas.axis.patches
+        assert not canvas.axis.lines and not canvas.axis.patches and not canvas.axis.texts
 
 
 def test_graph_spectrum_opts_out_of_bands_and_store_preserves_band_setting():
@@ -227,12 +238,18 @@ def test_graph_overlay_legend_excludes_overlays_and_destroy_cleans_up():
         },
     )
     graph.update(c1.spectrum, [c2], current_item=c1)
-    assert len(graph._overlay_layer) == len(SPECTRUM_COLOR_BANDS) + len(PHOTOSENSITIVITY_STYLES)
+    expected_total = (
+        len(SPECTRUM_COLOR_BANDS)
+        + 2 * len(SPECTRUM_NON_VISIBLE_BANDS)
+        + len(SPECTRUM_NON_VISIBLE_EDGES)
+        + len(PHOTOSENSITIVITY_STYLES)
+    )
+    assert len(graph._overlay_layer) == expected_total
     assert [t.get_text() for t in graph._legend.get_texts()] == ['one', 'two']
 
     graph.destroy()
     assert len(graph._overlay_layer) == 0
-    assert not canvas.axis.lines and not canvas.axis.patches
+    assert not canvas.axis.lines and not canvas.axis.patches and not canvas.axis.texts
 
 
 def test_blackbody_curve_physics_normalization_and_validation():
@@ -359,3 +376,59 @@ def test_xy_graphs_blackbody_overlay_tracks_xlim_log_y_and_excludes_legend():
         assert ('curve', 'blackbody') in ovl._overlay_layer.keys()
         assert [t.get_text() for t in ovl._legend.get_texts()] == ['one', 'two']
     ovl.destroy()
+
+
+def test_non_visible_spectral_bands_hatching_uv_ir_only_and_dynamic_labels():
+    canvas = make_canvas()
+    ax = canvas.axis
+    layer = ReferenceOverlayLayer(ax)
+
+    # Full bands include far_red (750..780, #b30000)
+    assert layer.sync(spectrum_bands=True, include_visible_bands=True) is True
+    far_red = layer.get(('band', 'far_red')).artist
+    assert far_red.get_x() == pytest.approx(750.0)
+    assert far_red.get_width() == pytest.approx(30.0)
+    assert far_red.get_facecolor()[:3] == pytest.approx((0xb3 / 255.0, 0.0, 0.0), abs=1e-3)
+    assert layer.clear() is True
+
+    # UV/IR-only mode omits visible bands while adding hatched UV/IR guides, edges, and labels
+    ax.set_xlim(200.0, 1000.0)
+    assert layer.sync(spectrum_bands=True, include_visible_bands=False) is True
+    assert layer.get(('band', 'blue')) is None
+    assert layer.get(('band', 'green')) is None
+    assert len(ax.patches) == len(SPECTRUM_NON_VISIBLE_BANDS)
+    assert len(ax.lines) == len(SPECTRUM_NON_VISIBLE_EDGES)
+    assert len(ax.texts) == len(SPECTRUM_NON_VISIBLE_BANDS)
+
+    for key in ('uvc', 'uvb', 'uva'):
+        assert layer.get(('band', key)).artist.get_hatch() == '///'
+    for key in ('nir', 'swir', 'mwir'):
+        assert layer.get(('band', key)).artist.get_hatch() == '\\\\\\'
+
+    assert layer.get(('band_label', 'uvc')).artist.get_visible() is True
+    assert layer.get(('band_label', 'uvc')).artist.get_position()[0] == pytest.approx(240.0)
+    assert layer.get(('band_label', 'uvb')).artist.get_visible() is True
+    assert layer.get(('band_label', 'uvb')).artist.get_position()[0] == pytest.approx(297.5)
+    assert layer.get(('band_label', 'uva')).artist.get_visible() is True
+    assert layer.get(('band_label', 'uva')).artist.get_position()[0] == pytest.approx(357.5)
+    assert layer.get(('band_label', 'nir')).artist.get_visible() is True
+    assert layer.get(('band_label', 'nir')).artist.get_position()[0] == pytest.approx(890.0)
+    assert layer.get(('band_label', 'swir')).artist.get_visible() is False
+    assert layer.get(('band_label', 'mwir')).artist.get_visible() is False
+
+    # Redundant sync at unchanged xlim returns False
+    assert layer.sync(spectrum_bands=True, include_visible_bands=False) is False
+
+    # Zooming into IR updates labels via xlim_changed callback
+    ax.set_xlim(1400.0, 5000.0)
+    assert layer.get(('band_label', 'uvc')).artist.get_visible() is False
+    assert layer.get(('band_label', 'uva')).artist.get_visible() is False
+    assert layer.get(('band_label', 'nir')).artist.get_visible() is False
+    assert layer.get(('band_label', 'swir')).artist.get_visible() is True
+    assert layer.get(('band_label', 'swir')).artist.get_position()[0] == pytest.approx(2200.0)
+    assert layer.get(('band_label', 'mwir')).artist.get_visible() is True
+    assert layer.get(('band_label', 'mwir')).artist.get_position()[0] == pytest.approx(4000.0)
+
+    assert layer.clear() is True
+    assert layer._xlim_cid is None
+    assert not ax.patches and not ax.lines and not ax.texts

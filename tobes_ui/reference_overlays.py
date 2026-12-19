@@ -1,14 +1,30 @@
 """Artist-managed reference color bands and photosensitivity overlay layer."""
 
+from dataclasses import dataclass
 from functools import lru_cache
 import math
 
 import colour
+from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
+from matplotlib.text import Text
 import numpy as np
 
 from .artist_pool import ArtistPool
+
+
+@dataclass(frozen=True)
+class SpectralGuideBand:  # pylint: disable=too-many-instance-attributes
+    """Style and wavelength range definition for a non-visible spectral guide band."""
+
+    key: str
+    label: str
+    start: float
+    stop: float
+    color: str
+    hatch: str
+
 
 SPECTRUM_COLOR_BANDS: tuple[tuple[str, float, float, str], ...] = (
     # ISO 20473 visible range (380..780 nm) with distinct far-red (750..780 nm)
@@ -20,6 +36,28 @@ SPECTRUM_COLOR_BANDS: tuple[tuple[str, float, float, str], ...] = (
     ('orange', 590.0, 625.0, '#ffa500'),
     ('red', 625.0, 750.0, '#ff0000'),
     ('far_red', 750.0, 780.0, '#b30000'),
+)
+
+SPECTRUM_NON_VISIBLE_BANDS: tuple[SpectralGuideBand, ...] = (
+    # ISO 20473 UV bands (UVC 100..280, UVB 280..315, UVA 315..400 nm)
+    SpectralGuideBand('uvc', 'UVC', 100.0, 280.0, '#342352', '///'),
+    SpectralGuideBand('uvb', 'UVB', 280.0, 315.0, '#4f3878', '///'),
+    SpectralGuideBand('uva', 'UVA', 315.0, 400.0, '#6b4c9a', '///'),
+    # ISO 20473 IR-A / IR-B + optical MWIR (780..1400, 1400..3000, 3000..8000 nm)
+    SpectralGuideBand('nir', 'NIR', 780.0, 1400.0, '#8c3b3b', '\\\\\\'),
+    SpectralGuideBand('swir', 'SWIR', 1400.0, 3000.0, '#6e382e', '\\\\\\'),
+    SpectralGuideBand('mwir', 'MWIR', 3000.0, 8000.0, '#4f3028', '\\\\\\'),
+)
+
+SPECTRUM_NON_VISIBLE_EDGES: tuple[tuple[float, str], ...] = (
+    (100.0, '#5a4280'),
+    (280.0, '#5a4280'),
+    (315.0, '#5a4280'),
+    (400.0, '#5a4280'),
+    (780.0, '#7a3a33'),
+    (1400.0, '#7a3a33'),
+    (3000.0, '#7a3a33'),
+    (8000.0, '#7a3a33'),
 )
 
 PHOTOSENSITIVITY_STYLES: dict[str, tuple[str, str]] = {
@@ -37,6 +75,13 @@ DEFAULT_BLACKBODY_XLIM: tuple[float, float] = (380.0, 780.0)
 _PLANCK_C2 = 0.014388  # ITS-90 radiation constant c2 (m * K), matching colour.planck_law
 
 BAND_ALPHA = 0.1
+NON_VISIBLE_BAND_ALPHA = 0.09
+NON_VISIBLE_HATCH_ALPHA = 0.22
+BAND_EDGE_ALPHA = 0.35
+BAND_EDGE_LINEWIDTH = 0.8
+BAND_LABEL_ALPHA = 0.75
+BAND_LABEL_Y = 0.985
+MIN_LABEL_AXIS_FRAC = 0.035
 CURVE_ALPHA = 0.25
 CURVE_TOP_FRAC = 0.98
 
@@ -114,6 +159,7 @@ class ReferenceOverlayLayer:
     def __init__(self, axis) -> None:
         self._axis = axis
         self._pool = ArtistPool()
+        self._xlim_cid: int | None = None
 
     def _create_band(self, start: float, stop: float, color: str) -> Rectangle:
         rect = Rectangle(
@@ -130,6 +176,57 @@ class ReferenceOverlayLayer:
         )
         self._axis.add_patch(rect)
         return rect
+
+    def _create_guide_band(self, band: SpectralGuideBand) -> Rectangle:
+        rect = Rectangle(
+            (band.start, 0.0),
+            band.stop - band.start,
+            1.0,
+            facecolor=to_rgba(band.color, NON_VISIBLE_BAND_ALPHA),
+            edgecolor=to_rgba(band.color, NON_VISIBLE_HATCH_ALPHA),
+            hatch=band.hatch,
+            linewidth=0.0,
+            zorder=0.55,
+            transform=self._axis.get_xaxis_transform(),
+            clip_on=True,
+            label='_nolegend_',
+        )
+        self._axis.add_patch(rect)
+        return rect
+
+    def _create_band_edge(self, wavelength: float, color: str) -> Line2D:
+        line = Line2D(
+            [wavelength, wavelength],
+            [0.0, 1.0],
+            color=color,
+            linestyle=':',
+            linewidth=BAND_EDGE_LINEWIDTH,
+            alpha=BAND_EDGE_ALPHA,
+            zorder=0.6,
+            transform=self._axis.get_xaxis_transform(),
+            clip_on=True,
+            label='_nolegend_',
+        )
+        self._axis.add_line(line)
+        return line
+
+    def _create_band_label(self, band: SpectralGuideBand) -> Text:
+        text = self._axis.text(
+            0.5 * (band.start + band.stop),
+            BAND_LABEL_Y,
+            band.label,
+            transform=self._axis.get_xaxis_transform(),
+            ha='center',
+            va='top',
+            fontsize=8,
+            fontweight='semibold',
+            color=band.color,
+            alpha=BAND_LABEL_ALPHA,
+            zorder=1.4,
+            clip_on=True,
+        )
+        text.set_visible(False)
+        return text
 
     def _create_blackbody(self, temp: float, x0: float, x1: float) -> Line2D:
         wls, vals = blackbody_curve(temp, x0, x1)
@@ -152,6 +249,12 @@ class ReferenceOverlayLayer:
         kind = payload[0]
         if kind == 'band':
             return self._create_band(*payload[1:])
+        if kind == 'guide_band':
+            return self._create_guide_band(payload[1])
+        if kind == 'band_edge':
+            return self._create_band_edge(*payload[1:])
+        if kind == 'band_label':
+            return self._create_band_label(payload[1])
         if kind == 'blackbody':
             return self._create_blackbody(*payload[1:])
 
@@ -180,20 +283,82 @@ class ReferenceOverlayLayer:
             wls, vals = blackbody_curve(temp, x0, x1)
             entry.artist.set_data(wls, vals)
 
+    def _connect_xlim_callback(self) -> None:
+        if self._xlim_cid is not None:
+            return
+        callbacks = getattr(self._axis, 'callbacks', None)
+        if callbacks is not None and hasattr(callbacks, 'connect'):
+            self._xlim_cid = callbacks.connect('xlim_changed', self._on_xlim_changed)
+
+    def _disconnect_xlim_callback(self) -> None:
+        if self._xlim_cid is None:
+            return
+        callbacks = getattr(self._axis, 'callbacks', None)
+        if callbacks is not None and hasattr(callbacks, 'disconnect'):
+            callbacks.disconnect(self._xlim_cid)
+        self._xlim_cid = None
+
+    def _on_xlim_changed(self, _axis=None) -> None:
+        self._refresh_band_labels()
+
+    def _refresh_band_labels(self) -> bool:
+        x0, x1 = self._axis.get_xlim()
+        lo, hi = min(float(x0), float(x1)), max(float(x0), float(x1))
+        span = hi - lo
+        changed = False
+        for band in SPECTRUM_NON_VISIBLE_BANDS:
+            entry = self._pool.get(('band_label', band.key))
+            if entry is None:
+                continue
+            text = entry.artist
+            vis_lo = max(lo, band.start)
+            vis_hi = min(hi, band.stop)
+            show = (
+                span > 0.0
+                and vis_hi > vis_lo
+                and ((vis_hi - vis_lo) / span) >= MIN_LABEL_AXIS_FRAC
+            )
+            if show:
+                new_x = 0.5 * (vis_lo + vis_hi)
+                old_x = float(text.get_position()[0])
+                if not text.get_visible() or abs(old_x - new_x) > 1e-6:
+                    text.set_position((new_x, BAND_LABEL_Y))
+                    text.set_visible(True)
+                    changed = True
+            elif text.get_visible():
+                text.set_visible(False)
+                changed = True
+        return changed
+
     @staticmethod
-    def _build_sync_entries(
+    def _band_sync_entries(include_visible_bands: bool) -> list[tuple]:
+        entries: list[tuple] = []
+        if include_visible_bands:
+            for name, start, stop, color in SPECTRUM_COLOR_BANDS:
+                key = ('band', name)
+                entries.append((key, key, key, ('band', start, stop, color)))
+        for band in SPECTRUM_NON_VISIBLE_BANDS:
+            key = ('band', band.key)
+            entries.append((key, key, key, ('guide_band', band)))
+            label_key = ('band_label', band.key)
+            entries.append((label_key, label_key, label_key, ('band_label', band)))
+        for wl, edge_color in SPECTRUM_NON_VISIBLE_EDGES:
+            edge_key = ('band_edge', wl)
+            entries.append((edge_key, edge_key, edge_key, ('band_edge', wl, edge_color)))
+        return entries
+
+    @classmethod
+    def _build_sync_entries(  # pylint: disable=too-many-arguments
+        cls,
         *,
         spectrum_bands: bool,
+        include_visible_bands: bool,
         curves: tuple[tuple[str, bool], ...],
         blackbody: bool,
         blackbody_temp: float,
         xlim: tuple[float, float] | None,
     ) -> list[tuple]:
-        entries = []
-        if spectrum_bands:
-            for name, start, stop, color in SPECTRUM_COLOR_BANDS:
-                key = ('band', name)
-                entries.append((key, key, key, ('band', start, stop, color)))
+        entries = cls._band_sync_entries(include_visible_bands) if spectrum_bands else []
         for name, enabled in curves:
             if enabled:
                 key = ('curve', name)
@@ -213,6 +378,7 @@ class ReferenceOverlayLayer:
         self,
         *,
         spectrum_bands: bool = False,
+        include_visible_bands: bool = True,
         photopic: bool = False,
         scotopic: bool = False,
         melanopic: bool = False,
@@ -223,6 +389,7 @@ class ReferenceOverlayLayer:
         """Synchronize active reference overlay artists; return True if axis changed."""
         entries = self._build_sync_entries(
             spectrum_bands=spectrum_bands,
+            include_visible_bands=include_visible_bands,
             curves=(
                 ('photopic', photopic),
                 ('scotopic', scotopic),
@@ -239,12 +406,23 @@ class ReferenceOverlayLayer:
             update_data_fn=self._update_data,
             update_style_fn=_noop,
         )
+        labels_changed = False
+        if spectrum_bands:
+            self._connect_xlim_callback()
+            labels_changed = self._refresh_band_labels()
+        else:
+            self._disconnect_xlim_callback()
         return bool(
-            result.created or result.data_updated or result.style_updated or result.removed
+            result.created
+            or result.data_updated
+            or result.style_updated
+            or result.removed
+            or labels_changed
         )
 
     def clear(self) -> bool:
         """Remove all active overlay artists from the axis; return True if any removed."""
+        self._disconnect_xlim_callback()
         if len(self._pool) == 0:
             return False
         self._pool.clear()
