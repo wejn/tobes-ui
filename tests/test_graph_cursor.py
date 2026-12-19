@@ -637,3 +637,89 @@ def test_cursor_blitting_succeeds_at_2x_hidpi_dpr():
     assert graph.on_motion(_motion(ax, 550.0, 100.0)) is True
     assert graph._cursor.blit() is True
     graph.destroy()
+
+
+@pytest.mark.parametrize(
+    ('locus_cls', 'x_name', 'y_name'),
+    [(GraphCIE1931, 'x', 'y'), (GraphCIE1960UCS, 'u', 'v'), (GraphCIE1976UCS, "u'", "v'")],
+)
+def test_locus_graph_cursor_identifies_hovered_points_shadows_and_illuminants(
+    locus_cls, x_name, y_name
+):
+    from tobes_ui.gamut import D65_XY, DEFAULT_GAMUT_OPTIONS  # pylint: disable=import-outside-toplevel
+    from tobes_ui.illuminants import (  # pylint: disable=import-outside-toplevel
+        DEFAULT_ILLUMINANT_OPTIONS,
+        reference_illuminant_point,
+    )
+
+    canvas = make_canvas()
+    FigureCanvasAgg(canvas.figure).draw()
+    graph = locus_cls(canvas)
+    ax = canvas.axis
+    cur = graph._cursor
+
+    flat = CapturedSpectrum(
+        spectrum=make_spectrum({wl: 100.0 for wl in range(380, 781, 10)}, name='flat'),
+        visible=True,
+    )
+    cool = CapturedSpectrum(
+        spectrum=make_spectrum(
+            {wl: (200.0 if wl < 550 else 50.0) for wl in range(380, 781, 10)}, name='cool'
+        ),
+        visible=True,
+    )
+    warm = CapturedSpectrum(
+        spectrum=make_spectrum(
+            {wl: (50.0 if wl < 550 else 200.0) for wl in range(380, 781, 10)}, name='warm'
+        ),
+        visible=True,
+    )
+
+    graph.update(flat.spectrum, [cool, warm], current_item=flat, reference=warm)
+    flat_pt = graph._compute_locus_point(flat.spectrum)
+    cool_pt = graph._compute_locus_point(cool.spectrum)
+    warm_pt = graph._compute_locus_point(warm.spectrum)
+    assert flat_pt is not None and cool_pt is not None and warm_pt is not None
+
+    # Empty space shows coordinates only
+    assert graph.on_motion(_motion(ax, 0.05, 0.05)) is True
+    assert cur._annot.get_text() == f'{x_name}: 0.0500\n{y_name}: 0.0500'
+
+    # Hovering over active spectrum point includes its name
+    assert graph.on_motion(_motion(ax, *flat_pt)) is True
+    assert cur._annot.get_text().endswith('\nflat')
+
+    # Shadows off: shadow position shows coordinates only
+    assert graph.on_motion(_motion(ax, *cool_pt)) is True
+    assert cur._annot.get_text() == f'{x_name}: {cool_pt[0]:.4f}\n{y_name}: {cool_pt[1]:.4f}'
+
+    # Shadows on: hovering cool/warm shadows shows their names (and [Ref])
+    graph.apply_options('display', {'show_shadows': True})
+    assert graph.on_motion(_motion(ax, *cool_pt)) is True
+    assert 'cool' in cur._annot.get_text()
+    assert graph.on_motion(_motion(ax, *warm_pt)) is True
+    assert 'warm [Ref]' in cur._annot.get_text()
+
+    # Active spectrum marked as Reference includes [Ref]
+    graph.update(flat.spectrum, [cool, warm], current_item=flat, reference=flat)
+    assert graph.on_motion(_motion(ax, *flat_pt)) is True
+    assert 'flat [Ref]' in cur._annot.get_text()
+
+    # Reference illuminants and coinciding equal-energy flat spectrum both appear
+    illum_opts = dict(DEFAULT_ILLUMINANT_OPTIONS) | {'d65': True, 'e': True}
+    graph.apply_options('illuminants', illum_opts)
+    d65_pt = reference_illuminant_point('d65', locus_cls.XY_TO_TGT)
+    assert graph.on_motion(_motion(ax, *d65_pt)) is True
+    assert 'Illuminant D65' in cur._annot.get_text()
+    assert graph.on_motion(_motion(ax, *flat_pt)) is True
+    hover_text = cur._annot.get_text()
+    assert 'flat [Ref]' in hover_text
+    assert 'Illuminant E' in hover_text
+
+    # White-mix target marker shows Mix target label
+    graph.update(flat.spectrum, [cool, warm], current_item=flat, reference=None)
+    graph.apply_options('gamut', dict(DEFAULT_GAMUT_OPTIONS) | {'white_mix': True})
+    mix_d65_pt = locus_cls.XY_TO_TGT(D65_XY)
+    assert graph.on_motion(_motion(ax, float(mix_d65_pt[0]), float(mix_d65_pt[1]))) is True
+    assert 'Mix target: D65' in cur._annot.get_text()
+    graph.destroy()

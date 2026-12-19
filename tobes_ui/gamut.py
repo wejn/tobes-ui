@@ -361,6 +361,7 @@ class LocusGamutOverlay:  # pylint: disable=too-many-instance-attributes
         self._hull_line = None
         self._hull_fill = None
         self._mix_marker = None
+        self._mix_target: tuple[str, tuple[float, float]] | None = None
         self._info_text = None
         self._legend_entries: list[tuple[Any, str]] = []
 
@@ -368,6 +369,11 @@ class LocusGamutOverlay:  # pylint: disable=too-many-instance-attributes
     def legend_entries(self) -> list[tuple[Any, str]]:
         """Return ``(artist, label)`` entries for active gamut overlays."""
         return list(self._legend_entries)
+
+    @property
+    def mix_target(self) -> tuple[str, tuple[float, float]] | None:
+        """Return ``(label, target_coords)`` for the active white-mix marker, if any."""
+        return self._mix_target
 
     @staticmethod
     def _remove_artist(artist) -> None:
@@ -449,16 +455,24 @@ class LocusGamutOverlay:  # pylint: disable=too-many-instance-attributes
             self._hull_fill.set_xy(hull)
         return hull
 
-    def _sync_mix_marker(self, target_xy: tuple[float, float] | None) -> None:
+    def _sync_mix_marker(
+        self,
+        target_xy: tuple[float, float] | None,
+        *,
+        target_label: str | None = None,
+    ) -> None:
         if target_xy is None:
             self._remove_artist(self._mix_marker)
             self._mix_marker = None
+            self._mix_target = None
             return
         tgt = self._xy_to_tgt(target_xy)
+        tgt_pt = (float(tgt[0]), float(tgt[1]))
+        self._mix_target = (target_label or 'Target', tgt_pt)
         if self._mix_marker is None:
             (self._mix_marker,) = self._axis.plot(
-                [float(tgt[0])],
-                [float(tgt[1])],
+                [tgt_pt[0]],
+                [tgt_pt[1]],
                 marker='+',
                 color='#111111',
                 markersize=8,
@@ -467,7 +481,7 @@ class LocusGamutOverlay:  # pylint: disable=too-many-instance-attributes
                 zorder=12,
             )
         else:
-            self._mix_marker.set_data([float(tgt[0])], [float(tgt[1])])
+            self._mix_marker.set_data([tgt_pt[0]], [tgt_pt[1]])
 
     def _sync_info_text(self, text: str) -> None:
         if not text:
@@ -538,7 +552,7 @@ class LocusGamutOverlay:  # pylint: disable=too-many-instance-attributes
 
         if bool(gamut_options.get('white_mix', False)):
             t_label, t_xy = target_white if target_white is not None else ('D65', D65_XY)
-            self._sync_mix_marker(t_xy)
+            self._sync_mix_marker(t_xy, target_label=t_label)
             ch_src = hull_samples if mix_samples is None else mix_samples
             mix_res = solve_whitepoint_mix(
                 [(name, xyz) for name, xyz, _pt in ch_src],

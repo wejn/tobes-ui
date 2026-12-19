@@ -359,6 +359,9 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         build_illuminants_option_spec(),
     )
 
+    HOVER_HIT_RADIUS_PT = 8.0
+    HOVER_MAX_ITEMS = 3
+
     REQUIRED_CONSTANTS = (
         'PLOT_CALLABLE',  # ~plot_planckian_locus_in_chromaticity_diagram_CIE1931
         'XY_TO_TGT',  # some xy -> target coords callable
@@ -403,6 +406,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
 
         self._point = None  # no point (yet)
         self._current_point: tuple[float, float] | None = None
+        self._current_label: str | None = None
         self._legend = None
         self._legend_handles: tuple[object, ...] = ()
         self._legend_labels: tuple[str, ...] = ()
@@ -484,7 +488,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         return None if evaluated is None else evaluated[1]
 
     def _create_shadow(self, _key, payload):
-        spec, _is_ref = payload
+        spec, is_ref = payload
         coll = self._axis.scatter(
             [], [],
             s=42,
@@ -495,7 +499,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
             alpha=0.5,
             zorder=8,
         )
-        return coll, {'spec': spec}
+        return coll, {'spec': spec, 'is_ref': is_ref, 'point': None}
 
     def _update_shadow_data(self, entry, payload):
         spec, _is_ref = payload
@@ -505,10 +509,12 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         else:
             entry.artist.set_offsets([[point[0], point[1]]])
         entry.meta['spec'] = spec
+        entry.meta['point'] = point
 
     @staticmethod
     def _update_shadow_style(entry, payload):
         _spec, is_ref = payload
+        entry.meta['is_ref'] = is_ref
         if is_ref:
             entry.artist.set_edgecolors('#111111')
             entry.artist.set_linewidths(1.2)
@@ -626,9 +632,53 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._legend_handles = handles
         self._legend_labels = labels
 
+    @staticmethod
+    def _format_hover_name(name: str, max_len: int = 28) -> str:
+        return name if len(name) <= max_len else name[: max_len - 3] + '...'
+
+    def _hover_candidates(self) -> list[tuple[int, tuple[float, float], str]]:
+        candidates: list[tuple[int, tuple[float, float], str]] = []
+        if self._current_point is not None and self._current_label:
+            candidates.append((0, self._current_point, self._current_label))
+        for entry in self._shadow_pool.values():
+            pt = entry.meta.get('point')
+            spec = entry.meta.get('spec')
+            if pt is None or spec is None:
+                continue
+            base = spec.name or 'spectrum'
+            label = f'{base} [Ref]' if entry.meta.get('is_ref') else base
+            candidates.append((1, pt, label))
+        for label, pt in self._illuminants_overlay.points:
+            candidates.append((2, pt, label))
+        if self._gamut_overlay.mix_target is not None:
+            t_label, pt = self._gamut_overlay.mix_target
+            candidates.append((3, pt, f'Mix target: {t_label}'))
+        return candidates
+
+    def _hover_labels(self, x: float, y: float) -> list[str]:
+        candidates = self._hover_candidates()
+        if not candidates:
+            return []
+        px, py = self._axis.transData.transform((x, y))
+        radius_px = self.HOVER_HIT_RADIUS_PT * (float(self._fig.dpi) / 72.0)
+        hits: list[tuple[float, int, str]] = []
+        for priority, pt, label in candidates:
+            cx, cy = self._axis.transData.transform(pt)
+            dist_px = math.hypot(float(cx - px), float(cy - py))
+            if dist_px <= radius_px:
+                hits.append((dist_px, priority, label))
+        if not hits:
+            return []
+        hits.sort(key=lambda item: (item[0], item[1]))
+        labels = [self._format_hover_name(h[2]) for h in hits[: self.HOVER_MAX_ITEMS]]
+        if len(hits) > self.HOVER_MAX_ITEMS:
+            labels.append(f'(+{len(hits) - self.HOVER_MAX_ITEMS} more)')
+        return labels
+
     def _clear(self):
         """Hide plotted chromaticity point, clear shadows, sync overlays, and restore title."""
         self._current_point = None
+        self._current_label = None
         if self._point is not None:
             self._point.set_data([], [])
             self._point.set_visible(False)
@@ -639,7 +689,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._axis.set_title(self.DEFAULT_TITLE)  # pylint: disable=no-member
 
     def on_motion(self, event) -> bool:
-        """Show cross-style X/Y cursor and coordinate annotation at pointer."""
+        """Show cross-style X/Y cursor, coordinates, and hovered point/shadow labels."""
         if (
             event is None
             or event.inaxes is not self._axis
@@ -652,10 +702,11 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         if not (math.isfinite(x) and math.isfinite(y)):
             return self._cursor.hide()
         x_name, y_name = type(self).COORD_NAMES  # pylint: disable=no-member
+        lines = [f'{x_name}: {x:.4f}', f'{y_name}: {y:.4f}', *self._hover_labels(x, y)]
         readout = CursorReadout(
             x=x,
             y=y,
-            text=f'{x_name}: {x:.4f}\n{y_name}: {y:.4f}',
+            text='\n'.join(lines),
             show_dot=False,
             show_vline=True,
             show_hline=True,
@@ -684,6 +735,12 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
             return
 
         self._current_point = (float(point[0]), float(point[1]))
+        base_name = spectrum.name or 'Current'
+        is_ref = (
+            self._reference is not None
+            and self._primary_key(spectrum) == item_key(self._reference)
+        )
+        self._current_label = f'{base_name} [Ref]' if is_ref else base_name
         if self._point is not None:
             self._point.set_data([point[0]], [point[1]])
             self._point.set_visible(True)
