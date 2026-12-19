@@ -18,6 +18,7 @@ from tobes_ui.plot_view import (
 from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import ShortcutRegistry
+from tobes_ui.ui_state import UiStateStore
 from tobes_ui.window_state import WindowStateStore
 
 
@@ -208,6 +209,10 @@ class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-pub
         if self.status_bar.last_window_title is None:
             self.status_bar.last_window_title = initial_title
         self.reload_icons_calls = 0
+        self.history_visible = False
+        self.capture_options_visible = False
+        self.graph_options_visible = False
+        self.history_sash: int | None = None
 
     def build(self, _config) -> None:
         """Accept config cleanly without creating Tk widgets."""
@@ -328,6 +333,7 @@ class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-pub
 
     def show_history_panel(self, show: bool) -> None:
         """Show/hide optional history container stub."""
+        self.history_visible = bool(show)
         if self.plot_area.main_frame is not None and self.history.frame is not None:
             if show:
                 self.plot_area.main_frame.set_collapsible(
@@ -338,6 +344,7 @@ class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-pub
 
     def show_capture_options_panel(self, show: bool) -> None:
         """Show/hide optional capture panel stub."""
+        self.capture_options_visible = bool(show)
         if self.plot_area.plot_and_opt_frame is not None and self.capture.frame is not None:
             self.plot_area.plot_and_opt_frame.show_collapsible(
                 self.capture.frame, bool(show)
@@ -345,6 +352,7 @@ class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-pub
 
     def show_graph_options_panel(self, show: bool) -> None:
         """Show/hide optional graph options panel stub."""
+        self.graph_options_visible = bool(show)
         if (
             self.plot_area.plot_and_opt_frame is not None
             and self.plot_area.graph_options_frame is not None
@@ -352,6 +360,26 @@ class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-pub
             self.plot_area.plot_and_opt_frame.show_collapsible(
                 self.plot_area.graph_options_frame, bool(show)
             )
+
+    def history_panel_visible(self) -> bool:
+        """Return whether fake history panel is open."""
+        return self.history_visible
+
+    def capture_options_panel_visible(self) -> bool:
+        """Return whether fake capture options panel is open."""
+        return self.capture_options_visible
+
+    def graph_options_panel_visible(self) -> bool:
+        """Return whether fake graph options panel is open."""
+        return self.graph_options_visible
+
+    def get_history_sash(self) -> int | None:
+        """Return fake history sash position."""
+        return self.history_sash
+
+    def set_history_sash(self, pos: int) -> None:
+        """Store fake history sash position."""
+        self.history_sash = int(pos)
 
     def update_graph_options_height(self, _height: int = 0) -> None:
         """Update optional collapsible pane size stub."""
@@ -474,6 +502,7 @@ def make_headless_plot_gui(  # pylint: disable=too-many-arguments,too-many-local
         settings_store=store,
         graph_options_store=GraphOptionsStore(),
         window_state_store=WindowStateStore(),
+        ui_state_store=UiStateStore(),
         view=fake_view,
         acquisition=acquisition,
         io=io,

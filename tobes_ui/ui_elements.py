@@ -404,6 +404,7 @@ class CollapsiblePanedWindow(tk.PanedWindow):
         self._collapsible_panel = None
         self._main_panel = None
         self._last_pos = {}
+        self._pending_sash_panel = None
         self._max_collapsible_fraction = max_collapsible_fraction
         self._max_size_cb: dict[object, Callable[[], int]] = {}
 
@@ -507,6 +508,12 @@ class CollapsiblePanedWindow(tk.PanedWindow):
         elif cur_size < coll_min:
             self._place_collapsible_size(coll_min, bd)
 
+    def _current_total_size(self) -> int:
+        try:
+            return int(self.winfo_width() if self._is_horizontal() else self.winfo_height())
+        except (tk.TclError, ValueError, TypeError):
+            return 0
+
     def _on_configure(self, _event=None) -> None:
         if getattr(self, '_max_collapsible_fraction', None) is None or self._main_panel is None:
             return
@@ -514,6 +521,16 @@ class CollapsiblePanedWindow(tk.PanedWindow):
             if self._collapsible_panel is None:
                 self.paneconfigure(self._main_panel, minsize=0)
                 return
+            if self._pending_sash_panel == self._collapsible_panel:
+                bounds = self._pane_bounds(self._collapsible_panel)
+                if bounds is not None:
+                    self._pending_sash_panel = None
+                    _bd, coll_min, _max_coll, main_min = bounds
+                    self.paneconfigure(self._main_panel, minsize=main_min)
+                    self.paneconfigure(self._collapsible_panel, minsize=coll_min)
+                    self.update_idletasks()
+                    if self._collapsible_panel in self._last_pos:
+                        self.sash_place(0, *self._last_pos[self._collapsible_panel])
             self._apply_fraction_constraints()
         except tk.TclError:
             pass
@@ -525,10 +542,13 @@ class CollapsiblePanedWindow(tk.PanedWindow):
             self.update_idletasks()
             bounds = self._pane_bounds(panel)
             if bounds is None:
+                self._pending_sash_panel = panel
                 return
+            self._pending_sash_panel = None
             bd, coll_min, _max_coll, main_min = bounds
             self.paneconfigure(self._main_panel, minsize=main_min)
             self.paneconfigure(panel, minsize=coll_min)
+            self.update_idletasks()
             if panel in self._last_pos:
                 self.sash_place(0, *self._last_pos[panel])
             else:
@@ -541,10 +561,54 @@ class CollapsiblePanedWindow(tk.PanedWindow):
         """Hide the active collapsible panel while preserving its last sash position."""
         if not self._collapsible_panel:
             return
-        if self._main_panel:
+        self._pending_sash_panel = None
+        if self._main_panel and self._current_total_size() > 1:
             self._last_pos[self._collapsible_panel] = self.sash_coord(0)
         self.forget(self._collapsible_panel)
         self._collapsible_panel = None
+
+    def is_collapsible_visible(self, panel) -> bool:
+        """Return whether ``panel`` is currently displayed in the collapsible slot."""
+        return panel is not None and panel == self._collapsible_panel
+
+    def get_collapsible_sash(self, panel) -> int | None:
+        """Return the current or last-saved sash coordinate for ``panel``."""
+        if panel is None:
+            return None
+        axis_idx = 0 if self._is_horizontal() else 1
+        if (
+            panel == self._collapsible_panel
+            and self._main_panel is not None
+            and self._current_total_size() > 1
+        ):
+            try:
+                val = int(self.sash_coord(0)[axis_idx])
+                if val > 0:
+                    return val
+            except (tk.TclError, IndexError, ValueError, TypeError):
+                pass
+        if panel in self._last_pos:
+            val = int(self._last_pos[panel][axis_idx])
+            if val > 0:
+                return val
+        return None
+
+    def set_collapsible_sash(self, panel, pos: int) -> None:
+        """Pre-seed or immediately apply a sash position for ``panel``."""
+        if panel is None or pos <= 0:
+            return
+        coord = (int(pos), 0) if self._is_horizontal() else (0, int(pos))
+        self._last_pos[panel] = coord
+        if panel == self._collapsible_panel and self._main_panel is not None:
+            if self._current_total_size() > 1:
+                try:
+                    self.sash_place(0, *coord)
+                    self._apply_fraction_constraints()
+                except tk.TclError:
+                    pass
+                self._pending_sash_panel = None
+            else:
+                self._pending_sash_panel = panel
 
     def set_collapsible(self, panel, *, max_size: Callable[[], int] | None = None):
         """Sets collapsible panel. Replaces old if any."""

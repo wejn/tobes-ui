@@ -684,6 +684,11 @@ class PlotView:  # pylint: disable=too-many-public-methods
         sb_w = self.history.scrollbar.winfo_reqwidth()
         return max(base, self.history.table.natural_width() + sb_w + 4)
 
+    def _sync_toggle_button(self, name: str, active: bool) -> None:
+        btn = self.toolbar.buttons.get(name)
+        if btn is not None and hasattr(btn, 'set_state'):
+            btn.set_state(bool(active))
+
     def show_history_panel(self, show: bool) -> None:
         """Show or hide the collapsible history panel."""
         main_frame = self.plot_area.main_frame
@@ -693,18 +698,56 @@ class PlotView:  # pylint: disable=too-many-public-methods
             )
         else:
             main_frame.set_collapsible(None)
+        self._sync_toggle_button('history_toggle_button', show)
 
     def show_capture_options_panel(self, show: bool) -> None:
         """Show or hide the capture options panel independently of graph options."""
         self.plot_area.plot_and_opt_frame.show_collapsible(
             self.capture.frame, bool(show)
         )
+        self._sync_toggle_button('capture_options_toggle_button', show)
 
     def show_graph_options_panel(self, show: bool) -> None:
         """Show or hide the graph options panel independently of capture options."""
         self.plot_area.plot_and_opt_frame.show_collapsible(
             self.plot_area.graph_options_frame, bool(show)
         )
+        self._sync_toggle_button('graph_options_toggle_button', show)
+
+    def history_panel_visible(self) -> bool:
+        """Return whether the history panel is currently visible."""
+        main_frame = self.plot_area.main_frame
+        if main_frame is None or self.history.frame is None:
+            return False
+        return bool(main_frame.is_collapsible_visible(self.history.frame))
+
+    def capture_options_panel_visible(self) -> bool:
+        """Return whether the capture options panel is currently visible."""
+        frame = self.plot_area.plot_and_opt_frame
+        if frame is None or self.capture.frame is None:
+            return False
+        return bool(frame.is_collapsible_visible(self.capture.frame))
+
+    def graph_options_panel_visible(self) -> bool:
+        """Return whether the graph options panel is currently visible."""
+        frame = self.plot_area.plot_and_opt_frame
+        if frame is None or self.plot_area.graph_options_frame is None:
+            return False
+        return bool(frame.is_collapsible_visible(self.plot_area.graph_options_frame))
+
+    def get_history_sash(self) -> int | None:
+        """Return the current or last-remembered history panel sash position."""
+        main_frame = self.plot_area.main_frame
+        if main_frame is None or self.history.frame is None:
+            return None
+        return main_frame.get_collapsible_sash(self.history.frame)
+
+    def set_history_sash(self, pos: int) -> None:
+        """Set or pre-seed the history panel sash position."""
+        main_frame = self.plot_area.main_frame
+        if main_frame is None or self.history.frame is None:
+            return
+        main_frame.set_collapsible_sash(self.history.frame, pos)
 
     def update_graph_options_height(self, _height: int = 0) -> None:
         """Update collapsible pane size when graph options height changes."""

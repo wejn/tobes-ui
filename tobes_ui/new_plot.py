@@ -16,6 +16,7 @@ from tobes_ui.app_settings import (
     AppSettings,
     AppSettingsStore,
     default_graph_options_path,
+    default_ui_state_path,
     default_window_state_path,
     log_level_enum,
 )
@@ -43,6 +44,7 @@ from tobes_ui.spectrometer import Spectrometer
 from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import ActionSpec, GraphTypeDropdown, set_icon_size
+from tobes_ui.ui_state import UiState, UiStateStore
 from tobes_ui.window_state import (
     WindowStateStore,
     apply_window_maximized,
@@ -64,7 +66,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         item['graph_key']: item['name'] for item in GraphTypeDropdown.GRAPHS
     }
 
-    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
         self,
         root,
         spectrometer,
@@ -78,6 +80,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         settings_store: AppSettingsStore | None = None,
         graph_options_store: GraphOptionsStore | None = None,
         window_state_store: WindowStateStore | None = None,
+        ui_state_store: UiStateStore | None = None,
         view: PlotView | None = None,
         acquisition: AcquisitionRunner | None = None,
         io: SpectrumIO | None = None,
@@ -97,6 +100,8 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             log_level=log_level,
         )
         restore_maximized = self._init_window_state(settings_store, window_state_store)
+        self._ui_state_store = self._resolve_ui_state_store(settings_store, ui_state_store)
+        self._loaded_ui_state = UiState()
         set_level(log_level_enum(self._settings.log_level))
         self._state = PlotState(
             history_size=self._settings.history_size,
@@ -161,6 +166,35 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             if acquisition is not None
             else (refresh_type if spectrometer else RefreshType.DISABLED)
         )
+        self._init_ui_state()
+
+    @staticmethod
+    def _resolve_ui_state_store(
+        settings_store: AppSettingsStore | None,
+        ui_state_store: UiStateStore | None,
+    ) -> UiStateStore:
+        if ui_state_store is not None:
+            return ui_state_store
+        if settings_store is None:
+            return UiStateStore(path=default_ui_state_path())
+        if settings_store.path is None:
+            return UiStateStore()
+        return UiStateStore(path=settings_store.path.with_name('ui_state.json'))
+
+    def _init_ui_state(self) -> None:
+        if not self._settings.remember_ui_state:
+            self._remove_persisted_ui_state()
+            return
+        loaded = self._ui_state_store.load()
+        self._loaded_ui_state = loaded
+        if loaded.history_sash is not None:
+            self._view.set_history_sash(loaded.history_sash)
+        if loaded.history_open:
+            self.action_show_history_panel(True)
+        if loaded.capture_options_open and self.refresh_type != RefreshType.DISABLED:
+            self.action_show_capture_options_panel(True)
+        if loaded.graph_options_open:
+            self.action_show_graph_options_panel(True)
 
     def _init_window_state(
         self,
@@ -365,6 +399,33 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         except OSError as exc:
             LOGGER.warning("Failed to remove window state file: %s", exc)
 
+    def _capture_ui_state(self) -> UiState:
+        sash = self._view.get_history_sash()
+        effective_sash = sash if sash is not None else self._loaded_ui_state.history_sash
+        capture_open = (
+            self._loaded_ui_state.capture_options_open
+            if self.refresh_type == RefreshType.DISABLED
+            else self._view.capture_options_panel_visible()
+        )
+        return UiState(
+            history_open=self._view.history_panel_visible(),
+            capture_options_open=capture_open,
+            graph_options_open=self._view.graph_options_panel_visible(),
+            history_sash=effective_sash,
+        )
+
+    def _save_persisted_ui_state(self) -> None:
+        try:
+            self._ui_state_store.save(self._capture_ui_state())
+        except OSError as exc:
+            LOGGER.warning("Failed to save UI state: %s", exc)
+
+    def _remove_persisted_ui_state(self) -> None:
+        try:
+            self._ui_state_store.remove()
+        except OSError as exc:
+            LOGGER.warning("Failed to remove UI state file: %s", exc)
+
     def apply_app_settings(
         self, settings: AppSettings, *, persist: bool = True
     ) -> None:
@@ -386,23 +447,32 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             self._graph.redraw()
 
         if persist:
-            try:
-                self._settings_store.save(settings)
-            except OSError as exc:
-                LOGGER.warning("Failed to save application options: %s", exc)
-                self._update_status(f'Failed to save application options: {exc}')
-            else:
-                self._update_status('Application options saved.')
-            if settings.save_graph_options:
-                self._save_persisted_graph_options()
-            else:
-                self._remove_persisted_graph_options()
-            if settings.window_geometry_mode == 'off':
-                self._remove_persisted_window_state()
-            else:
-                self._save_persisted_window_state()
+            self._persist_app_settings(settings)
         else:
             self._update_status('Application options applied (not saved).')
+
+    def _persist_app_settings(self, settings: AppSettings) -> None:
+        """Persist application settings and reconcile dependent sidecar files."""
+        try:
+            self._settings_store.save(settings)
+        except OSError as exc:
+            LOGGER.warning("Failed to save application options: %s", exc)
+            self._update_status(f'Failed to save application options: {exc}')
+        else:
+            self._update_status('Application options saved.')
+        if settings.save_graph_options:
+            self._save_persisted_graph_options()
+        else:
+            self._remove_persisted_graph_options()
+        if settings.window_geometry_mode == 'off':
+            self._remove_persisted_window_state()
+        else:
+            self._save_persisted_window_state()
+        if settings.remember_ui_state:
+            self._save_persisted_ui_state()
+        else:
+            self._loaded_ui_state = UiState()
+            self._remove_persisted_ui_state()
 
     def _action_app_options(self):
         """Open the Application Options dialog and apply/persist confirmed changes."""
@@ -796,6 +866,8 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         self._cancel_pending_motion()
         if self._settings.window_geometry_mode != 'off':
             self._save_persisted_window_state()
+        if self._settings.remember_ui_state:
+            self._save_persisted_ui_state()
 
     def _on_close(self):
         close_window(self._root, self._acquisition, before_close=self._before_close)
