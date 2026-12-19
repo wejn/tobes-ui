@@ -1,5 +1,7 @@
 """Graphs plotted for the new plot."""
 
+# pylint: disable=too-many-lines
+
 from dataclasses import dataclass
 import math
 import warnings
@@ -21,6 +23,7 @@ import numpy as np
 
 from .artist_pool import ArtistPool
 from .common import ColourBug1426Workaround, safe_colour_eval, spectrum_to_sd_and_xyz
+from .gamut import D65_XY, DEFAULT_GAMUT_OPTIONS, LocusGamutOverlay
 from .graph_base import (
     CursorReadout,
     Graph,
@@ -32,6 +35,7 @@ from .graph_base import (
     item_key,
 )
 from .graph_cri import GraphCRI
+from .graph_options import build_gamut_option_spec
 from .graph_overlay import GraphOverlay
 from .rainbow_source import DEFAULT_RAINBOW_MODE, get_rainbow_strip
 from .tm30_cvg import (
@@ -348,6 +352,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
             show_legend_toggle=True,
             show_shadows_toggle=True,
         ),
+        build_gamut_option_spec(),
     )
 
     REQUIRED_CONSTANTS = (
@@ -392,8 +397,12 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._point = None  # no point (yet)
         self._current_point: tuple[float, float] | None = None
         self._legend = None
-        self._legend_label: str | None = None
+        self._legend_handles: tuple[object, ...] = ()
+        self._legend_labels: tuple[str, ...] = ()
         self._shadow_pool = ArtistPool()
+        self._gamut_overlay = LocusGamutOverlay(
+            self._axis, type(self).XY_TO_TGT  # pylint: disable=no-member
+        )
         self._cursor = GraphCursor(self._axis, canvas=self._canvas)
         self._xlim = self._axis.get_xlim()
         self._ylim = self._axis.get_ylim()
@@ -408,18 +417,28 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
     def _show_shadows(self) -> bool:
         return bool(self._options.get('display', {}).get('show_shadows', False))
 
-    def _compute_locus_point(self, spectrum):
-        """Compute target chromaticity coordinates for spectrum, or None if empty."""
+    def _gamut_options(self) -> dict[str, bool]:
+        raw = self._options.get('gamut', {})
+        return {k: bool(raw.get(k, v)) for k, v in DEFAULT_GAMUT_OPTIONS.items()}
+
+    def _compute_locus_xyz_and_point(self, spectrum):
+        """Compute ``(XYZ, target_xy_or_uv)`` for ``spectrum``, or ``None`` if empty."""
         if spectrum is None or spectrum.series().empty:
             return None
         spd = spectrum.to_spectral_distribution()
         with warnings.catch_warnings():
             warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
-            xy_point = XYZ_to_xy(sd_to_XYZ(spd))
+            xyz = np.asarray(sd_to_XYZ(spd), dtype=float)
+            xy_point = XYZ_to_xy(xyz)
         tgt = type(self).XY_TO_TGT(xy_point)  # pylint: disable=no-member
         if not (math.isfinite(tgt[0]) and math.isfinite(tgt[1])):
             return None
-        return tgt
+        return (xyz, (float(tgt[0]), float(tgt[1])), (float(xy_point[0]), float(xy_point[1])))
+
+    def _compute_locus_point(self, spectrum):
+        """Compute target chromaticity coordinates for spectrum, or None if empty."""
+        evaluated = self._compute_locus_xyz_and_point(spectrum)
+        return None if evaluated is None else evaluated[1]
 
     def _create_shadow(self, _key, payload):
         spec, _is_ref = payload
@@ -483,47 +502,95 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
             update_style_fn=self._update_shadow_style,
         )
 
+    def _resolve_target_white(self):
+        if self._reference is None:
+            return (None, ('D65', D65_XY))
+        ref_spec = extract_spectrum(self._reference)
+        ref_eval = self._compute_locus_xyz_and_point(ref_spec) if ref_spec is not None else None
+        if ref_spec is None or ref_eval is None:
+            return (None, ('D65', D65_XY))
+        return (item_key(self._reference), (f'Ref ({ref_spec.name})', ref_eval[2]))
+
+    def _sync_gamut_overlay(self, spectrum, additional_items) -> None:
+        opts = self._gamut_options()
+        if not (opts['show_hull'] or opts['white_mix']):
+            self._gamut_overlay.sync(opts, [])
+            return
+
+        ref_key, target_white = self._resolve_target_white()
+        hull_samples = []
+        mix_samples = []
+        seen: set[object] = set()
+        items = ([] if spectrum is None else [(self._primary_key(spectrum), spectrum)]) + [
+            (item_key(it), extract_spectrum(it)) for it in additional_items
+        ]
+        for key, spec in items:
+            if key in seen or spec is None or spec.series().empty:
+                continue
+            seen.add(key)
+            evaluated = self._compute_locus_xyz_and_point(spec)
+            if evaluated is None:
+                continue
+            sample = (spec.name or 'spectrum', evaluated[0], evaluated[1])
+            hull_samples.append(sample)
+            if ref_key is None or key != ref_key:
+                mix_samples.append(sample)
+
+        self._gamut_overlay.sync(
+            opts, hull_samples, mix_samples=mix_samples, target_white=target_white
+        )
+
     def _remove_legend(self):
         if self._legend is not None:
             self._legend.remove()
             self._legend = None
-        self._legend_label = None
+        self._legend_handles = ()
+        self._legend_labels = ()
 
     def _sync_legend(self):
-        if not self._show_legend or self._current_point is None or self._point is None:
+        entries = []
+        if self._current_point is not None and self._point is not None:
+            x_name, y_name = type(self).COORD_NAMES  # pylint: disable=no-member
+            entries.append((
+                self._point,
+                f'{x_name}={self._current_point[0]:.4f}, {y_name}={self._current_point[1]:.4f}',
+            ))
+        entries.extend(self._gamut_overlay.legend_entries)
+        if not self._show_legend or not entries:
             self._remove_legend()
             return
 
-        x_name, y_name = type(self).COORD_NAMES  # pylint: disable=no-member
-        label = (
-            f'{x_name}={self._current_point[0]:.4f}, '
-            f'{y_name}={self._current_point[1]:.4f}'
-        )
-        if self._legend is not None:
-            if label != self._legend_label:
-                self._legend.get_texts()[0].set_text(label)
-                self._legend_label = label
+        handles = tuple(item[0] for item in entries)
+        labels = tuple(item[1] for item in entries)
+        if self._legend is not None and handles == self._legend_handles:
+            if labels != self._legend_labels:
+                for text, lbl in zip(self._legend.get_texts(), labels):
+                    text.set_text(lbl)
+                self._legend_labels = labels
             return
 
+        self._remove_legend()
         self._legend = self._axis.legend(
-            [self._point],
-            [label],
+            list(handles),
+            list(labels),
             loc='upper right',
             framealpha=0.8,
             fontsize='small',
             numpoints=1,
         )
         self._legend.set_zorder(15)
-        self._legend_label = label
+        self._legend_handles = handles
+        self._legend_labels = labels
 
     def _clear(self):
-        """Hide plotted chromaticity point, clear shadows/legend, and restore title."""
+        """Hide plotted chromaticity point, clear shadows, sync gamuts, and restore title."""
         self._current_point = None
-        self._remove_legend()
         if self._point is not None:
             self._point.set_data([], [])
             self._point.set_visible(False)
         self._shadow_pool.clear()
+        self._sync_gamut_overlay(None, [])
+        self._sync_legend()
         self._axis.set_title(self.DEFAULT_TITLE)  # pylint: disable=no-member
 
     def on_motion(self, event) -> bool:
@@ -556,10 +623,11 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         return self._cursor.hide()
 
     def destroy(self):
-        """Clear cursor, legend, and shadow dots and destroy locus graph."""
+        """Clear cursor, legend, shadow dots, and gamut overlays and destroy locus graph."""
         self._cursor.destroy()
         self._remove_legend()
         self._shadow_pool.clear()
+        self._gamut_overlay.destroy()
         super().destroy()
 
     def _update(self, spectrum, additional_items):
@@ -585,6 +653,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
                     zorder=10)
 
         self._sync_shadows(spectrum, additional_items)
+        self._sync_gamut_overlay(spectrum, additional_items)
         self._sync_legend()
 
         self._axis.set_title(spectrum.graph_title())
@@ -593,9 +662,10 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._ylim = self._axis.get_ylim()
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
-        """Toggle locus shadows or coordinate legend on display option changes."""
+        """Toggle locus shadows, coordinate legend, or gamut overlays on option changes."""
         prev_shadows = self._show_shadows
         prev_legend = self._show_legend
+        prev_gamut = self._gamut_options()
         super().apply_options(key, options)
         if key == 'display':
             redraw = False
@@ -607,6 +677,11 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
                 self._sync_legend()
                 redraw = True
             return OptionApplyResult(redraw=redraw)
+        if key == 'gamut' and self._gamut_options() != prev_gamut:
+            spectrum, additional_items = self._last_data
+            self._sync_gamut_overlay(spectrum, additional_items)
+            self._sync_legend()
+            return OptionApplyResult(redraw=True)
         return OptionApplyResult()
 
 

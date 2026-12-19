@@ -8,6 +8,7 @@ import pytest
 
 from tobes_ui.gamut import (
     D65_XY,
+    DEFAULT_GAMUT_OPTIONS,
     REFERENCE_GAMUTS,
     clip_convex_polygon,
     convex_hull_2d,
@@ -19,7 +20,7 @@ from tobes_ui.gamut import (
     solve_whitepoint_mix,
 )
 
-# pylint: disable=missing-function-docstring,protected-access,too-many-locals
+# pylint: disable=missing-function-docstring,protected-access,too-many-locals,too-many-statements
 
 
 def _gaussian_xyz(peak_nm: float, fwhm_nm: float) -> np.ndarray:
@@ -179,13 +180,9 @@ def test_gamut_control_and_option_spec_store_sharing():
     assert spec.key == 'gamut'
     assert spec.shared is True
     assert spec.control_cls is GamutControl
-    assert spec.default_data == {
-        'srgb': False,
-        'dci_p3': False,
-        'adobe_rgb': False,
-        'bt2020': False,
-        'show_hull': False,
-        'white_mix': False,
+    assert spec.default_data == DEFAULT_GAMUT_OPTIONS
+    assert set(spec.default_data) == {
+        'srgb', 'dci_p3', 'adobe_rgb', 'bt2020', 'show_hull', 'white_mix',
     }
 
     store = GraphOptionsStore()
@@ -216,3 +213,119 @@ def test_gamut_control_and_option_spec_store_sharing():
         assert events[-1]['bt2020'] is False
     finally:
         root.destroy()
+
+
+def _gaussian_spectrum(name: str, peak_nm: float, fwhm_nm: float):
+    from colour import sd_gaussian  # pylint: disable=import-outside-toplevel
+    from tests.test_graph_options import make_spectrum  # pylint: disable=import-outside-toplevel
+
+    sd = sd_gaussian(peak_nm, fwhm_nm, method='FWHM')
+    return make_spectrum(
+        {int(wl): float(val) for wl, val in zip(sd.wavelengths, sd.values)},
+        name=name,
+    )
+
+
+@pytest.mark.parametrize(
+    'locus_cls',
+    [
+        pytest.param('GraphCIE1931', id='cie1931'),
+        pytest.param('GraphCIE1960UCS', id='cie1960'),
+        pytest.param('GraphCIE1976UCS', id='cie1976'),
+    ],
+)
+def test_locus_graph_reference_gamuts_hull_coverage_and_white_mix(locus_cls):
+    import warnings  # pylint: disable=import-outside-toplevel
+    from matplotlib.backends.backend_agg import (  # pylint: disable=import-outside-toplevel
+        FigureCanvasAgg,
+    )
+    from tobes_ui import graphs as graphs_mod  # pylint: disable=import-outside-toplevel
+    from tobes_ui.captured_spectrum import (  # pylint: disable=import-outside-toplevel
+        CapturedSpectrum,
+    )
+    from tobes_ui.graph_base import OptionApplyResult  # pylint: disable=import-outside-toplevel
+    from tests.test_graph_options import make_canvas  # pylint: disable=import-outside-toplevel
+
+    cls = getattr(graphs_mod, locus_cls)
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    graph = cls(canvas)
+    bg_lines = len(canvas.axis.lines)
+
+    red = CapturedSpectrum(spectrum=_gaussian_spectrum('Red', 630.0, 20.0), visible=True)
+    green = CapturedSpectrum(spectrum=_gaussian_spectrum('Green', 525.0, 25.0), visible=True)
+    blue = CapturedSpectrum(spectrum=_gaussian_spectrum('Blue', 455.0, 20.0), visible=True)
+    ref_d65 = CapturedSpectrum(
+        spectrum=_gaussian_spectrum('WarmWhite', 575.0, 140.0), visible=True
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        # Default: zero extra gamut artists
+        graph.update(red.spectrum, [green, blue], current_item=red)
+        assert len(canvas.axis.lines) == bg_lines + 1
+
+        # Redundant off emit is a no-op
+        assert graph.apply_options('gamut', {'srgb': False}) == OptionApplyResult()
+
+        # Enable all 4 reference triangles
+        refs_on = dict(DEFAULT_GAMUT_OPTIONS) | {
+            'srgb': True, 'dci_p3': True, 'adobe_rgb': True, 'bt2020': True,
+        }
+        res = graph.apply_options('gamut', refs_on)
+        assert res == OptionApplyResult(redraw=True)
+        assert len(canvas.axis.lines) == bg_lines + 5
+        legend_texts = [t.get_text() for t in canvas.axis.get_legend().get_texts()]
+        for lbl in ('sRGB', 'DCI-P3', 'Adobe RGB', 'BT.2020'):
+            assert lbl in legend_texts
+        agg.draw()
+
+        # Enable hull with 3 visible spectra -> polygon + fill + coverage in legend
+        hull_on = refs_on | {'show_hull': True}
+        res = graph.apply_options('gamut', hull_on)
+        assert res == OptionApplyResult(redraw=True)
+        assert graph._gamut_overlay._hull_line is not None
+        assert graph._gamut_overlay._hull_fill is not None
+        legend_texts = [t.get_text() for t in canvas.axis.get_legend().get_texts()]
+        assert any('sRGB:' in txt and '% cov' in txt and '% area' in txt for txt in legend_texts)
+        assert any('Gamut hull (3 pts)' in txt for txt in legend_texts)
+
+        # Enable white mix -> targets D65 and renders channel percentages
+        mix_on = hull_on | {'white_mix': True}
+        res = graph.apply_options('gamut', mix_on)
+        assert res == OptionApplyResult(redraw=True)
+        assert graph._gamut_overlay._mix_marker is not None
+        info = graph._gamut_overlay._info_text.get_text()
+        assert 'White mix -> D65:' in info
+        assert 'Red:' in info and 'Green:' in info and 'Blue:' in info
+        agg.draw()
+
+        # Setting a Reference spectrum targets it and excludes it from channel weights
+        graph.update(red.spectrum, [green, blue, ref_d65], current_item=red, reference=ref_d65)
+        info_ref = graph._gamut_overlay._info_text.get_text()
+        assert 'White mix -> Ref (WarmWhite):' in info_ref
+        assert 'WarmWhite:' not in info_ref
+
+        # Fewer than 3 visible spectra shows friendly note without crashing
+        graph.update(red.spectrum, [], current_item=red)
+        assert graph._gamut_overlay._hull_line is None
+        info_few = graph._gamut_overlay._info_text.get_text()
+        assert 'Gamut hull: need 3+ visible spectra' in info_few
+        assert 'Need 3+ visible spectra' in info_few
+
+        # Turning gamuts off removes all artists
+        res = graph.apply_options('gamut', dict(DEFAULT_GAMUT_OPTIONS))
+        assert res == OptionApplyResult(redraw=True)
+        assert len(canvas.axis.lines) == bg_lines + 1
+        assert graph._gamut_overlay._info_text is None
+
+        # Destroy cleans up even when active
+        graph.apply_options('gamut', {'srgb': True, 'show_hull': True, 'white_mix': True})
+        graph.update(red.spectrum, [green, blue], current_item=red)
+        graph.destroy()
+        assert len(canvas.axis.lines) == 0
+        assert not graph._gamut_overlay._ref_lines
+        assert graph._gamut_overlay._hull_line is None
+        assert graph._gamut_overlay._hull_fill is None
+        assert graph._gamut_overlay._mix_marker is None
+        assert graph._gamut_overlay._info_text is None

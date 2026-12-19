@@ -598,15 +598,23 @@ def test_graph_tm3018_enforces_clean_limits_and_centers_error_text():
 
 
 def test_locus_graph_class_attributes():
+    from tobes_ui.controls.gamut import GamutControl  # pylint: disable=import-outside-toplevel
+    from tobes_ui.gamut import DEFAULT_GAMUT_OPTIONS  # pylint: disable=import-outside-toplevel
+
     assert GraphCIE1931.ZOOMABLE is False
-    assert len(GraphCIE1931.OPTION_PANELS) == 1
-    spec = GraphCIE1931.OPTION_PANELS[0]
+    assert len(GraphCIE1931.OPTION_PANELS) == 2
+    spec, gamut_spec = GraphCIE1931.OPTION_PANELS
     assert spec.key == 'display'
     assert spec.control_cls is DisplayControl
     assert spec.shared is True
     assert spec.managed_keys == frozenset({'show_legend', 'show_shadows'})
+    assert gamut_spec.key == 'gamut'
+    assert gamut_spec.control_cls is GamutControl
+    assert gamut_spec.shared is True
+    assert gamut_spec.managed_keys == frozenset(DEFAULT_GAMUT_OPTIONS)
     assert GraphCIE1931.default_options() == {
-        'display': {'show_legend': True, 'show_shadows': False}
+        'display': {'show_legend': True, 'show_shadows': False},
+        'gamut': dict(DEFAULT_GAMUT_OPTIONS),
     }
 
 
