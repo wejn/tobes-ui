@@ -33,10 +33,13 @@ from tobes_ui.common_gui import (
     AcquisitionRunner,
     SpectrumPipeline,
     attach_tk_canvas_size_sync,
+    attach_window_dpi_awareness,
     close_window,
     configure_default_styles,
     configure_window,
+    create_hidpi_root,
     set_status_label,
+    sync_tk_canvas_size,
 )
 from tobes_ui.cursor_layout import place_annotation_in_axes
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER, set_level
@@ -793,6 +796,14 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
         fig.set_layout_engine('compressed')
         attach_tk_canvas_size_sync(canvas)
 
+        def _on_dpi_change() -> None:
+            update_dpr = getattr(canvas, '_update_device_pixel_ratio', None)
+            if callable(update_dpr):
+                update_dpr()
+            sync_tk_canvas_size(canvas)
+
+        attach_window_dpi_awareness(self._root, _on_dpi_change)
+
         canvas.mpl_connect('pick_event', self._on_peak_pick)
         canvas.mpl_connect('scroll_event', self._on_plot_scroll)
         canvas.mpl_connect('motion_notify_event', self._on_motion)
@@ -969,7 +980,7 @@ if __name__ == "__main__": # pylint: disable=duplicate-code
             print("Spectrometer doesn't support WL calibration.")
             sys.exit(2)
 
-        root = tk.Tk()
+        root = create_hidpi_root()
         WavelengthCalibrationGUI(root, spectrometer)
         root.mainloop()
 

@@ -23,6 +23,7 @@ from tobes_ui.app_settings import (
     DEFAULT_LOG_LEVEL,
     log_level_enum,
 )
+from tobes_ui.common_gui import create_hidpi_root
 from tobes_ui.loader import Loader
 import tobes_ui.loaders
 from tobes_ui.logger import LogLevel, configure_logging, LOGGER
@@ -404,7 +405,7 @@ def main():  # pylint: disable=too-many-locals
 
     match argv.mode:
         case ToolMode.PLOT:
-            root = tk.Tk()
+            root = create_hidpi_root(tk.Tk)
             gui = PlotGUI(root,
                           spectrometer=meter,
                           initial_data=data,
@@ -422,7 +423,7 @@ def main():  # pylint: disable=too-many-locals
             if not meter.supports_wavelength_calibration():
                 print("Spectrometer doesn't support WL calibration.")
                 sys.exit(2)
-            root = tk.Tk()
+            root = create_hidpi_root(tk.Tk)
             gui = WavelengthCalibrationGUI(root, meter)
             _run_tk_gui(root, gui, meter=meter)
         case _:

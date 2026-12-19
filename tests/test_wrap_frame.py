@@ -806,3 +806,50 @@ def test_plot_gui_startup_hidpi_map_without_clipping_or_layout_warnings(tmp_path
         finally:
             gui.close()
             root.destroy()
+
+
+def test_plot_gui_hidpi_icons_canvas_and_cursor_blit():
+    from tobes_ui.types import GraphType  # pylint: disable=import-outside-toplevel
+    from tobes_ui.ui_elements import icon_pixel_size  # pylint: disable=import-outside-toplevel
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.overrideredirect(True)
+    gui = PlotGUI(
+        root,
+        None,
+        initial_data={
+            'sun.json': make_spectrum({wl: 30.0 for wl in range(380, 781, 10)}, name='sun')
+        },
+        graph_type=GraphType.SPECTRUM,
+        refresh_type=RefreshType.DISABLED,
+        graph_options_store=GraphOptionsStore(),
+    )
+    try:
+        root.update()
+        root.update_idletasks()
+        root.update()
+
+        expected_icon = icon_pixel_size(root)
+        btn = gui._view.toolbar.buttons['plot_save_button']
+        assert (btn._image_holder.width(), btn._image_holder.height()) == (
+            expected_icon,
+            expected_icon,
+        )
+
+        canvas = gui._view.plot_area.plot_canvas
+        tkc = canvas.get_tk_widget()
+        actual_size = (tkc.winfo_width(), tkc.winfo_height())
+        assert canvas.get_width_height(physical=True) == actual_size
+        assert (canvas._tkphoto.width(), canvas._tkphoto.height()) == actual_size
+        expected_dpr = tkc.winfo_fpixels('1i') / 96.0
+        if expected_dpr >= 1.0:
+            assert canvas.device_pixel_ratio == pytest.approx(expected_dpr, rel=1e-2)
+            assert canvas.figure.dpi == pytest.approx(100.0 * expected_dpr, rel=1e-2)
+
+        canvas.draw()
+        assert gui._graph._cursor.blit() is True
+    finally:
+        gui.close()

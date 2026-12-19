@@ -620,3 +620,20 @@ def test_cursor_blitting_tkagg_pending_idle_and_high_dpi_savefig():
         graph.destroy()
     finally:
         root.destroy()
+
+
+def test_cursor_blitting_succeeds_at_2x_hidpi_dpr():
+    fig = Figure(figsize=(5, 4), dpi=100)
+    ax = fig.add_subplot(111)
+    canvas = FigureCanvasAgg(fig)
+    assert canvas._set_device_pixel_ratio(2.0) is True
+    assert canvas.get_width_height(physical=True) == (1000, 800)
+    assert canvas.get_width_height(physical=False) == (500, 400)
+
+    spec = make_spectrum({wl: 100.0 for wl in range(380, 781, 10)}, name='flat')
+    graph = GraphLine(canvas, spectrum=spec)
+    canvas.draw()
+    assert graph._cursor._bg_size == (1000, 800)
+    assert graph.on_motion(_motion(ax, 550.0, 100.0)) is True
+    assert graph._cursor.blit() is True
+    graph.destroy()

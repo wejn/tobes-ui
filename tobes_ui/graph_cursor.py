@@ -68,6 +68,14 @@ def _canvas_supports_blit(canvas) -> bool:
     )
 
 
+def _canvas_physical_size(canvas) -> tuple[int, int]:
+    """Return canvas size in physical pixels when supported by Matplotlib."""
+    try:
+        return canvas.get_width_height(physical=True)
+    except TypeError:
+        return canvas.get_width_height()
+
+
 class GraphCursor:  # pylint: disable=too-many-instance-attributes
     """Lazy Matplotlib artist manager for interactive cursor dot, crosshair, and annotation."""
 
@@ -156,7 +164,7 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
             self.invalidate_background()
             return False
         size = (int(renderer.width), int(renderer.height))
-        if size != self._bg_size or self._canvas.get_width_height() != self._bg_size:
+        if size != self._bg_size or _canvas_physical_size(self._canvas) != self._bg_size:
             self.invalidate_background()
             return False
         self._canvas.restore_region(self._bg)

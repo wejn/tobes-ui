@@ -2,7 +2,11 @@
 
 import atexit
 from collections import deque
+import ctypes
 from dataclasses import dataclass, field
+import re
+import subprocess
+import sys
 import threading
 import tkinter as tk
 from tkinter import font as tkfont, ttk
@@ -22,6 +26,140 @@ from tobes_ui.types import RefreshType
 
 DEFAULT_GEOMETRY = "1024x680"
 DEFAULT_MINSIZE = (800, 520)
+_GEOMETRY_RE = re.compile(r'^(\d+)x(\d+)$')
+_XFT_DPI_RE = re.compile(r'^Xft\.dpi:\s*([0-9]+(?:\.[0-9]+)?)$', re.MULTILINE)
+
+
+def enable_hidpi_awareness() -> bool:
+    """Opt into per-monitor DPI awareness on Windows before creating Tk root."""
+    if sys.platform != 'win32':
+        return False
+    try:
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        func = user32.SetProcessDpiAwarenessContext
+        func.argtypes = [ctypes.c_void_p]
+        func.restype = ctypes.c_bool
+        if func(ctypes.c_void_p(-4)):
+            return True
+    except (AttributeError, OSError):
+        pass
+    try:
+        shcore = ctypes.windll.shcore  # type: ignore[attr-defined]
+        if shcore.SetProcessDpiAwareness(2) == 0:
+            return True
+    except (AttributeError, OSError):
+        pass
+    try:
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        return bool(user32.SetProcessDPIAware())
+    except (AttributeError, OSError):
+        return False
+
+
+def query_xft_dpi() -> float | None:
+    """Query X11 ``Xft.dpi`` via ``xrdb -query`` and return a sane DPI value or ``None``."""
+    try:
+        proc = subprocess.run(
+            ['xrdb', '-query'],
+            capture_output=True,
+            text=True,
+            timeout=0.5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    match = _XFT_DPI_RE.search(proc.stdout)
+    if match is None:
+        return None
+    try:
+        dpi = float(match.group(1))
+    except ValueError:
+        return None
+    if 72.0 <= dpi <= 480.0:
+        return dpi
+    return None
+
+
+def configure_hidpi_scaling(root) -> float | None:
+    """Apply ``Xft.dpi`` to Tk scaling on Linux/X11 when Xft reports a different DPI."""
+    if sys.platform != 'linux' or not hasattr(root, 'tk') or not hasattr(root, 'winfo_fpixels'):
+        return None
+    try:
+        if root.tk.call('tk', 'windowingsystem') != 'x11':
+            return None
+        current_dpi = float(root.winfo_fpixels('1i'))
+    except (tk.TclError, ValueError, TypeError):
+        return None
+    xft_dpi = query_xft_dpi()
+    if xft_dpi is None or abs(xft_dpi - current_dpi) <= 1.0:
+        return None
+    try:
+        root.tk.call('tk', 'scaling', xft_dpi / 72.0)
+    except tk.TclError:
+        return None
+    return xft_dpi
+
+
+def create_hidpi_root(tk_factory: Callable[[], tk.Tk] | None = None) -> tk.Tk:
+    """Enable HiDPI awareness, create a Tk root window, and configure X11 scaling."""
+    enable_hidpi_awareness()
+    root = (tk.Tk if tk_factory is None else tk_factory)()
+    configure_hidpi_scaling(root)
+    return root
+
+
+def ui_dpi_scale(root) -> float:
+    """Return HiDPI UI scale factor relative to 96 DPI (clamped to >= 1.0)."""
+    if not hasattr(root, 'winfo_fpixels'):
+        return 1.0
+    try:
+        return max(1.0, float(root.winfo_fpixels('1i')) / 96.0)
+    except (tk.TclError, ValueError, TypeError):
+        return 1.0
+
+
+def attach_window_dpi_awareness(
+    root, on_dpi_change: Callable[[], None] | None = None
+) -> bool:
+    """Register Matplotlib's per-monitor DPI trace on Windows to rescale Tk styles and assets."""
+    if sys.platform != 'win32':
+        return False
+    if not (hasattr(root, 'wm_frame') and hasattr(root, 'tk') and hasattr(root, 'bind')):
+        return False
+    try:
+        from matplotlib.backends import _tkagg  # pylint: disable=import-outside-toplevel
+
+        frame_id = int(root.wm_frame(), 16)
+        dpi_var = tk.IntVar(master=root, value=96, name=f'window_dpi{frame_id}')
+        if not _tkagg.enable_dpi_awareness(frame_id, root.tk.interpaddr()):
+            return False
+    except (AttributeError, ImportError, OSError, tk.TclError, ValueError):
+        return False
+
+    def _on_write(*_args) -> None:
+        try:
+            new_dpi = int(dpi_var.get())
+            if new_dpi > 0:
+                root.tk.call('tk', 'scaling', new_dpi / 72.0)
+            configure_default_styles(root)
+            if on_dpi_change is not None:
+                on_dpi_change()
+        except tk.TclError:
+            pass
+
+    cbname = dpi_var.trace_add('write', _on_write)
+
+    def _cleanup(event=None) -> None:
+        if event is None or getattr(event, 'widget', None) is root:
+            try:
+                dpi_var.trace_remove('write', cbname)
+            except tk.TclError:
+                pass
+
+    root.bind('<Destroy>', _cleanup, add='+')
+    return True
 
 
 def configure_window(
@@ -35,8 +173,40 @@ def configure_window(
     """Configure standard window title, geometry, minsize, and close protocol."""
     root.title(title)
     root.protocol("WM_DELETE_WINDOW", on_close)
-    root.geometry(geometry)
-    root.minsize(*minsize)
+
+    effective_geometry = geometry
+    effective_minsize = minsize
+    scale = ui_dpi_scale(root)
+    if (
+        scale > 1.0
+        and hasattr(root, 'winfo_screenwidth')
+        and hasattr(root, 'winfo_screenheight')
+    ):
+        try:
+            screen_w = int(root.winfo_screenwidth())
+            screen_h = int(root.winfo_screenheight())
+        except (tk.TclError, ValueError, TypeError):
+            screen_w, screen_h = 0, 0
+        match = _GEOMETRY_RE.match(geometry)
+        if match is not None:
+            scaled_w = int(round(int(match.group(1)) * scale))
+            scaled_h = int(round(int(match.group(2)) * scale))
+            if screen_w > 0 and screen_h > 0:
+                scaled_w = min(scaled_w, int(screen_w * 0.9))
+                scaled_h = min(scaled_h, int(screen_h * 0.85))
+            effective_geometry = f'{scaled_w}x{scaled_h}'
+            effective_minsize = (
+                min(int(round(minsize[0] * scale)), scaled_w),
+                min(int(round(minsize[1] * scale)), scaled_h),
+            )
+        else:
+            effective_minsize = (
+                int(round(minsize[0] * scale)),
+                int(round(minsize[1] * scale)),
+            )
+
+    root.geometry(effective_geometry)
+    root.minsize(*effective_minsize)
 
 
 def configure_default_styles(root) -> None:

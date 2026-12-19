@@ -4,7 +4,6 @@
 from dataclasses import replace
 from datetime import datetime
 import sys
-import tkinter as tk
 from tkinter import messagebox, simpledialog
 from typing import Any, Literal
 
@@ -24,6 +23,7 @@ from tobes_ui.common_gui import (
     SpectrumPipeline,
     close_window,
     configure_window,
+    create_hidpi_root,
 )
 from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.graphs import graph_class_for_type
@@ -968,7 +968,7 @@ if __name__ == "__main__":  # pylint: disable=duplicate-code
             print("No spectrometer available", ex)
             sys.exit(1)
 
-        root = tk.Tk()
+        root = create_hidpi_root()
         gui = PlotGUI(
             root,
             spectrometer=spectrometer,

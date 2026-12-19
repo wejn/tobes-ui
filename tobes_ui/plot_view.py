@@ -11,8 +11,10 @@ from matplotlib.figure import Figure
 
 from tobes_ui.common_gui import (
     attach_tk_canvas_size_sync,
+    attach_window_dpi_awareness,
     configure_default_styles,
     set_status_label,
+    sync_tk_canvas_size,
 )
 from tobes_ui.controls.capture import CaptureControl
 from tobes_ui.controls.integration import IntegrationControl
@@ -191,6 +193,23 @@ class PlotView:  # pylint: disable=too-many-public-methods
         bottom_frame = self.build_bottom_frame(self.root)
         bottom_frame.grid(row=2, column=0, sticky="ew")
         self.set_status('Ready.')
+        attach_window_dpi_awareness(self.root, self.on_dpi_change)
+
+    def on_dpi_change(self) -> None:
+        """Refresh Matplotlib canvas DPR/size and toolbar/history icons after DPI change."""
+        canvas = self.plot_area.plot_canvas
+        if canvas is not None:
+            update_dpr = getattr(canvas, '_update_device_pixel_ratio', None)
+            if callable(update_dpr):
+                update_dpr()
+            sync_tk_canvas_size(canvas)
+        for widget in (*self.toolbar.buttons.values(), *self.history.buttons.values()):
+            reload_icon = getattr(widget, 'reload_icon', None)
+            if callable(reload_icon):
+                reload_icon()
+            reload_icons = getattr(widget, 'reload_icons', None)
+            if callable(reload_icons):
+                reload_icons()
 
     def build_icon_frame(
         self,

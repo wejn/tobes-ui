@@ -1579,3 +1579,142 @@ def test_attach_tk_canvas_size_sync_preserves_map_order_coalesces_and_cancels():
 
     headless_canvas = SimpleNamespace(get_tk_widget=SimpleNamespace)
     assert attach_tk_canvas_size_sync(headless_canvas)() is False
+
+
+def test_enable_hidpi_awareness_win32_fallback_and_non_win32(monkeypatch):
+    import sys  # pylint: disable=import-outside-toplevel
+    import tobes_ui.common_gui as cg  # pylint: disable=import-outside-toplevel
+
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    assert cg.enable_hidpi_awareness() is False
+
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    calls = []
+
+    class _CtxFunc:
+        argtypes = None
+        restype = None
+
+        def __call__(self, val):
+            calls.append(('ctx', val.value))
+            return True
+
+    fake_ctypes = SimpleNamespace(
+        c_void_p=lambda v: SimpleNamespace(value=v),
+        c_bool=bool,
+        windll=SimpleNamespace(
+            user32=SimpleNamespace(
+                SetProcessDpiAwarenessContext=_CtxFunc(),
+                SetProcessDPIAware=lambda: (calls.append(('aware',)), True)[1],
+            ),
+            shcore=SimpleNamespace(
+                SetProcessDpiAwareness=lambda lvl: (calls.append(('shcore', lvl)), 0)[1],
+            ),
+        ),
+    )
+    monkeypatch.setattr(cg, 'ctypes', fake_ctypes)
+    assert cg.enable_hidpi_awareness() is True
+    assert calls == [('ctx', -4)]
+
+    # Fall back to shcore if context call fails
+    calls.clear()
+    fake_ctypes.windll.user32.SetProcessDpiAwarenessContext = (
+        lambda _v: (_ for _ in ()).throw(AttributeError('missing'))
+    )
+    assert cg.enable_hidpi_awareness() is True
+    assert calls == [('shcore', 2)]
+
+    # Fall back to SetProcessDPIAware if shcore fails too
+    calls.clear()
+    fake_ctypes.windll.shcore.SetProcessDpiAwareness = (
+        lambda _lvl: (_ for _ in ()).throw(OSError('denied'))
+    )
+    assert cg.enable_hidpi_awareness() is True
+    assert calls == [('aware',)]
+
+
+def test_query_xft_dpi_and_configure_hidpi_scaling(monkeypatch):
+    import subprocess  # pylint: disable=import-outside-toplevel
+    import sys  # pylint: disable=import-outside-toplevel
+    import tobes_ui.common_gui as cg  # pylint: disable=import-outside-toplevel
+
+    monkeypatch.setattr(
+        subprocess,
+        'run',
+        lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout='Xft.dpi:\t192\n'),
+    )
+    assert cg.query_xft_dpi() == 192.0
+
+    monkeypatch.setattr(
+        subprocess,
+        'run',
+        lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout='Xft.dpi: 9999\n'),
+    )
+    assert cg.query_xft_dpi() is None
+
+    monkeypatch.setattr(
+        subprocess,
+        'run',
+        lambda *_a, **_kw: (_ for _ in ()).throw(OSError('no xrdb')),
+    )
+    assert cg.query_xft_dpi() is None
+
+    # configure_hidpi_scaling applies Xft.dpi when different from current Tk DPI
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    monkeypatch.setattr(cg, 'query_xft_dpi', lambda: 192.0)
+    tk_calls = []
+
+    class _Root:
+        def __init__(self, ws, dpi):
+            self._dpi = dpi
+            self.tk = SimpleNamespace(
+                call=lambda *args: (tk_calls.append(args), ws)[1]
+            )
+
+        def winfo_fpixels(self, _spec):
+            return self._dpi
+
+    assert cg.configure_hidpi_scaling(_Root('x11', 96.0)) == 192.0
+    assert ('tk', 'scaling', 192.0 / 72.0) in tk_calls
+
+    tk_calls.clear()
+    assert cg.configure_hidpi_scaling(_Root('x11', 192.0)) is None
+    assert not any(call[:2] == ('tk', 'scaling') for call in tk_calls)
+    assert cg.configure_hidpi_scaling(_Root('aqua', 96.0)) is None
+    assert cg.configure_hidpi_scaling(_FakeRoot()) is None
+    assert cg.attach_window_dpi_awareness(_FakeRoot()) is False
+
+
+def test_configure_window_scales_and_clamps_for_hidpi():
+    class _HiDPIRoot(_FakeRoot):
+        def __init__(self, dpi, screen_w, screen_h):
+            super().__init__()
+            self._dpi = dpi
+            self._screen = (screen_w, screen_h)
+
+        def winfo_fpixels(self, _spec):
+            return self._dpi
+
+        def winfo_screenwidth(self):
+            return self._screen[0]
+
+        def winfo_screenheight(self):
+            return self._screen[1]
+
+    # 96 DPI leaves geometry and minsize unchanged
+    r96 = _HiDPIRoot(96.0, 1920, 1080)
+    configure_window(r96, 'T', lambda: None)
+    assert r96.geometry_value == '1024x680'
+    assert r96.minsize_value == (800, 520)
+
+    # 192 DPI (2x) on large screen doubles geometry and minsize
+    r192 = _HiDPIRoot(192.0, 3840, 2160)
+    configure_window(r192, 'T', lambda: None)
+    assert r192.geometry_value == '2048x1360'
+    assert r192.minsize_value == (1600, 1040)
+
+    # Clamps to 90% width / 85% height on smaller screen and keeps minsize <= geom
+    r_small = _HiDPIRoot(192.0, 1600, 900)
+    configure_window(r_small, 'T', lambda: None)
+    assert r_small.geometry_value == '1440x765'
+    assert r_small.minsize_value == (1440, 765)
