@@ -71,6 +71,7 @@ INITIAL_GRAPH_TYPES: tuple[tuple[str, str], ...] = (
     (GraphType.CIE1960UCS.name.lower(), 'CIE1960UCS'),
     (GraphType.CIE1976UCS.name.lower(), 'CIE1976UCS'),
     (GraphType.TM30.name.lower(), 'TM30'),
+    (GraphType.CES.name.lower(), 'CES'),
     (GraphType.CRI.name.lower(), 'CRI'),
     (GraphType.OVERLAY.name.lower(), 'Overlay'),
 )

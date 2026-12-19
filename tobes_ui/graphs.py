@@ -34,6 +34,7 @@ from .graph_base import (
     extract_spectrum,
     item_key,
 )
+from .graph_ces import GraphCES
 from .graph_cri import GraphCRI
 from .graph_options import build_gamut_option_spec, build_illuminants_option_spec
 from .graph_overlay import GraphOverlay
@@ -59,6 +60,7 @@ __all__ = [
     'GraphCIE1960UCS',
     'GraphCIE1976UCS',
     'GraphTM3018',
+    'GraphCES',
     'GraphCRI',
     'graph_class_for_type',
 ]
@@ -1122,6 +1124,8 @@ def graph_class_for_type(t : GraphType) -> type[Graph]:  # pylint: disable=too-m
             return GraphCIE1976UCS
         case GraphType.TM30:
             return GraphTM3018
+        case GraphType.CES:
+            return GraphCES
         case GraphType.CRI:
             return GraphCRI
         case GraphType.OVERLAY:

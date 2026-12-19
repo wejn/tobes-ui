@@ -14,6 +14,7 @@ from tobes_ui.graphs import (
     GraphCIE1931,
     GraphCIE1960UCS,
     GraphCIE1976UCS,
+    GraphCES,
     GraphCRI,
     GraphLine,
     GraphOverlay,
@@ -118,6 +119,7 @@ def test_graph_spectrum_renders_negative_baselines_and_syncs_rainbow_extent():
 
 
 def test_graph_class_for_type_returns_overlay_and_raises_on_unknown():
+    assert graph_class_for_type(GraphType.CES) is GraphCES
     assert graph_class_for_type(GraphType.CRI) is GraphCRI
     assert graph_class_for_type(GraphType.OVERLAY) is GraphOverlay
     assert all(graph_class_for_type(gt) is not None for gt in GraphType)

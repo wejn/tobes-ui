@@ -53,9 +53,9 @@ options:
                         Exposure time in milliseconds (positive number) or 'auto' (default:
                         auto)
   -q, --quick-graph     Enable quick (LINE) graph mode
-  -t, --graph_type GRAPH_TYPE
+  -t GRAPH_TYPE, --graph_type GRAPH_TYPE
                         Graph type (LINE, SPECTRUM, CIE1931, CIE1960UCS, CIE1976UCS, TM30,
-                        CRI, OVERLAY) (default SPECTRUM)
+                        CES, CRI, OVERLAY) (default: app setting or SPECTRUM)
   -o, --oneshot         One shot mode (single good capture)
   -n, --no-refresh      Start without refresh
   -f, --file_template FILE_TEMPLATE

@@ -895,6 +895,7 @@ class GraphTypeDropdown(IconDropdown):
             GraphType.CIE1976UCS,
         ),
         ('TM30', 'tm30_graph', 'TM30 graph', ('<Control-Key-8>',), GraphType.TM30),
+        ('CES', 'ces_graph', 'CES color chart', (), GraphType.CES),
         ('CRI', 'cri_graph', 'CRI graph', ('<Control-Key-4>',), GraphType.CRI),
         (
             'Overlay',

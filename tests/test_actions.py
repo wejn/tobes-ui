@@ -381,6 +381,16 @@ def test_graph_type_dropdown_direct_bindings_and_disabled_guard(monkeypatch):
     assert dropdown.selected['graph_key'] == GraphType.CIE1931
     assert selected_types == [GraphType.CRI, GraphType.TM30, GraphType.OVERLAY]
 
+    graph_keys = [entry['graph_key'] for entry in GraphTypeDropdown.GRAPHS]
+    tm30_idx = graph_keys.index(GraphType.TM30)
+    assert graph_keys[tm30_idx + 1] is GraphType.CES
+    ces_entry = GraphTypeDropdown.GRAPHS[tm30_idx + 1]
+    assert ces_entry['name'] == 'CES'
+    assert ces_entry['tooltip'] == 'CES color chart'
+    assert ces_entry['key_shortcuts'] == []
+    dropdown.set_active(GraphType.CES, suppress_callback=True)
+    assert dropdown.selected['graph_key'] is GraphType.CES
+
     with pytest.raises(ValueError, match='not known'):
         dropdown.set_active('invalid_graph_type')
 

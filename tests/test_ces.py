@@ -19,7 +19,9 @@ from tobes_ui.ces import (
 )
 from tobes_ui.graph_base import OptionApplyResult
 from tobes_ui.graph_ces import GraphCES
+from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.loader import Loader
+from tobes_ui.types import GraphType
 
 from tests.test_graph_options import make_canvas, make_spectrum
 
@@ -283,3 +285,20 @@ def test_graph_ces_placeholders_recovery_and_hover_cursor():
         assert graph._artists is None
         assert graph._last_metrics is None
         assert graph._ces_cache is None
+
+
+def test_graph_ces_options_store_round_trip():
+    spec = GraphCES.OPTION_PANELS[0]
+    store = GraphOptionsStore()
+    assert store.get(GraphType.CES, spec) == {'mode': 'swatches'}
+
+    changed, effective = store.set(GraphType.CES, spec, {'mode': 'bars'})
+    assert changed is True
+    assert effective == {'mode': 'bars'}
+
+    payload = store.to_dict()
+    assert payload == {'shared': {}, 'per_graph': {'CES': {'ces': {'mode': 'bars'}}}}
+
+    restored = GraphOptionsStore()
+    restored.load_dict(payload)
+    assert restored.get(GraphType.CES, spec) == {'mode': 'bars'}
