@@ -48,6 +48,7 @@ ALL_CONTROL_PANELS = [
     (CaptureControl, {'show_dark_corr': False, 'show_nl_corr': False, 'show_max_fps': True}),
     (CESControl, {}),
     (CESReferenceControl, {}),
+    (CESReferenceControl, {'show_adapt_toggle': False}),
     (DisplayControl, {}),
     (DisplayControl, {'show_legend_toggle': True}),
     (DisplayControl, {'show_shadows_toggle': True}),
@@ -830,39 +831,84 @@ def test_ces_reference_control_init_state_and_user_change(tk_root):
     events = []
     ctrl = CESReferenceControl(tk_root, on_change=events.append)
     assert not events
-    assert ctrl.controls_state == {'ref_mode': 'auto', 'illuminant': 'D65', 'adapt': True}
+    assert ctrl.controls_state == {
+        'ref_mode': 'auto',
+        'illuminant': 'D65',
+        'blackbody_temp': 2700,
+        'adapt': True,
+    }
     assert str(ctrl._illuminant_combo.cget('state')) == 'disabled'
+    assert str(ctrl._blackbody_spinbox.spinbox().cget('state')) == 'disabled'
     assert str(ctrl._adapt_cbox.cget('state')) == 'disabled'
 
     ctrl._ref_mode.set('history')
     assert str(ctrl._illuminant_combo.cget('state')) == 'disabled'
+    assert str(ctrl._blackbody_spinbox.spinbox().cget('state')) == 'disabled'
     assert str(ctrl._adapt_cbox.cget('state')) == 'normal'
-    assert events[-1] == {'ref_mode': 'history', 'illuminant': 'D65', 'adapt': True}
+    assert events[-1] == {
+        'ref_mode': 'history',
+        'illuminant': 'D65',
+        'blackbody_temp': 2700,
+        'adapt': True,
+    }
 
     ctrl._ref_mode.set('illuminant')
     assert str(ctrl._illuminant_combo.cget('state')) == 'readonly'
+    assert str(ctrl._blackbody_spinbox.spinbox().cget('state')) == 'disabled'
     assert str(ctrl._adapt_cbox.cget('state')) == 'normal'
-    assert events[-1] == {'ref_mode': 'illuminant', 'illuminant': 'D65', 'adapt': True}
-
     ctrl._illuminant.set('A')
     ctrl._change_cb()
-    assert events[-1] == {'ref_mode': 'illuminant', 'illuminant': 'A', 'adapt': True}
+    assert events[-1] == {
+        'ref_mode': 'illuminant',
+        'illuminant': 'A',
+        'blackbody_temp': 2700,
+        'adapt': True,
+    }
+
+    ctrl._ref_mode.set('blackbody')
+    assert str(ctrl._illuminant_combo.cget('state')) == 'disabled'
+    assert str(ctrl._blackbody_spinbox.spinbox().cget('state')) == 'normal'
+    ctrl._blackbody_spinbox.set(2000)
+    assert events[-1] == {
+        'ref_mode': 'blackbody',
+        'illuminant': 'A',
+        'blackbody_temp': 2000,
+        'adapt': True,
+    }
+    ctrl._blackbody_spinbox.set(200)
+    assert ctrl.controls_state['blackbody_temp'] == 1000
 
     ctrl._adapt.set(False)
     ctrl._change_cb()
-    assert events[-1] == {'ref_mode': 'illuminant', 'illuminant': 'A', 'adapt': False}
+    assert events[-1] == {
+        'ref_mode': 'blackbody',
+        'illuminant': 'A',
+        'blackbody_temp': 1000,
+        'adapt': False,
+    }
     ctrl.destroy()
+
+    no_adapt = CESReferenceControl(tk_root, show_adapt_toggle=False)
+    assert 'adapt' not in no_adapt.controls_state
+    assert no_adapt._adapt_cbox is None
+    assert no_adapt.controls_state == {
+        'ref_mode': 'auto',
+        'illuminant': 'D65',
+        'blackbody_temp': 2700,
+    }
+    no_adapt.destroy()
 
     fallback_events = []
     fallback_ctrl = CESReferenceControl(
         tk_root,
-        data={'ref_mode': 'invalid', 'illuminant': 'NOPE', 'adapt': False},
+        data={'ref_mode': 'invalid', 'illuminant': 'NOPE', 'blackbody_temp': 'bad', 'adapt': False},
         on_change=fallback_events.append,
     )
     assert not fallback_events
     assert fallback_ctrl.controls_state == {
         'ref_mode': 'auto',
         'illuminant': 'D65',
+        'blackbody_temp': 2700,
         'adapt': False,
     }
     fallback_ctrl.destroy()
