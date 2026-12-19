@@ -6,13 +6,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from tobes_ui.common_gui import ui_dpi_scale
 from tobes_ui.history_treeview import HistoryCallbacks, HistoryTreeview
 from tobes_ui.types import RefreshType
 
 from tests.gui_helpers import make_headless_plot_gui
 from tests.test_graph_options import make_spectrum
 
-# pylint: disable=missing-function-docstring,protected-access
+# pylint: disable=missing-function-docstring,protected-access,too-many-locals
 
 
 @pytest.fixture(name='tk_root')
@@ -35,6 +36,9 @@ def test_history_treeview_flag_columns_minwidth_and_live_tooltip_lifecycle(tk_ro
     bold_font = default_font.copy()
     bold_font.configure(weight='bold')
     fonts = (default_font, bold_font, tkfont.nametofont('TkHeadingFont'))
+    scale = ui_dpi_scale(tk_root)
+    pad = int(round(12 * scale))
+    floor = int(round(16 * scale))
 
     for col_key in ('visible', 'locked', 'dirty', 'reference'):
         cfg = HistoryTreeview.HISTORY_COLUMNS[col_key]
@@ -42,14 +46,14 @@ def test_history_treeview_flag_columns_minwidth_and_live_tooltip_lifecycle(tk_ro
         expected_glyph_max = max(
             f.measure(s) for f in fonts for s in (cfg.text, *cfg.sample_values)
         )
+        expected_w = max(floor, expected_glyph_max + pad)
         assert int(col_info['stretch']) == 0
         assert int(col_info['width']) == int(col_info['minwidth'])
-        assert int(col_info['width']) >= expected_glyph_max
-        assert int(col_info['width']) <= expected_glyph_max + 12
+        assert int(col_info['width']) == expected_w
 
     name_info = tv.column('name')
     assert int(name_info['stretch']) == 1
-    assert int(name_info['minwidth']) >= 60
+    assert int(name_info['minwidth']) >= int(round(60 * scale))
 
     # Populate a spectrum entry and exercise _tooltip_for_event / DynamicToolTip
     spec = make_spectrum({500: 100.0}, name='Warm Bulb')
@@ -273,3 +277,51 @@ def test_history_treeview_shortcut_registry_and_legend(tk_root):
         ('rename', [uid]),
         ('delete', [uid]),
     ]
+
+
+def test_history_treeview_flag_columns_scale_at_200_percent_dpi_and_refresh(tk_root):
+    from tobes_ui.plot_view import HistoryWidgets, PlotView  # pylint: disable=import-outside-toplevel
+
+    orig_scaling = float(tk_root.tk.call('tk', 'scaling'))
+    try:
+        tk_root.tk.call('tk', 'scaling', 96.0 / 72.0)
+        tv = HistoryTreeview(tk_root)
+        base_widths = {
+            col_key: int(tv.column(col_key)['width'])
+            for col_key in ('visible', 'locked', 'dirty', 'reference')
+        }
+
+        tk_root.tk.call('tk', 'scaling', 192.0 / 72.0)
+        tv.refresh_columns()
+        fresh_tv = HistoryTreeview(tk_root)
+
+        df = tkfont.nametofont('TkDefaultFont')
+        hf = tkfont.nametofont('TkHeadingFont')
+        bf = df.copy()
+        bf.configure(weight='bold')
+        fonts = (df, bf, hf)
+
+        for col_key in ('visible', 'locked', 'dirty', 'reference'):
+            cfg = HistoryTreeview.HISTORY_COLUMNS[col_key]
+            col_info = tv.column(col_key)
+            fresh_info = fresh_tv.column(col_key)
+            glyph_max = max(
+                f.measure(s) for f in fonts for s in (cfg.text, *cfg.sample_values)
+            )
+            assert int(col_info['width']) == int(col_info['minwidth'])
+            assert int(col_info['width']) >= int(base_widths[col_key] * 1.75)
+            assert int(col_info['width']) >= glyph_max + 24
+            assert int(fresh_info['width']) == int(col_info['width'])
+
+        assert int(tv.column('name')['minwidth']) >= 120
+
+        # PlotView.on_dpi_change invokes table.refresh_columns()
+        refreshed = []
+        view = PlotView(tk_root)
+        view.history = HistoryWidgets(
+            table=SimpleNamespace(refresh_columns=lambda: refreshed.append(True))
+        )
+        view.on_dpi_change()
+        assert refreshed == [True]
+    finally:
+        tk_root.tk.call('tk', 'scaling', orig_scaling)

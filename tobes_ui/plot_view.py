@@ -219,13 +219,17 @@ class PlotView:  # pylint: disable=too-many-public-methods
             self.plot_area.main_frame.refresh_collapsible_bounds(self.history.frame)
 
     def on_dpi_change(self) -> None:
-        """Refresh Matplotlib canvas DPR/size and toolbar/history icons after DPI change."""
+        """Refresh Matplotlib canvas, history columns, and icons after DPI change."""
         canvas = self.plot_area.plot_canvas
         if canvas is not None:
             update_dpr = getattr(canvas, '_update_device_pixel_ratio', None)
             if callable(update_dpr):
                 update_dpr()
             sync_tk_canvas_size(canvas)
+        if self.history.table is not None:
+            refresh_columns = getattr(self.history.table, 'refresh_columns', None)
+            if callable(refresh_columns):
+                refresh_columns()
         self.reload_icons()
 
     def build_icon_frame(

@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import font as tkfont, ttk
 
 from tobes_ui.captured_spectrum import CapturedSpectrum
+from tobes_ui.common_gui import ui_dpi_scale
 from tobes_ui.logger import LOGGER
 from tobes_ui.tooltip import DynamicToolTip
 from tobes_ui.ui_elements import ActionSpec, ShortcutRegistry, format_shortcuts
@@ -95,17 +96,26 @@ class HistoryColumn:
 
 
 def _compute_column_width(
-    config: HistoryColumn, measure_fonts: Sequence[tkfont.Font]
+    config: HistoryColumn,
+    measure_fonts: Sequence[tkfont.Font],
+    *,
+    scale: float = 1.0,
 ) -> tuple[int, int]:
     """Return ``(width, minwidth)`` measured against actual Treeview/Heading fonts."""
+    eff_scale = max(1.0, float(scale))
+    pad = int(round(12 * eff_scale))
     if config.stretch:
         heading_w = max(font.measure(config.text) for font in measure_fonts)
-        min_w = max(60, heading_w + 8)
-        return (max(config.width, min_w), min_w)
+        min_w = max(int(round(60 * eff_scale)), heading_w + pad)
+        scaled_w = int(round(config.width * eff_scale))
+        return (max(scaled_w, min_w), min_w)
 
     samples = (config.text, *config.sample_values)
-    text_w = max((font.measure(sample) for font in measure_fonts for sample in samples), default=0)
-    tight_w = max(16, text_w + 8)
+    text_w = max(
+        (font.measure(sample) for font in measure_fonts for sample in samples),
+        default=0,
+    )
+    tight_w = max(int(round(16 * eff_scale)), text_w + pad)
     return (tight_w, tight_w)
 
 
@@ -199,20 +209,21 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
 
     def _configure_columns_and_tags(self) -> None:
         """Configure tightly sized flag columns, name stretching, and row tags."""
-        style = ttk.Style()
+        style = ttk.Style(self)
         default_font_name = style.lookup('Treeview', 'font') or 'TkDefaultFont'
         default_font = _resolve_font(default_font_name, tkfont.nametofont('TkDefaultFont'))
         bold_font = default_font.copy()
         bold_font.configure(weight='bold')
         heading_font = _resolve_font(
-            style.lookup('Treeview.Heading', 'font') or default_font_name,
+            style.lookup('Treeview.Heading', 'font') or 'TkHeadingFont',
             default_font,
         )
         measure_fonts = (default_font, bold_font, heading_font)
         self._name_measure_fonts = (bold_font, heading_font)
+        scale = ui_dpi_scale(self)
 
         for col, config in self.HISTORY_COLUMNS.items():
-            width, minwidth = _compute_column_width(config, measure_fonts)
+            width, minwidth = _compute_column_width(config, measure_fonts, scale=scale)
             self.heading(col, text=config.text)
             self.column(
                 col,
@@ -225,6 +236,10 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
         self.tag_configure(self.CURRENT_TAG, font=bold_font, background='lightgray')
         self.tag_configure(self.NOT_VISIBLE_TAG, foreground='lightgray')
         self.tag_configure(self.LIVE_TAG, foreground='green')
+
+    def refresh_columns(self) -> None:
+        """Recompute column widths, minwidths, and row tag fonts (e.g. after DPI change)."""
+        self._configure_columns_and_tags()
 
     def _register_shortcuts(self, shortcut_registry: ShortcutRegistry | None) -> None:
         """Register declarative keyboard shortcuts via ``shortcut_registry``."""
@@ -242,6 +257,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
 
     def natural_width(self) -> int:
         """Return total width needed to show all columns and full entry names."""
+        scale = ui_dpi_scale(self)
         fixed_w = sum(
             int(self.column(col, 'width'))
             for col, cfg in self.HISTORY_COLUMNS.items()
@@ -257,8 +273,11 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
             (font.measure(text) for font in self._name_measure_fonts for text in texts),
             default=0,
         )
-        name_w = max(int(self.column('name', 'minwidth')), max_text_w + 16)
-        return fixed_w + name_w + 4
+        name_w = max(
+            int(self.column('name', 'minwidth')),
+            max_text_w + int(round(16 * scale)),
+        )
+        return fixed_w + name_w + int(round(4 * scale))
 
     @classmethod
     def _column_key_from_id(cls, col_id: str) -> str | None:
