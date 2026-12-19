@@ -957,6 +957,29 @@ def test_shortcut_registry_rejects_same_scope_duplicates_but_allows_distinct_tar
     assert called == ['act1', 'other']
 
 
+def test_shortcut_bindings_return_break(monkeypatch):
+    _patch_headless_tk_buttons(monkeypatch)
+    root = _FakeRoot()
+    reg = ShortcutRegistry()
+    called = []
+
+    spec = ActionSpec('act', '', 'Act', lambda: called.append('reg'), ('<Alt-Left>',))
+    reg.register(root, spec)
+    assert root.fire('<Alt-Left>') == 'break'
+
+    spec_fallback = ActionSpec(
+        'act_fb', 'icon', 'Act FB', lambda: called.append('fb'), ('<F10>',)
+    )
+    create_action_widget(_FakeChildFrame(root), spec_fallback, root=root, registry=None)
+    assert root.fire('<F10>') == 'break'
+
+    spec_custom = ActionSpec('act_custom', '', 'Custom', lambda: 'custom', ('<F9>',))
+    reg.register(root, spec_custom)
+    assert root.fire('<F9>') == 'custom'
+
+    assert called == ['reg', 'fb']
+
+
 def test_graph_type_dropdown_tooltips_derived_via_format_shortcut_tooltip():
     assert format_shortcuts(('<Delete>', '<KeyPress-Delete>')) == ['Del']
     for entry, (_name, _icon, tooltip_base, shortcuts, _gt) in zip(

@@ -318,10 +318,15 @@ class ShortcutRegistry:
                 )
 
         cb = spec.callback if handler is None else handler
+
+        def _invoke(_event, fn=cb):
+            result = fn()
+            return 'break' if result is None else result
+
         for key in spec.shortcuts:
             self._bindings[(target_key, key)] = (target, spec)
             if bind and target is not None:
-                target.bind(key, lambda _e, fn=cb: fn())
+                target.bind(key, _invoke)
         self._order.append((target, spec))
 
     def register_many(
@@ -383,8 +388,12 @@ def create_action_widget(
         if registry is not None:
             registry.register(target, spec, handler=shortcut_callback)
         else:
+            def _invoke(_event, cb=shortcut_callback):
+                result = cb()
+                return 'break' if result is None else result
+
             for key in spec.shortcuts:
-                target.bind(key, lambda _e, cb=shortcut_callback: cb())
+                target.bind(key, _invoke)
 
     return widget
 
