@@ -15,11 +15,11 @@ def compute_axis_increment(
     min_gap: float = 1e-6,
 ) -> float | int:
     """Choose a clean power-of-10 spinbox step (~10..99 steps across span)."""
-    if not allow_float:
-        return 1
     if not math.isfinite(span) or span <= 0:
-        return max(min_gap, 1.0)
+        return max(1, int(min_gap)) if not allow_float else max(min_gap, 1.0)
     step = 10.0 ** (math.floor(math.log10(span)) - 1)
+    if not allow_float:
+        return max(1, int(min_gap), int(step))
     return max(min_gap, step)
 
 

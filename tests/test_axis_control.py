@@ -18,7 +18,20 @@ def test_compute_axis_increment_scales_across_orders_of_magnitude():
     assert compute_axis_increment(1e-7, min_gap=1e-6) == pytest.approx(1e-6)
     assert compute_axis_increment(0.0) == pytest.approx(1.0)
     assert compute_axis_increment(float('nan')) == pytest.approx(1.0)
-    assert compute_axis_increment(370, allow_float=False) == 1
+    for span, expected in (
+        (10000, 1000),
+        (370, 10),
+        (50, 1),
+        (5, 1),
+        (0, 1),
+        (float('nan'), 1),
+    ):
+        inc = compute_axis_increment(span, allow_float=False)
+        assert isinstance(inc, int) and not isinstance(inc, bool)
+        assert inc == expected
+    inc_floor = compute_axis_increment(5, allow_float=False, min_gap=5)
+    assert isinstance(inc_floor, int) and not isinstance(inc_floor, bool)
+    assert inc_floor == 5
 
 
 def test_axis_control_set_fixed_bounds_handles_small_floats_negatives_and_jumps():
