@@ -609,12 +609,12 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 ActionSpec(
                     'history_back_button', 'hist_back', 'Go back in history',
                     lambda: self.action_history_move(relative=-1),
-                    ('<Alt-Left>', '<Control-Left>', '<Control-Prior>'),
+                    ('<Alt-Left>', '<Control-Left>', '<Control-Prior>', '<Prior>'),
                 ),
                 ActionSpec(
                     'history_forward_button', 'hist_forward', 'Go forward in history',
                     lambda: self.action_history_move(relative=1),
-                    ('<Alt-Right>', '<Control-Right>', '<Control-Next>'),
+                    ('<Alt-Right>', '<Control-Right>', '<Control-Next>', '<Next>'),
                 ),
                 ActionSpec(
                     'history_end_button', 'hist_end', 'Go to the end of history',

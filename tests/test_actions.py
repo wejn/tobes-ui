@@ -500,12 +500,12 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
             'Go to the start of history\n(keys: Alt+Up (↑), Alt+Home, Ctrl+Home)',
         ),
         'history_back_button': (
-            ('<Alt-Left>', '<Control-Left>', '<Control-Prior>'),
-            'Go back in history\n(keys: Alt+Left (←), Ctrl+Left (←), Ctrl+PgUp)',
+            ('<Alt-Left>', '<Control-Left>', '<Control-Prior>', '<Prior>'),
+            'Go back in history\n(keys: Alt+Left (←), Ctrl+Left (←), Ctrl+PgUp, PgUp)',
         ),
         'history_forward_button': (
-            ('<Alt-Right>', '<Control-Right>', '<Control-Next>'),
-            'Go forward in history\n(keys: Alt+Right (→), Ctrl+Right (→), Ctrl+PgDn)',
+            ('<Alt-Right>', '<Control-Right>', '<Control-Next>', '<Next>'),
+            'Go forward in history\n(keys: Alt+Right (→), Ctrl+Right (→), Ctrl+PgDn, PgDn)',
         ),
         'history_end_button': (
             ('<Alt-Down>', '<Alt-End>', '<Control-End>'),
@@ -579,6 +579,8 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
         '<Control-End>',
         '<Control-Prior>',
         '<Control-Next>',
+        '<Prior>',
+        '<Next>',
         '<Control-Key-1>',
         '<Control-Key-4>',
         '<Control-Key-9>',
@@ -745,7 +747,7 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
         'Quit application\n(keys: Ctrl+Esc, Ctrl+Q)'
     )
     assert tooltip_by_widget[hist_created['history_back_button']] == (
-        'Go back in history\n(keys: Alt+Left (←), Ctrl+Left (←), Ctrl+PgUp)'
+        'Go back in history\n(keys: Alt+Left (←), Ctrl+Left (←), Ctrl+PgUp, PgUp)'
     )
 
     # Dispatch representative bindings directly through root
@@ -759,6 +761,8 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
     gui._root.fire('<Control-Right>')
     gui._root.fire('<Control-Home>')
     gui._root.fire('<Control-End>')
+    gui._root.fire('<Prior>')
+    gui._root.fire('<Next>')
     gui._root.fire('<Control-Key-8>')
 
     assert events == [
@@ -772,6 +776,8 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
         ('move', 1, None),
         ('move', None, 0),
         ('move', None, -1),
+        ('move', -1, None),
+        ('move', 1, None),
         ('graph', GraphType.TM30),
     ]
 
