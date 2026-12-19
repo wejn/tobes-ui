@@ -53,6 +53,16 @@ ALL_CONTROL_PANELS = [
         DisplayControl,
         {'show_raw_data_toggle': False, 'show_legend_toggle': True, 'show_shadows_toggle': True},
     ),
+    (
+        DisplayControl,
+        {
+            'show_raw_data_toggle': False,
+            'show_legend_toggle': True,
+            'show_shadows_toggle': True,
+            'show_bb_locus_toggle': True,
+            'show_isotherms_toggle': True,
+        },
+    ),
     (IntegrationControl, {}),
     (IntegrationControl, {'exposure_limits': (0.1, 5000.0)}),
     (OverlaysControl, {}),
@@ -760,3 +770,26 @@ def test_overlays_control_toggles_and_show_bands_flag(tk_root):
         'blackbody_temp': OverlaysControl.DEFAULT_BLACKBODY_TEMP,
     }]
     ctrl_no_bands.destroy()
+
+
+def test_display_control_bb_locus_and_isotherms_toggles(tk_root):
+    events = []
+    disp_locus = DisplayControl(
+        tk_root,
+        data={'show_bb_locus': True, 'show_isotherms': True},
+        show_raw_data_toggle=False,
+        show_bb_locus_toggle=True,
+        show_isotherms_toggle=True,
+        on_change=events.append,
+    )
+    assert not events
+    assert disp_locus.controls_state == {'show_bb_locus': True, 'show_isotherms': True}
+    assert len(disp_locus.winfo_children()) == 2
+    disp_locus._show_bb_locus.set(False)
+    disp_locus._change_cb()
+    assert events[-1] == {'show_bb_locus': False, 'show_isotherms': True}
+    disp_locus._show_isotherms.set(False)
+    disp_locus._change_cb()
+    assert events[-1] == {'show_bb_locus': False, 'show_isotherms': False}
+    assert disp_locus.controls_state == {'show_bb_locus': False, 'show_isotherms': False}
+    disp_locus.destroy()

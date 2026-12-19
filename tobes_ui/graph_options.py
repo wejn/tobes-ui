@@ -72,6 +72,8 @@ def build_display_option_spec(
     show_raw_data_toggle: bool = True,
     show_legend_toggle: bool = False,
     show_shadows_toggle: bool = False,
+    show_bb_locus_toggle: bool = False,
+    show_isotherms_toggle: bool = False,
 ) -> OptionSpec:
     """Build a shared DisplayControl OptionSpec with scoped managed_keys."""
     kwargs: dict[str, bool] = {}
@@ -90,6 +92,14 @@ def build_display_option_spec(
         kwargs['show_shadows_toggle'] = True
         managed.add('show_shadows')
         default['show_shadows'] = DisplayControl.INITIAL_SHOW_SHADOWS
+    if show_bb_locus_toggle:
+        kwargs['show_bb_locus_toggle'] = True
+        managed.add('show_bb_locus')
+        default['show_bb_locus'] = DisplayControl.INITIAL_SHOW_BB_LOCUS
+    if show_isotherms_toggle:
+        kwargs['show_isotherms_toggle'] = True
+        managed.add('show_isotherms')
+        default['show_isotherms'] = DisplayControl.INITIAL_SHOW_ISOTHERMS
     return OptionSpec(
         key='display',
         control_cls=DisplayControl,
