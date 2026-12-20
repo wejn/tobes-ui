@@ -1,16 +1,16 @@
 # tobes-ui: **To**tally **Be**arable **S**pectrometer **UI**
 
-This is a (G)UI for several spectrometers:
+A (G)UI for several spectrometers:
 - [Torch Bearer](https://www.torchbearer.tech/) Spectrometer (`Y21B7W10034CCPD`)
-  that is available on Amazon and AliExpress ([TB Store](https://www.aliexpress.com/store/1104401209))
-- Ocean Optics Flame-S, USB4000 (and maybe others)
+  available on Amazon and AliExpress ([TB Store](https://www.aliexpress.com/store/1104401209))
+- Ocean Optics Flame-S, USB4000, and possibly others
 
-It also supports visualization of several formats:
+It also supports visualization of data in several formats:
 - its own `json` saves;
--  `csv` or `ohs` from yet another Chinese range of spectrometers (Hopoocolor HPCS-320,
+-  `csv` or `ohs` from another Chinese spectrometer family (Hopoocolor HPCS-320,
 HPCS-330P);
-- `csv` from `HPCS-310` colorimeter
-- plain `csv` with `<wavelength>,<counts>` fields
+- `csv` from the `HPCS-310` colorimeter
+- plain `csv` containing `<wavelength>,<counts>` pairs.
 
 ## Install
 
@@ -92,10 +92,10 @@ python3 -m tobes_ui.main oo: -e auto -o
 python3 -m tobes_ui.main -d examples/*.json
 # or (if you use pipx): tobes-ui -d ...
 
-# To wavelength calibrate (OO only):
+# To perform wavelength calibration (OO only):
 python3 -m tobes_ui.main oo: -m wlc
 
-# To wavelength calibrate using fake (replay) spectrometer
+# To perform wavelength calibration using fake (replay) spectrometer
 python3 -m tobes_ui.main fake:examples/cali-sample.json -m wlc
 ```
 
@@ -106,19 +106,20 @@ The elements in the UI have tooltips to explain themselves.
 Everybody loves screenshots!
 
 ### Default spectrum graph
-The first invocation from above would give you one-shot spectrum on auto exposure:
+The first invocation from above would give you one-shot spectrum capture with
+automatic exposure:
 
 ![Default graph](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/spectrum.png)
 
 ### Color quality graphs
 
-There's a bunch of other graph types to choose from.
+There's a number of other graph types to choose from, too.
 
 Plain CIE1976UCS:
 
 ![CIE1976UCS locus graph](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/cie1976ucs.png)
 
-Other locuses, e.g. CIE1931 (with shadows enabled):
+Other loci, e.g. CIE1931 (with shadows enabled):
 
 ![CIE1931 locus with shadows](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/cie1931-shadows.png)
 
@@ -134,27 +135,34 @@ TM30-18:
 
 ![TM30-18](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/tm30.png)
 
+CES Color chart (fidelity bars) and swatches:
+
+![CES color swatches](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/ces-swatch.png)
+
+![CES color fidelity bars](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/ces-bars.png)
+
 ### Analytical graphs
 
 Plus analytical "overlay" graph:
 
 ![Simple overlay of three spectra](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/overlay-noref-log.png)
 
-With a slightly more advanced case: referenced against one spectra and all rescaled
-to the reference on 550nm:
+With a slightly more advanced case: referenced against one spectrum and all rescaled
+relative to the reference at 550nm:
 
 ![Slightly more advanced overlay showcase](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/overlay.png)
 
-### Acquisition paraemeters
+### Acquisition parameters
 
-Plus, newly, the acquisition parameters can be changed at runtime:
+The acquisition parameters can also now be changed at runtime:
 
 ![Capture tools (acquisition parameters)](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/capture-tools.png)
 
 ### Wavelength calibration
 
-The "wavelength calibration" allows you to calibrate wavelength of supported spectrometers
-(currently only Ocean Optics or fake (replay) spectrometer):
+The "wavelength calibration" allows you to calibrate the wavelength scale
+of supported spectrometers (currently only Ocean Optics or fake (replay)
+spectrometer):
 
 ![bigger screenshot of wlc](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/wlc-bigger.png)
 
@@ -245,9 +253,9 @@ Meaning of the keys:
 | wavelength\_range | range | from spd | Range of `spd` |
 | wavelengths\_raw | list[float] | None | Raw wavelengths (device-specific) |
 | spd\_raw | list[float] | None | Raw intensities (device-specific) |
-| ts | unix ts | **required** | Time when the measurement took place |
-| name | str | None | Human name for the measurement |
-| y\_axis | str | `"counts"` | Unit for the Y axis |
+| ts | unix ts | **required** | Unix timestamp of the measurement |
+| name | str | None | Human-readable name for the measurement |
+| y\_axis | str | `"counts"` | Unit for the Y-axis |
 | device | str | None | Identifier of the device that took the measurement |
 | meta | dict[str, any] | `{}` | Spectrometer-specific metadata |
 
@@ -264,13 +272,18 @@ article.
 
 ## Use-of-LLM disclosure
 
-This project, since commit `d6e4a449fe62456b08bf0d04b7f733867e8ea48a`, relies heavily on the use of generative models; and since commit `b784a591f9c8dd7e53b48cbc478efea68d19e995`[^2] goes full throttle on it.
+This project, since commit `d6e4a449fe62456b08bf0d04b7f733867e8ea48a`, relies
+heavily on the use of generative models, and since commit
+`b784a591f9c8dd7e53b48cbc478efea68d19e995`[^2] goes full throttle on it.
 
 [^2]: Or thereabouts...
 
-Even before the first commit mentioned, LLMs were consulted for various small bits of the design (and Python features), too.
+Even before the first commit mentioned, LLMs were consulted for various small
+bits of the design (and Python features), too.
 
-If any of that irks you, for whatever reason, you're welcome to use something else. Or better yet, write a comparable spectrometer UI by hand, from scratch, and send me a link. Happy to take it for a spin.
+If any of that irks you, for whatever reason, you're welcome to use something
+else. Or better yet, write a comparable spectrometer UI by hand, from scratch,
+and send me a link. Happy to take it for a spin.
 
 ## License
 
