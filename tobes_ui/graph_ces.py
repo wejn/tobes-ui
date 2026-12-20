@@ -3,10 +3,12 @@
 from dataclasses import dataclass
 import math
 
+from matplotlib import rcParams
 from matplotlib.collections import PolyCollection
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 from matplotlib.text import Text
+from matplotlib.transforms import ScaledTranslation, offset_copy
 import numpy as np
 
 from .ces import (
@@ -39,6 +41,141 @@ def _contrast_color(rgb: np.ndarray) -> str:
     """Return high-contrast dark or light ink hex color for an sRGB triple."""
     lum = 0.2126 * float(rgb[0]) + 0.7152 * float(rgb[1]) + 0.0722 * float(rgb[2])
     return '#111111' if lum >= 0.45 else '#ffffff'
+
+
+def _fit_text_width(  # pylint: disable=too-many-arguments
+    text: Text,
+    renderer,
+    fig,
+    *,
+    max_pt: float,
+    min_pt: float = 4.0,
+    margin_pt: float = 6.0,
+) -> None:
+    """Shrink *text* font size (down to *min_pt*) so it fits inside *fig* width."""
+    if not text.get_text() or not text.get_visible():
+        text.set_fontsize(max_pt)
+        return
+    margin_px = margin_pt * fig.dpi / 72.0
+    fb = fig.bbox
+    if fb.width <= 2.0 * margin_px:
+        text.set_fontsize(min_pt)
+        return
+    anchor_x = text.get_transform().transform(text.get_position())[0]
+    avail_half = min(anchor_x - (fb.x0 + margin_px), (fb.x1 - margin_px) - anchor_x)
+    avail_w = max(1.0, 2.0 * avail_half)
+
+    text.set_fontsize(max_pt)
+    if Text.get_window_extent(text, renderer).width <= avail_w:
+        return
+    text.set_fontsize(min_pt)
+    if Text.get_window_extent(text, renderer).width >= avail_w:
+        return
+    lo, hi = min_pt, max_pt
+    for _ in range(8):
+        mid = 0.5 * (lo + hi)
+        text.set_fontsize(mid)
+        if Text.get_window_extent(text, renderer).width <= avail_w:
+            lo = mid
+        else:
+            hi = mid
+    text.set_fontsize(lo)
+
+
+class _AutoFitText(Text):
+    """Text artist that dynamically shrinks to stay within the figure width."""
+
+    def __init__(
+        self,
+        x: float = 0.0,
+        y: float = 0.0,
+        text: str = '',
+        *,
+        base_pt: float = 12.0,
+        min_pt: float = 4.0,
+        **kwargs,
+    ):
+        self._base_pt = base_pt
+        self._min_pt = min_pt
+        super().__init__(x, y, text, fontsize=base_pt, **kwargs)
+
+    def _refit(self, renderer) -> None:
+        fig = self.get_figure(root=True)
+        if fig is not None and renderer is not None:
+            _fit_text_width(
+                self, renderer, fig, max_pt=self._base_pt, min_pt=self._min_pt
+            )
+
+    def get_window_extent(self, renderer=None, dpi=None):
+        if renderer is not None:
+            self._refit(renderer)
+        return super().get_window_extent(renderer=renderer, dpi=dpi)
+
+    def draw(self, renderer):
+        self._refit(renderer)
+        super().draw(renderer)
+
+
+class _AutoFitCaptionSubtitle(_AutoFitText):
+    """Second caption line that auto-fits itself and the axes title independently."""
+
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        ax,
+        *,
+        base_pt: float = 12.0,
+        min_pt: float = 4.0,
+        base_pad: float = 6.0,
+        line_gap: float = 3.5,
+        **kwargs,
+    ):
+        self._owner_ax = ax
+        self._base_pad = base_pad
+        self._line_gap = line_gap
+        super().__init__(
+            0.5,
+            1.0,
+            '',
+            base_pt=base_pt,
+            min_pt=min_pt,
+            ha='center',
+            va='bottom',
+            clip_on=False,
+            in_layout=True,
+            zorder=2.9,
+            **kwargs,
+        )
+
+    def initial_title_pad(self, has_subtitle: bool) -> float:
+        """Return initial axes title pad in points before the first draw refits it."""
+        if not has_subtitle:
+            return self._base_pad
+        return self._base_pad + self._base_pt * 1.35
+
+    def _refit(self, renderer) -> None:
+        fig = self.get_figure(root=True)
+        if fig is None or renderer is None:
+            return
+        _fit_text_width(
+            self, renderer, fig, max_pt=self._base_pt, min_pt=self._min_pt
+        )
+        title_txt = self._owner_ax.title
+        _fit_text_width(
+            title_txt, renderer, fig, max_pt=self._base_pt, min_pt=self._min_pt
+        )
+        if self.get_visible() and self.get_text():
+            sb = Text.get_window_extent(self, renderer)
+            h_pt = sb.height * 72.0 / fig.dpi
+            tb1 = Text.get_window_extent(title_txt, renderer)
+            anchor_y1 = title_txt.get_transform().transform(title_txt.get_position())[1]
+            descent_pt = max(0.0, (anchor_y1 - tb1.y0) * 72.0 / fig.dpi)
+            pad_pt = self._base_pad + h_pt + self._line_gap + descent_pt
+        else:
+            pad_pt = self._base_pad
+        title_txt.set_transform(
+            self._owner_ax.transAxes
+            + ScaledTranslation(0.0, pad_pt / 72.0, fig.dpi_scale_trans)
+        )
 
 
 @dataclass
@@ -89,6 +226,7 @@ class _CESArtists:
     swatches: _SwatchArtists
     bars: _BarArtists
     placeholder_text: Text
+    subtitle_text: _AutoFitCaptionSubtitle
 
 
 class GraphCES(Graph):
@@ -269,17 +407,21 @@ class GraphCES(Graph):
         self._axis.add_collection(ref_polys)
         self._axis.add_collection(test_polys)
         self._axis.add_collection(borders)
-        legend_text = self._axis.text(
+        legend_text = _AutoFitText(
             0.5 * self._GRID_COLS,
             -0.22,
             'Top-left: Reference   |   Bottom-right: Test',
+            base_pt=8.5,
+            min_pt=4.0,
             ha='center',
             va='center',
-            fontsize=8.5,
             color='#444444',
+            clip_on=False,
             zorder=5,
             visible=False,
         )
+        legend_text.set_transform(self._axis.transData)
+        self._axis.add_artist(legend_text)
         return _SwatchArtists(
             ref_polys=ref_polys,
             test_polys=test_polys,
@@ -340,24 +482,43 @@ class GraphCES(Graph):
             zorder=100,
             visible=False,
         )
+        base_pt = float(self._axis.title.get_fontsize())
+        base_pad = float(rcParams['axes.titlepad'])
+        subtitle_text = _AutoFitCaptionSubtitle(
+            self._axis,
+            base_pt=base_pt,
+            min_pt=4.0,
+            base_pad=base_pad,
+            transform=offset_copy(
+                self._axis.transAxes, fig=self._fig, y=base_pad, units='points'
+            ),
+        )
+        self._axis.add_artist(subtitle_text)
         self._artists = _CESArtists(
             swatches=swatches,
             bars=bars,
             placeholder_text=placeholder_text,
+            subtitle_text=subtitle_text,
         )
         return self._artists
 
     @staticmethod
-    def _format_title(
-        title: str, metrics: CESMetrics, ref_label: str | None = None
+    def _format_subtitle(
+        metrics: CESMetrics, ref_label: str | None = None
     ) -> str:
         cct_str = f'{metrics.cct:.0f} K' if math.isfinite(metrics.cct) else 'n/a'
         duv_str = f'{metrics.duv:+.4f}' if math.isfinite(metrics.duv) else 'n/a'
         prefix = f'Ref: {ref_label}  |  ' if ref_label else ''
         return (
-            f'{title}\n'
             f'{prefix}CCT: {cct_str}  |  Duv: {duv_str}  |  '
             f'Rf: {metrics.rf:.1f}  |  Rg: {metrics.rg:.1f}'
+        )
+
+    def _set_caption(self, title: str, subtitle: str | None = None) -> None:
+        artists = self._ensure_artists()
+        artists.subtitle_text.set_text(subtitle or '')
+        self._axis.set_title(
+            title, pad=artists.subtitle_text.initial_title_pad(bool(subtitle))
         )
 
     def _render_swatches(
@@ -390,7 +551,7 @@ class GraphCES(Graph):
         self._ylim = self._SWATCH_YLIM
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
-        self._axis.set_title(self._format_title(title, metrics, ref_label))
+        self._set_caption(title, self._format_subtitle(metrics, ref_label))
 
     def _render_bars(
         self, metrics: CESMetrics, title: str, ref_label: str | None
@@ -422,7 +583,7 @@ class GraphCES(Graph):
         self._ylim = (y_min, y_max)
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
-        self._axis.set_title(self._format_title(title, metrics, ref_label))
+        self._set_caption(title, self._format_subtitle(metrics, ref_label))
 
     def _render_active_view(
         self, metrics: CESMetrics, title: str, ref_label: str | None = None
@@ -449,7 +610,7 @@ class GraphCES(Graph):
         self._ylim = self._SWATCH_YLIM if self._view_mode == 'swatches' else self._BAR_DEFAULT_YLIM
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
-        self._axis.set_title(title)
+        self._set_caption(title)
 
     def _clear(self):
         """Hide CES chart artists and show empty-state placeholder."""

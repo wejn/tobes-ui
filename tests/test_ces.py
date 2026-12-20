@@ -161,7 +161,10 @@ def test_graph_ces_swatches_bars_switch_reuse_and_caching(monkeypatch):
         assert graph._artists.swatches.ref_polys.get_visible()
         assert not graph._artists.bars.bars[0].get_visible()
         assert 'FL2 Lamp' in ax.get_title()
-        assert all(tok in ax.get_title() for tok in ('CCT:', 'Duv:', 'Rf:', 'Rg:'))
+        assert all(
+            tok in graph._artists.subtitle_text.get_text()
+            for tok in ('CCT:', 'Duv:', 'Rf:', 'Rg:')
+        )
 
         ref_poly_id = id(graph._artists.swatches.ref_polys)
         bar_ids = [id(rect) for rect in graph._artists.bars.bars]
@@ -484,7 +487,8 @@ def test_graph_ces_reference_switching_and_history_cache(monkeypatch):
         warnings.simplefilter('error')
         graph = GraphCES(canvas, spectrum=fl2)
         agg.draw()
-        assert len(eval_calls) == 1 and 'Ref:' not in ax.get_title()
+        sub = graph._artists.subtitle_text
+        assert len(eval_calls) == 1 and 'Ref:' not in sub.get_text()
         assert graph._artists.swatches.legend_text.get_text() == (
             'Top-left: Reference   |   Bottom-right: Test'
         )
@@ -495,23 +499,24 @@ def test_graph_ces_reference_switching_and_history_cache(monkeypatch):
         # Built-in illuminant (adapted and unadapted)
         assert _apply_ref('illuminant', 'D65', 2700, True) == OptionApplyResult(redraw=True)
         agg.draw()
-        assert len(eval_calls) == 2 and 'Ref: D65' in ax.get_title()
+        assert len(eval_calls) == 2 and 'Ref: D65' in sub.get_text()
         assert 'Reference (D65)' in graph._artists.swatches.legend_text.get_text()
 
         assert _apply_ref('illuminant', 'D65', 2700, False) == OptionApplyResult(redraw=True)
         agg.draw()
-        assert len(eval_calls) == 3 and 'Ref: D65 (unadapted)' in ax.get_title()
+        assert len(eval_calls) == 3 and 'Ref: D65 (unadapted)' in sub.get_text()
         assert 'Reference (D65 (unadapted))' in graph._artists.swatches.legend_text.get_text()
 
         # Blackbody 2000 K reference
         assert _apply_ref('blackbody', 'D65', 2000, True) == OptionApplyResult(redraw=True)
         agg.draw()
-        assert len(eval_calls) == 4 and 'Ref: BB 2000 K' in ax.get_title()
+        assert len(eval_calls) == 4 and 'Ref: BB 2000 K' in sub.get_text()
         assert 'Reference (BB 2000 K)' in graph._artists.swatches.legend_text.get_text()
 
         # History reference with nothing marked shows gray placeholder without evaluating
         assert _apply_ref('history') == OptionApplyResult(redraw=True)
         assert len(eval_calls) == 4
+        assert sub.get_text() == ''
         assert _visible_placeholder(ax) == 'No reference spectrum selected in History'
         assert (
             [t for t in ax.texts if t.get_visible() and t.get_zorder() >= 100][0].get_color()
@@ -521,18 +526,19 @@ def test_graph_ces_reference_switching_and_history_cache(monkeypatch):
         # Setting History reference evaluates and updates title + swatch legend
         graph.update(fl2, reference=make_spectrum(dict(halogen_spec.spd), name='Studio Halogen'))
         agg.draw()
-        assert len(eval_calls) == 5 and 'Ref: Studio Halogen' in ax.get_title()
+        assert len(eval_calls) == 5 and 'Ref: Studio Halogen' in sub.get_text()
         assert 'Reference (Studio Halogen)' in graph._artists.swatches.legend_text.get_text()
 
         # Renaming the reference spectrum with identical SPD hits cache
         graph.update(fl2, reference=make_spectrum(dict(halogen_spec.spd), name='Renamed Halogen'))
         agg.draw()
-        assert len(eval_calls) == 5 and 'Ref: Renamed Halogen' in ax.get_title()
+        assert len(eval_calls) == 5 and 'Ref: Renamed Halogen' in sub.get_text()
 
         # Switching view mode preserves the active reference label
         assert graph.apply_options('ces', {'mode': 'bars'}) == OptionApplyResult(redraw=True)
         agg.draw()
-        assert len(eval_calls) == 5 and 'Ref: Renamed Halogen' in ax.get_title()
+        assert len(eval_calls) == 5 and 'Ref: Renamed Halogen' in sub.get_text()
+        assert ax.get_title()
         graph.destroy()
 
 
@@ -605,3 +611,74 @@ def test_evaluate_ces_blackbody_and_tm30_custom_spec():
             uv_only, ref_mode='blackbody', ref_blackbody_temp=2000
         )
         assert spec_uv is None and err_uv is not None and 'TM-30 unavailable' in err_uv
+
+
+def _caption_extents(agg, ax, sub):
+    from matplotlib.text import Text  # pylint: disable=import-outside-toplevel
+
+    renderer = agg.get_renderer()
+    return (
+        ax.get_figure().bbox,
+        Text.get_window_extent(ax.title, renderer),
+        Text.get_window_extent(sub, renderer),
+    )
+
+
+def test_graph_ces_caption_autofits_overflowing_line_independently():
+    candle_spec, _ = Loader.load(str(EXAMPLES_DIR / 'candle-330p.ohs'))
+    halogen_spec, _ = Loader.load(str(EXAMPLES_DIR / 'halogen.json'))
+    long_ref = make_spectrum(
+        dict(halogen_spec.spd), name='Very Long Reference Spectrum Name 12345'
+    )
+
+    for mode in ('bars', 'swatches'):
+        canvas = make_canvas()
+        fig = canvas.figure
+        fig.set_size_inches(6.4, 4.8)
+        fig.set_layout_engine('compressed')
+        agg = FigureCanvasAgg(fig)
+        ax = canvas.axis
+        graph = GraphCES(
+            canvas,
+            spectrum=candle_spec,
+            reference=long_ref,
+            options={
+                'ces': {'mode': mode},
+                'tm30_reference': {'ref_mode': 'history', 'adapt': False},
+            },
+        )
+        sub = graph._artists.subtitle_text
+
+        for width_in in (6.4, 4.5):
+            fig.set_size_inches(width_in, 4.8)
+            agg.draw()
+            fb, tb1, tb2 = _caption_extents(agg, ax, sub)
+            assert sub.get_fontsize() < 12.0
+            assert ax.title.get_fontsize() == pytest.approx(12.0)
+            assert tb1.x0 >= fb.x0 and tb1.x1 <= fb.x1
+            assert tb2.x0 >= fb.x0 and tb2.x1 <= fb.x1
+            assert tb1.y1 <= fb.y1 and tb1.y0 > tb2.y1
+
+        fig.set_size_inches(11.0, 4.8)
+        agg.draw()
+        assert sub.get_fontsize() == pytest.approx(12.0)
+
+        # Long line 1 shrinks independently of shorter line 2
+        long_spec = make_spectrum(dict(candle_spec.spd), name='L' + 'o' * 88 + 'ng')
+        graph.apply_options('tm30_reference', {'ref_mode': 'auto', 'adapt': True})
+        graph.update(long_spec)
+        fig.set_size_inches(5.0, 4.8)
+        agg.draw()
+        fb, tb1, tb2 = _caption_extents(agg, ax, sub)
+        assert ax.title.get_fontsize() < 12.0
+        assert sub.get_fontsize() > ax.title.get_fontsize()
+        assert tb1.x0 >= fb.x0 and tb1.x1 <= fb.x1
+        assert tb2.x0 >= fb.x0 and tb2.x1 <= fb.x1
+
+        # Placeholder clears subtitle and keeps title unclipped
+        graph.update(None)
+        agg.draw()
+        assert sub.get_text() == ''
+        fb, tb1, _ = _caption_extents(agg, ax, sub)
+        assert tb1.x0 >= fb.x0 and tb1.x1 <= fb.x1 and tb1.y1 <= fb.y1
+        graph.destroy()
