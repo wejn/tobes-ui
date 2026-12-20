@@ -1,0 +1,51 @@
+# Repository Guidelines (`tobes-ui`)
+
+## Git & Commits
+- Author commits as `Michal Jirků <box@wejn.org>` (set repo-local `git config user.name` / `user.email` if the environment defaults to something else).
+- Keep commits small, focused, and independently green (each commit passes `pylint` at `10.00/10` and `pytest -W error`).
+- Push to remote at the end of assigned task.
+- Do not modify `pyproject.toml` (such as `requires-python` or version bumps) unless explicitly requested.
+
+## Testing & Linting
+- Run the full test suite headlessly with `xvfb-run -a pytest -W error tests` (Tk/GUI tests require an X display; `tests/test_torchbearer.py` skips ~65 tests unless `--torchbearer` flag is added).
+- `tests/test_torchbearer.py` is skipped by default; run `pytest -W error tests/test_torchbearer.py --torchbearer` whenever touching TorchBearer, `Spectrometer`, or acquisition/pipeline code.
+- If dependencies need manual installation on Python < 3.13 (e.g. cloud VMs running 3.12), use `python3 -m pip install --no-input --ignore-requires-python -e . pytest pylint` rather than changing `pyproject.toml`.
+- Run `pylint` on all modified Python files and aim for `10.00/10` before committing (note: full-repo `make lint` has a few pre-existing unrelated issues in legacy files).
+- Do not ignore `RuntimeWarning` from `colour`/`numpy` or Matplotlib `UserWarning` (`constrained_layout` collapse) — fix the underlying validation or layout bug.
+- Run `pylint` across all modified/new modules *together* (not only one file at a time) so cross-file duplicate-code (`R0801`) is caught and the combined run scores `10.00/10`.
+- **Config & global-state isolation:** Tests must never read or write the user's real `~/.config/tobes-ui` (or `%APPDATA%`) or leak global state (`icon_size`, `LOGGER.level`). Preserve and extend the autouse isolation fixture in `tests/conftest.py`.
+
+## Live-Tk Tests (Tiling WMs & HiDPI)
+- Never rely on default window placement or stacking-WM sizing — the maintainer uses a tiling WM (`xmonad`) and HiDPI / scaled fonts.
+- In live-Tk layout/sash tests, isolate top-level geometry with `root.overrideredirect(True)` and scale explicit pixel dimensions using DPI and font-metrics helpers (e.g., `_ui_scale` / `_scaled_geometry` in `tests/test_wrap_frame.py`).
+- In headless Linux environments, run live-Tk tests against a virtual display (via `Xvfb`).
+- **DPI-independent GUI tests:** Developers run on ~138 DPI Linux Xft displays (where fonts may use fixed pixel sizes) and up to 200% Windows HiDPI scaling. Never hardcode 96-DPI pixel sizes or assume `tkfont` metrics scale linearly with `tk scaling`; assert relative bounds or scaling formulas instead.
+- **Empty-state check:** When changing panel, sash, or startup layout code, verify behavior with no spectrometer and empty history (`python3 -m tobes_ui.main`).
+
+## Generated Assets
+- **Never hand-edit generated files** (`tobes_ui/rainbow.py` from `helpers/rainbow_gen.py`, `tobes_ui/icons/*.png` from `helpers/create_icons.py`).
+- Always edit the generator script in `helpers/`, run it to regenerate the target file(s), and commit the result.
+
+## Colorimetry (`colour-science`) & Adversarial Inputs
+- Always pre-validate spectrum series (at least 2 finite samples, positive peak, visible-range overlap) before calling `colour-science` metrics (TM-30, CRI, chromaticity locus).
+- Route `colour-science` evaluations through `safe_colour_eval` and `spectrum_to_sd_and_xyz` in `tobes_ui/common.py` (which wrap `ColourBug1426Workaround()`, warning filters, and numeric exception handling).
+- Cover adversarial inputs (empty, single-point, all-zero, negative, `NaN`/`Inf`, UV-only, monochromatic spike) under `warnings.simplefilter('error')`.
+
+## UI, Matplotlib & Architecture Invariants
+- **Artist reuse:** Graphs must reuse Matplotlib artists across updates (`ArtistPool` or cached handles) rather than calling `axis.clear()` per frame. Hide/invalidate `GraphCursor` on data updates and clamp cursor annotations inside axes bounds so narrow windows never clip readouts.
+- **Composition & separation:** Keep `PlotView` (typed Tk widgets, no `AttrDict`), `PlotState`, `AcquisitionRunner` / `SpectrumPipeline`, and `PlotGUI` cleanly decoupled; inject explicit callbacks instead of passing `plot_window=self`.
+- **Reentrant Tk guards:** Guard programmatic widget updates (e.g., `Scrollbar.set`, control refreshes) against reentrant callback loops that trigger duplicate redraws.
+- **Single sources of truth:**
+  - `AppSettings` for persisted preferences; `GraphOptionsStore` for per-graph/shared graph options (keyed by `GraphType.name`).
+  - `ShortcutRegistry` + `ActionSpec` + `format_shortcut_tooltip` for all keyboard shortcuts; never add text-input-conflicting bindings (`Ctrl+C`, `Ctrl+X`, `Ctrl+Left`, etc.).
+  - Preserve `PlotGUI.GRAPH_TYPE_ORDER == tuple(GraphType)` with `GraphType.OVERLAY` last.
+- **Hardware & threading:** Enable capture/integration controls per spectrometer capabilities (including `max_fps=0` freerun and `property_info('exposure_time')` float bounds). Update spectrometer properties through thread-safe `properties_set_many()` rather than buffering until the next frame; synchronize aggregator resets with hardware property application.
+- **Cross-platform & packaging:**
+  - Support both `type:target` and Windows-friendly `type=target` via `tobes_ui/types.py` helpers, and sanitize generated filenames for all platforms.
+  - Package icons under `tobes_ui/icons/*.png` and load via `importlib.resources`; keep `tests*` excluded in `pyproject.toml`.
+  - Loader plugins inherit `Loader` (`from_file(cls, file: str) -> Spectrum`), avoid shadowing stdlib module names (e.g., `plain_csv.py`), and strictly reject foreign formats so auto-detection remains unambiguous.
+
+## Misc
+- **Spectral overlays & standards:**
+  - Use **ISO 20473** spectral boundaries consistently everywhere: UVC `100–280`, UVB `280–315`, UVA `315–380`, VIS `380–780`, NIR `780–1400`, SWIR `1400–3000`, MWIR `3000–8000` nm.
+  - Place background spectral band underlays at negative `zorder` so they render beneath `GraphSpectrum._im` (`zorder=0`).

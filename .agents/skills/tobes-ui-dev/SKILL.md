@@ -1,0 +1,75 @@
+---
+name: tobes-ui-dev
+description: >-
+  Development, verification, and extension runbooks for the tobes-ui
+  spectrometer application. Use when running headless Tk/TorchBearer tests,
+  adding a new graph type, loader, or AppSettings option, regenerating UI
+  icons, or verifying packaging in a clean virtualenv.
+---
+
+# tobes-ui Development Runbooks
+
+## 1. Verification & Test Suite
+1. Ensure a virtual X display is available for live-Tk tests:
+   ```bash
+   if ! DISPLAY=:99 python3 -c "import tkinter as tk; r = tk.Tk(); r.destroy()" 2>/dev/null; then
+     Xvfb :99 -screen 0 1280x1024x24 >/dev/null 2>&1 &
+     sleep 1
+   fi
+   ```
+2. Run the full suite with warnings treated as errors:
+   ```bash
+   DISPLAY=:99 pytest -W error tests
+   ```
+3. Run TorchBearer tests when touching `tobes_ui/spectrometers/torchbearer.py`,
+   `tobes_ui/spectrometer.py`, or `tobes_ui/acquisition_runner.py`:
+   ```bash
+   pytest -W error tests/test_torchbearer.py --torchbearer
+   ```
+4. Lint all modified/created files together (must score `10.00/10` with no `R0801`):
+   ```bash
+   pylint <modified_and_new_py_files>
+   ```
+5. When changing `pyproject.toml`, icons, or entrypoints, verify packaging in a
+   fresh venv (`pip install .`, verify `importlib.resources` icon loads and
+   `tests` is not installed as a top-level package).
+
+## 2. Adding a New Graph Type
+1. Implement colorimetry helpers (using `safe_colour_eval` and
+   `spectrum_to_sd_and_xyz` from `tobes_ui/common.py` if calling `colour`)
+   and a `Graph` subclass with reusable Matplotlib artists and
+   `GraphCursor(self._axis, canvas)` (note `(axis, canvas)` argument order).
+2. Add the enum member to `GraphType` in `tobes_ui/types.py`, keeping
+   `GraphType.OVERLAY` last.
+3. Export the class in `tobes_ui/graphs.py` (`__all__`) and add its `case` to
+   `graph_class_for_type`.
+4. Add a 24×24 RGBA icon generator to `helpers/create_icons.py`, run it to
+   produce `tobes_ui/icons/<name>.png`, and visually inspect the PNG (check
+   that strokes are not clipped at the 24×24 border).
+5. Register the graph in `GraphTypeDropdown._GRAPH_DEFS` in
+   `tobes_ui/ui_elements.py` with a non-conflicting shortcut.
+6. Update `tests/test_actions.py` (shortcut list + icon loading) and
+   `tests/test_graphs.py`, plus add dedicated unit tests covering rendering,
+   artist reuse, hover cursor, and adversarial inputs under `-W error`.
+
+## 3. Adding a New File Loader
+1. Create `tobes_ui/loaders/<name>.py` without shadowing stdlib modules
+   (e.g., `plain_csv.py`, not `csv.py`); keep alphabetical load order in mind
+   so generic fallback loaders register after specialized device formats.
+2. Subclass `Loader` with `registered_types=[...]` and implement
+   `@classmethod def from_file(cls, file: str) -> Spectrum`.
+3. Strictly reject malformed files and other known formats so auto-detection
+   falls through cleanly.
+4. Add tests in `tests/test_loaders.py` covering explicit `type:` and `type=`
+   prefixes, auto-detection, Liskov contract, and rejection of existing
+   `examples/` device files.
+
+## 4. Adding an `AppSettings` Option
+1. Add default constant, validator, field, `to_dict`/`from_dict` handling
+   (via `_coerce_field`) in `tobes_ui/app_settings.py`.
+2. Add the UI control in `tobes_ui/app_options_dialog.py`, wiring
+   `build_settings()` and `_on_reset_defaults()`.
+3. Apply the setting in `PlotGUI.__init__` and `PlotGUI.apply_app_settings`
+   (and respect CLI override precedence in `tobes_ui/main.py` if applicable).
+4. Add tests in `tests/test_app_settings.py`, `tests/test_app_options_dialog.py`,
+   and `tests/test_main.py` (if CLI-overridable).
