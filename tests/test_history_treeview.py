@@ -689,3 +689,81 @@ def test_history_treeview_selection_swaps_and_preserves_selected_badges(tk_root)
     tv._on_focus_out(SimpleNamespace())
     assert not tv.selection()
     assert tv._iid_to_badge_state[iid_a].selected is False
+
+
+def test_history_treeview_context_menu_disables_current_and_live_actions(tk_root):
+    from tobes_ui.captured_spectrum import LiveCapturedSpectrum  # pylint: disable=import-outside-toplevel
+
+    calls = []
+    live_item = LiveCapturedSpectrum(
+        spectrum_callable=lambda: make_spectrum({500: 50.0}, name=None),
+        visible=True,
+        locked=True,
+        dirty=True,
+    )
+    hist_item = CapturedSpectrum(
+        spectrum=make_spectrum({500: 100.0}, name='Hist'),
+        visible=True,
+        locked=False,
+        dirty=False,
+    )
+    items = {live_item.uid: live_item, hist_item.uid: hist_item}
+    callbacks = HistoryCallbacks(
+        on_select=lambda uids: calls.append(('select', uids)),
+        on_visibility_change=lambda uids, mode='toggle': calls.append(('vis', uids, mode)),
+        on_locked_change=lambda uids, mode='toggle': calls.append(('lock', uids, mode)),
+        on_reference_change=lambda uids, mode='toggle': calls.append(('ref', uids, mode)),
+        on_dark_change=lambda uids, mode='toggle': calls.append(('dark', uids, mode)),
+        on_save=lambda uids: calls.append(('save', uids)),
+        on_rename=lambda uids: calls.append(('rename', uids)),
+        on_delete=lambda uids: calls.append(('delete', uids)),
+        get_item=items.get,
+    )
+    tv = HistoryTreeview(tk_root, callbacks=callbacks)
+    tv.add_item(live_item)
+    tv.add_item(hist_item)
+    iid_live = tv._uid_to_iid[live_item.uid]
+    iid_hist = tv._uid_to_iid[hist_item.uid]
+
+    def _states(menu: tk.Menu) -> dict[str, str]:
+        labels, idxs = _menu_labels_and_invoke(menu)
+        return {label: str(menu.entrycget(idxs[label], 'state')) for label in labels}
+
+    # Current non-live item: Select & Hide disabled; invoke does not fire callbacks
+    tv.select_item(hist_item)
+    menu = tv.build_context_menu('tree', 'name', iid_hist)
+    assert menu is not None
+    states = _states(menu)
+    assert states['Select as active'] == 'disabled'
+    assert states['Hide in overlays'] == 'disabled'
+    for enabled in ('Lock', 'Set as Reference (R)', 'Set as Dark (D)', 'Save…', 'Rename…',
+                    'Remove'):
+        assert states[enabled] == 'normal'
+    _labels, idxs = _menu_labels_and_invoke(menu)
+    menu.invoke(idxs['Select as active'])
+    menu.invoke(idxs['Hide in overlays'])
+    assert not calls
+    menu.destroy()
+
+    # Non-current live item: Select & Hide enabled; Unlock & Remove disabled
+    live_menu = tv.build_context_menu('tree', 'name', iid_live)
+    assert live_menu is not None
+    live_states = _states(live_menu)
+    assert live_states['Select as active'] == 'normal'
+    assert live_states['Hide in overlays'] == 'normal'
+    assert live_states['Unlock'] == 'disabled'
+    assert live_states['Remove'] == 'disabled'
+    for enabled in ('Set as Reference (R)', 'Set as Dark (D)', 'Save…', 'Rename…'):
+        assert live_states[enabled] == 'normal'
+    live_menu.destroy()
+
+    # Current live item: Select, Hide, Unlock, and Remove are all disabled
+    tv.select_item(live_item)
+    cur_live_menu = tv.build_context_menu('tree', 'name', iid_live)
+    assert cur_live_menu is not None
+    cur_live_states = _states(cur_live_menu)
+    for disabled in ('Select as active', 'Hide in overlays', 'Unlock', 'Remove'):
+        assert cur_live_states[disabled] == 'disabled'
+    for enabled in ('Set as Reference (R)', 'Set as Dark (D)', 'Save…', 'Rename…'):
+        assert cur_live_states[enabled] == 'normal'
+    cur_live_menu.destroy()

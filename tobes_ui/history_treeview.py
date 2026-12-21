@@ -599,93 +599,82 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         if cb.on_dark_change is not None:
             self._invoke(cb.on_dark_change, None, mode='unset')
 
-    def _build_single_row_menu(
-        self, menu: tk.Menu, uid: int, item: CapturedSpectrum | None
-    ) -> None:
-        cb = self._callbacks
-        uids = [uid]
-        is_vis = bool(item.visible) if item is not None else True
-        is_locked = bool(item.locked) if item is not None else False
-        is_ref = bool(cb.is_reference(uid)) if cb.is_reference is not None else False
-        is_dark = bool(cb.is_dark(uid)) if cb.is_dark is not None else False
-
-        menu.add_command(label='Select as active', command=lambda: self._invoke(cb.on_select, uids))
-        menu.add_separator()
-        menu.add_command(
-            label='Hide in overlays' if is_vis else 'Show in overlays',
-            command=lambda: self._invoke(cb.on_visibility_change, uids, mode='toggle'),
-        )
-        menu.add_command(
-            label='Unlock' if is_locked else 'Lock',
-            command=lambda: self._invoke(cb.on_locked_change, uids, mode='toggle'),
-        )
-        menu.add_command(
-            label='Clear Reference' if is_ref else 'Set as Reference (R)',
-            command=lambda: self._invoke(cb.on_reference_change, uids, mode='toggle'),
-        )
-        if self._has_dark_support():
+    def _add_menu_entries(self, menu: tk.Menu, entries, uids: list[int] | None) -> None:
+        for label, state, action, kw in entries:
             menu.add_command(
-                label='Clear Dark' if is_dark else 'Set as Dark (D)',
-                command=lambda: self._invoke(cb.on_dark_change, uids, mode='toggle'),
+                label=label, state=state, command=lambda a=action, k=kw: self._invoke(a, uids, **k)
             )
+
+    def _build_single_row_menu(
+        self, menu: tk.Menu, iid: str, uid: int, item: CapturedSpectrum | None
+    ) -> None:
+        cb, uids = self._callbacks, [uid]
+        cur = 'disabled' if iid == getattr(self, '_current_iid', None) else 'normal'
+        live = 'disabled' if (item is not None and item.live) else 'normal'
+        vis_lbl = 'Hide in overlays' if (item is None or item.visible) else 'Show in overlays'
+        lock_lbl = 'Unlock' if (item is not None and item.locked) else 'Lock'
+        ref_lbl = 'Clear Reference' if (cb.is_reference and cb.is_reference(uid)) else (
+            'Set as Reference (R)')
+        menu.add_command(label='Select as active', state=cur,
+                         command=lambda: self._invoke(cb.on_select, uids))
         menu.add_separator()
-        menu.add_command(label='Save…', command=lambda: self._invoke(cb.on_save, uids))
-        menu.add_command(label='Rename…', command=lambda: self._invoke(cb.on_rename, uids))
-        menu.add_command(label='Remove', command=lambda: self._invoke(cb.on_delete, uids))
+        entries = [
+            (vis_lbl, cur, cb.on_visibility_change, {'mode': 'toggle'}),
+            (lock_lbl, live, cb.on_locked_change, {'mode': 'toggle'}),
+            (ref_lbl, 'normal', cb.on_reference_change, {'mode': 'toggle'}),
+        ]
+        if self._has_dark_support():
+            dark_lbl = 'Clear Dark' if (cb.is_dark and cb.is_dark(uid)) else 'Set as Dark (D)'
+            entries.append((dark_lbl, 'normal', cb.on_dark_change, {'mode': 'toggle'}))
+        self._add_menu_entries(menu, entries, uids)
+        menu.add_separator()
+        self._add_menu_entries(menu, (
+            ('Save…', 'normal', cb.on_save, {}),
+            ('Rename…', 'normal', cb.on_rename, {}),
+            ('Remove', live, cb.on_delete, {}),
+        ), uids)
 
     def _build_multi_row_menu(self, menu: tk.Menu, uids: list[int]) -> None:
         cb, n = self._callbacks, len(uids)
-        entries = (
-            (f'Show selected ({n})', cb.on_visibility_change, {'mode': 'set'}),
-            (f'Hide selected ({n})', cb.on_visibility_change, {'mode': 'unset'}),
-            (f'Lock selected ({n})', cb.on_locked_change, {'mode': 'set'}),
-            (f'Unlock selected ({n})', cb.on_locked_change, {'mode': 'unset'}),
-        )
-        for label, action, kw in entries:
-            menu.add_command(label=label, command=lambda a=action, k=kw: self._invoke(a, uids, **k))
+        self._add_menu_entries(menu, (
+            (f'Show selected ({n})', 'normal', cb.on_visibility_change, {'mode': 'set'}),
+            (f'Hide selected ({n})', 'normal', cb.on_visibility_change, {'mode': 'unset'}),
+            (f'Lock selected ({n})', 'normal', cb.on_locked_change, {'mode': 'set'}),
+            (f'Unlock selected ({n})', 'normal', cb.on_locked_change, {'mode': 'unset'}),
+        ), uids)
         menu.add_separator()
-        menu.add_command(
-            label=f'Save selected ({n})', command=lambda: self._invoke(cb.on_save, uids)
-        )
-        menu.add_command(
-            label=f'Remove selected ({n})', command=lambda: self._invoke(cb.on_delete, uids)
-        )
+        self._add_menu_entries(menu, (
+            (f'Save selected ({n})', 'normal', cb.on_save, {}),
+            (f'Remove selected ({n})', 'normal', cb.on_delete, {}),
+        ), uids)
 
     def _build_role_clear_menu(self, menu: tk.Menu) -> None:
         cb = self._callbacks
-        menu.add_command(
-            label='Clear Reference',
-            command=lambda: self._invoke(cb.on_reference_change, None, mode='unset'),
-        )
-        menu.add_command(
-            label='Clear Dark',
-            command=lambda: self._invoke(cb.on_dark_change, None, mode='unset'),
-        )
+        self._add_menu_entries(menu, (
+            ('Clear Reference', 'normal', cb.on_reference_change, {'mode': 'unset'}),
+            ('Clear Dark', 'normal', cb.on_dark_change, {'mode': 'unset'}),
+        ), None)
         menu.add_command(label='Clear Both', command=self._clear_both_roles)
 
     def _build_bulk_menu(self, menu: tk.Menu) -> None:
         cb = self._callbacks
         uids = list(self._uid_to_iid.keys())
         has_ref, has_dark = self._active_role_flags()
-        entries = (
-            ('Show all in overlays', cb.on_visibility_change, {'mode': 'set'}),
-            ('Hide all in overlays', cb.on_visibility_change, {'mode': 'unset'}),
-            ('Lock all', cb.on_locked_change, {'mode': 'set'}),
-            ('Unlock all', cb.on_locked_change, {'mode': 'unset'}),
-            ('Save all unsaved', cb.on_save, {}),
-        )
-        for label, action, kw in entries:
-            menu.add_command(label=label, command=lambda a=action, k=kw: self._invoke(a, uids, **k))
+        self._add_menu_entries(menu, (
+            ('Show all in overlays', 'normal', cb.on_visibility_change, {'mode': 'set'}),
+            ('Hide all in overlays', 'normal', cb.on_visibility_change, {'mode': 'unset'}),
+            ('Lock all', 'normal', cb.on_locked_change, {'mode': 'set'}),
+            ('Unlock all', 'normal', cb.on_locked_change, {'mode': 'unset'}),
+            ('Save all unsaved', 'normal', cb.on_save, {}),
+        ), uids)
+        role_entries = []
         if has_ref:
-            menu.add_command(
-                label='Clear Reference',
-                command=lambda: self._invoke(cb.on_reference_change, None, mode='unset'),
+            role_entries.append(
+                ('Clear Reference', 'normal', cb.on_reference_change, {'mode': 'unset'})
             )
         if self._has_dark_support() and has_dark:
-            menu.add_command(
-                label='Clear Dark',
-                command=lambda: self._invoke(cb.on_dark_change, None, mode='unset'),
-            )
+            role_entries.append(('Clear Dark', 'normal', cb.on_dark_change, {'mode': 'unset'}))
+        self._add_menu_entries(menu, role_entries, None)
         menu.add_separator()
         menu.add_command(label='Load spectra…', command=lambda: self._invoke(cb.on_add_files))
 
@@ -707,7 +696,9 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
             uids = [self._iid_to_uid[sel] for sel in selected_iids if sel in self._iid_to_uid]
             menu = tk.Menu(self, tearoff=False)
             if len(uids) == 1:
-                self._build_single_row_menu(menu, uids[0], self._item_for_iid(selected_iids[0]))
+                self._build_single_row_menu(
+                    menu, selected_iids[0], uids[0], self._item_for_iid(selected_iids[0])
+                )
             else:
                 self._build_multi_row_menu(menu, uids)
             return menu
