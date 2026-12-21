@@ -908,9 +908,13 @@ def test_graph_overlay_ylabel_same_and_mixed_units():
     graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
     assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
 
-    # Match mode without explicit reference uses current spectrum's unit
+    # Match mode without explicit reference uses 'mixed' when visible units differ
     graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
-    assert canvas.axis.get_ylabel() == 'Counts (matched @ 550 nm)'
+    assert canvas.axis.get_ylabel() == 'mixed (matched @ 550 nm)'
+
+    # Mixed visible units with explicit reference sharing one curve's unit still report 'mixed'
+    graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=c1)
+    assert canvas.axis.get_ylabel() == 'mixed (matched @ 550 nm)'
 
     # Inactive scaling (all-zero explicit reference) reports 'mixed (no reference)'
     zero_ref = CapturedSpectrum(
@@ -925,9 +929,21 @@ def test_graph_overlay_ylabel_same_and_mixed_units():
     graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=hidden_diff)
     assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
 
-    # Active match scaling uses reference unit @ match wavelength
+    # Active match scaling with mixed visible units and differing reference reports 'mixed'
     graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
-    assert canvas.axis.get_ylabel() == 'Irradiance (matched @ 550 nm)'
+    assert canvas.axis.get_ylabel() == 'mixed (matched @ 550 nm)'
+
+    # Uniform visible units with no explicit reference keep shared unit in match mode
+    graph.update(c1.spectrum, [c2], current_item=c1, reference=None)
+    assert canvas.axis.get_ylabel() == 'Counts (matched @ 550 nm)'
+
+    # Uniform visible units with same-unit explicit reference keep shared unit in match mode
+    graph.update(c1.spectrum, [c2], current_item=c1, reference=c2)
+    assert canvas.axis.get_ylabel() == 'Counts (matched @ 550 nm)'
+
+    # Uniform visible units with differing-unit explicit hidden reference report 'mixed'
+    graph.update(c1.spectrum, [c2], current_item=c1, reference=hidden_diff)
+    assert canvas.axis.get_ylabel() == 'mixed (matched @ 550 nm)'
 
 
 def test_graph_overlay_auto_ylim_uses_ref_or_current_and_global_uses_all():

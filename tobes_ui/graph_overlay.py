@@ -352,7 +352,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return 'Relative intensity (ref = 1.0)'
         if ref_mode == 'match' and scaling_active and ref_spec is not None:
             ref_unit = ref_spec.y_axis or self.DEFAULT_YLABEL
-            return f'{ref_unit} (matched @ {self._match_wavelength:g} nm)'
+            match_unit = base_ylabel if base_ylabel == ref_unit else self.MIXED_YLABEL
+            return f'{match_unit} (matched @ {self._match_wavelength:g} nm)'
         if ref_mode != 'none' and not scaling_active:
             return f'{base_ylabel} (no reference)'
         return base_ylabel
