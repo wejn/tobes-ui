@@ -13,7 +13,7 @@ authors = [
   {name = "Michal Jirků", email = "box@wejn.org"},
 ]
 dependencies = [
-  "colour-science[optional]",
+  "colour-science[optional]>=0.4.7",
   "matplotlib",
   "pyserial",
   "scipy>=1.15.3",
