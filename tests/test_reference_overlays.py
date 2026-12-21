@@ -58,7 +58,7 @@ def test_reference_overlay_layer_artist_reuse_and_no_leaks():
     assert band_artist.get_clip_on() is True
     assert band_artist.get_label() == '_nolegend_'
     assert isinstance(scotopic_artist, Line2D)
-    assert scotopic_artist.get_transform() == ax.get_xaxis_transform()
+    assert scotopic_artist.get_transform() == ax.transData
     assert scotopic_artist.get_linestyle() == '-.'
     assert scotopic_artist.get_label() == '_nolegend_'
 
@@ -271,7 +271,7 @@ def test_blackbody_curve_physics_normalization_and_validation():
     wls_5500, vals_5500 = blackbody_curve(5500, 380.0, 780.0)
     assert wls_5500[0] == pytest.approx(380.0)
     assert wls_5500[-1] == pytest.approx(780.0)
-    assert float(vals_5500.max()) == pytest.approx(0.98)
+    assert float(vals_5500.max()) == pytest.approx(1.0)
     assert float(vals_5500.min()) > 0.0
     # Wien displacement peak at 5500 K is ~526.9 nm
     peak_wl_5500 = float(wls_5500[int(vals_5500.argmax())])
@@ -280,11 +280,11 @@ def test_blackbody_curve_physics_normalization_and_validation():
     # 2700 K peaks in IR (> 750 nm) -> rises monotonically across 380..750 nm
     _, vals_2700 = blackbody_curve(2700, 380.0, 750.0)
     assert vals_2700[0] < vals_2700[-1]
-    assert vals_2700[-1] == pytest.approx(0.98)
+    assert vals_2700[-1] == pytest.approx(1.0)
 
     # 10000 K peaks in UV (< 380 nm) -> falls monotonically across 380..750 nm
     _, vals_10000 = blackbody_curve(10000, 380.0, 750.0)
-    assert vals_10000[0] == pytest.approx(0.98)
+    assert vals_10000[0] == pytest.approx(1.0)
     assert vals_10000[0] > vals_10000[-1]
 
     # Extreme short/long ranges avoid overflow warnings in expm1
@@ -293,7 +293,7 @@ def test_blackbody_curve_physics_normalization_and_validation():
         for temp in (500, 50000):
             ewls, evals = blackbody_curve(temp, 0.0, 10000.0)
             assert ewls[0] == pytest.approx(1.0)
-            assert float(evals.max()) == pytest.approx(0.98)
+            assert float(evals.max()) == pytest.approx(1.0)
 
     for bad in (0.0, -3000.0, float('nan'), float('inf')):
         with pytest.raises(ValueError, match='Blackbody temperature'):
@@ -309,7 +309,7 @@ def test_reference_overlay_layer_blackbody_reuses_artist_across_temp_and_xlim():
     assert list(layer.keys()) == [('curve', 'blackbody')]
     artist = layer.get(('curve', 'blackbody')).artist
     assert isinstance(artist, Line2D)
-    assert artist.get_transform() == ax.get_xaxis_transform()
+    assert artist.get_transform() == ax.transData
     assert artist.get_label() == '_nolegend_'
     y_3000 = artist.get_ydata().copy()
 
@@ -329,6 +329,13 @@ def test_reference_overlay_layer_blackbody_reuses_artist_across_temp_and_xlim():
     assert artist.get_xdata()[0] == pytest.approx(350.0)
     assert artist.get_xdata()[-1] == pytest.approx(1020.0)
 
+    # Changing scale updates Y data in place with exact same artist
+    assert layer.sync(
+        blackbody=True, blackbody_temp=6500, xlim=(350.0, 1020.0), blackbody_scale=250.0
+    ) is True
+    assert layer.get(('curve', 'blackbody')).artist is artist
+    assert float(artist.get_ydata().max()) == pytest.approx(250.0)
+
     # Disabling removes artist cleanly
     assert layer.sync(blackbody=False, blackbody_temp=6500, xlim=(350.0, 1020.0)) is True
     assert len(layer) == 0
@@ -346,12 +353,25 @@ def test_xy_graphs_blackbody_overlay_tracks_xlim_log_y_and_excludes_legend():
             graph = graph_cls(
                 canvas,
                 spectrum=spec,
-                options={'overlays': {'blackbody': True, 'blackbody_temp': 3200}},
+                options={
+                    'overlays': {'blackbody': True, 'blackbody_temp': 3200, 'photopic': True}
+                },
             )
             agg.draw()
             bb_artist = graph._overlay_layer.get(('curve', 'blackbody')).artist
+            ph_artist = graph._overlay_layer.get(('curve', 'photopic')).artist
+            assert bb_artist.get_transform() == canvas.axis.transData
+            assert ph_artist.get_transform() == canvas.axis.transData
             assert bb_artist.get_xdata()[0] == pytest.approx(350.0)
             assert bb_artist.get_xdata()[-1] == pytest.approx(950.0)
+            # Approach C: blackbody anchored to spectrum peak (400), photopic to ylim[1] * 0.98
+            assert float(bb_artist.get_ydata().max()) == pytest.approx(400.0)
+            assert float(ph_artist.get_ydata().max()) == pytest.approx(graph.ylim[1] * 0.98)
+
+            # Fixed Y rescales photopic to viewport top, blackbody stays at spectrum peak
+            graph.apply_options('y_axis', {'mode': 'fixed', 'min': 10.0, 'max': 200.0})
+            assert float(bb_artist.get_ydata().max()) == pytest.approx(400.0)
+            assert float(ph_artist.get_ydata().max()) == pytest.approx(200.0 * 0.98)
 
             # Switching X-Axis mode to vis updates blackbody curve endpoints in place
             result = graph.apply_options('x_axis', {'mode': 'vis'})
@@ -365,6 +385,8 @@ def test_xy_graphs_blackbody_overlay_tracks_xlim_log_y_and_excludes_legend():
                 graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})
                 agg.draw()
                 assert graph._overlay_layer.get(('curve', 'blackbody')).artist is bb_artist
+                assert float(bb_artist.get_ydata().max()) == pytest.approx(400.0)
+                assert float(ph_artist.get_ydata().max()) == pytest.approx(graph.ylim[1] * 0.98)
 
             graph.destroy()
             assert len(graph._overlay_layer) == 0

@@ -313,6 +313,21 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             self._apply_y_limit()
         self._sync_legend()
 
+    def _overlay_blackbody_scale(self) -> float:
+        """Anchor blackbody peak to post-scaled current curve peak (or ylim fallback)."""
+        spectrum = self._last_data[0]
+        if spectrum is not None:
+            cur = self._plotted_series.get(self._primary_key(spectrum))
+            if (
+                cur is not None
+                and cur.bounds is not None
+                and math.isfinite(cur.bounds.y_max)
+                and cur.bounds.y_max > 0.0
+            ):
+                return float(cur.bounds.y_max)
+        hi = float(self._ylim[1])
+        return hi / self.Y_MARGIN if (math.isfinite(hi) and hi > 0.0) else 0.0
+
     def _limit_bounds(self, axis, mode, spectrum, additional_items):
         """Resolve axis limits over post-scaled curves (auto Y uses current, optional +Ref)."""
         del additional_items

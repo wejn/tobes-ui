@@ -21,7 +21,7 @@ from .graph_options import (
     build_overlays_option_spec,
     build_y_axis_option_spec,
 )
-from .reference_overlays import ReferenceOverlayLayer
+from .reference_overlays import CURVE_TOP_FRAC, ReferenceOverlayLayer
 
 
 __all__ = [
@@ -462,12 +462,27 @@ class XYGraph(Graph, ABC):
             if current_scale != 'linear':
                 self._axis.set_yscale('linear')
             self._axis.set_ylim(*self._ylim)
+        self._sync_reference_overlays()
         self._refresh_cursor()
 
     def _apply_limits(self):
         """Apply current X and Y limits to the matplotlib axis."""
         self._apply_x_limit()
         self._apply_y_limit()
+
+    def _overlay_blackbody_scale(self) -> float:
+        """Anchor blackbody peak to current spectrum peak (or ylim fallback)."""
+        spectrum = self._last_data[0]
+        bounds = _spectrum_bounds(spectrum, raw=self._use_raw)
+        if bounds is not None and math.isfinite(bounds.y_max) and bounds.y_max > 0.0:
+            return float(bounds.y_max)
+        hi = float(self._ylim[1])
+        return hi / self.Y_MARGIN if (math.isfinite(hi) and hi > 0.0) else 0.0
+
+    def _overlay_observer_scale(self) -> float:
+        """Anchor dimensionless observer curves to viewport top inside transData."""
+        hi = float(self._ylim[1])
+        return hi * CURVE_TOP_FRAC if (math.isfinite(hi) and hi > 0.0) else 0.0
 
     def _sync_reference_overlays(self) -> bool:
         """Synchronize artist-managed reference spectrum/photosensitivity overlays."""
@@ -490,6 +505,8 @@ class XYGraph(Graph, ABC):
             blackbody=bool(opts.get('blackbody')),
             blackbody_temp=blackbody_temp,
             xlim=self._xlim,
+            observer_scale=self._overlay_observer_scale(),
+            blackbody_scale=self._overlay_blackbody_scale(),
         )
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:

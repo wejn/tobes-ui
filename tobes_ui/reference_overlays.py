@@ -88,7 +88,7 @@ CURVE_TOP_FRAC = 0.98
 
 @lru_cache(maxsize=None)
 def photosensitivity_curve(name: str) -> tuple[np.ndarray, np.ndarray]:
-    """Return cached read-only (wavelengths, normalized_values) in [0, 0.98]."""
+    """Return cached read-only (wavelengths, normalized_values) in [0, 1.0]."""
     if name == 'photopic':
         sd = colour.colorimetry.SDS_LEFS_PHOTOPIC['CIE 1924 Photopic Standard Observer']
         wls = np.asarray(sd.wavelengths, dtype=np.float64).copy()
@@ -103,7 +103,7 @@ def photosensitivity_curve(name: str) -> tuple[np.ndarray, np.ndarray]:
     else:
         raise ValueError(f'Unknown photosensitivity curve: {name!r}')
 
-    vals = (vals / float(np.max(vals))) * CURVE_TOP_FRAC
+    vals = vals / float(np.max(vals))
     wls.setflags(write=False)
     vals.setflags(write=False)
     return (wls, vals)
@@ -123,7 +123,7 @@ def _cached_blackbody_curve(
         vals[safe] = colour.colorimetry.planck_law(wl_m[safe], temp)
     max_val = float(np.max(vals))
     if max_val > 0.0 and math.isfinite(max_val):
-        vals = (vals / max_val) * CURVE_TOP_FRAC
+        vals = vals / max_val
     else:
         vals.fill(0.0)
     wls.setflags(write=False)
@@ -228,17 +228,27 @@ class ReferenceOverlayLayer:
         text.set_visible(False)
         return text
 
-    def _create_blackbody(self, temp: float, x0: float, x1: float) -> Line2D:
+    @staticmethod
+    def _scaled_xy(
+        wls: np.ndarray, vals: np.ndarray, scale: float
+    ) -> tuple[np.ndarray, np.ndarray]:
+        if not math.isfinite(scale) or scale <= 0.0:
+            empty = np.empty(0, dtype=np.float64)
+            return (empty, empty)
+        return (wls, vals * float(scale))
+
+    def _create_blackbody(self, temp: float, x0: float, x1: float, scale: float) -> Line2D:
         wls, vals = blackbody_curve(temp, x0, x1)
+        plot_wls, plot_vals = self._scaled_xy(wls, vals, scale)
         line = Line2D(
-            wls,
-            vals,
+            plot_wls,
+            plot_vals,
             color=BLACKBODY_STYLE[0],
             linestyle=BLACKBODY_STYLE[1],
             linewidth=BLACKBODY_LINEWIDTH,
             alpha=BLACKBODY_ALPHA,
             zorder=1.6,
-            transform=self._axis.get_xaxis_transform(),
+            transform=self._axis.transData,
             clip_on=True,
             label='_nolegend_',
         )
@@ -258,30 +268,36 @@ class ReferenceOverlayLayer:
         if kind == 'blackbody':
             return self._create_blackbody(*payload[1:])
 
-        name = payload[1]
+        name, scale = payload[1], payload[2]
         wls, vals = photosensitivity_curve(name)
+        plot_wls, plot_vals = self._scaled_xy(wls, vals, scale)
         color, linestyle = PHOTOSENSITIVITY_STYLES[name]
         line = Line2D(
-            wls,
-            vals,
+            plot_wls,
+            plot_vals,
             color=color,
             linestyle=linestyle,
             linewidth=1.0,
             alpha=CURVE_ALPHA,
             zorder=1.5,
-            transform=self._axis.get_xaxis_transform(),
+            transform=self._axis.transData,
             clip_on=True,
             label='_nolegend_',
         )
         self._axis.add_line(line)
         return line
 
-    @staticmethod
-    def _update_data(entry, payload) -> None:
-        if payload[0] == 'blackbody':
-            _, temp, x0, x1 = payload
+    @classmethod
+    def _update_data(cls, entry, payload) -> None:
+        kind = payload[0]
+        if kind == 'blackbody':
+            _, temp, x0, x1, scale = payload
             wls, vals = blackbody_curve(temp, x0, x1)
-            entry.artist.set_data(wls, vals)
+            entry.artist.set_data(*cls._scaled_xy(wls, vals, scale))
+        elif kind == 'curve':
+            _, name, scale = payload
+            wls, vals = photosensitivity_curve(name)
+            entry.artist.set_data(*cls._scaled_xy(wls, vals, scale))
 
     def _connect_xlim_callback(self) -> None:
         if self._xlim_cid is not None:
@@ -357,21 +373,22 @@ class ReferenceOverlayLayer:
         blackbody: bool,
         blackbody_temp: float,
         xlim: tuple[float, float] | None,
+        observer_scale: float,
+        blackbody_scale: float,
     ) -> list[tuple]:
         entries = cls._band_sync_entries(include_visible_bands) if spectrum_bands else []
         for name, enabled in curves:
             if enabled:
-                key = ('curve', name)
-                entries.append((key, key, key, ('curve', name)))
+                token = ('curve', name, float(observer_scale))
+                entries.append((('curve', name), token, ('curve', name), token))
         if blackbody:
             x0, x1 = (
                 DEFAULT_BLACKBODY_XLIM
                 if xlim is None
                 else (float(xlim[0]), float(xlim[1]))
             )
-            key = ('curve', 'blackbody')
-            data_token = ('blackbody', float(blackbody_temp), x0, x1)
-            entries.append((key, data_token, key, data_token))
+            token = ('blackbody', float(blackbody_temp), x0, x1, float(blackbody_scale))
+            entries.append((('curve', 'blackbody'), token, ('curve', 'blackbody'), token))
         return entries
 
     def sync(  # pylint: disable=too-many-arguments
@@ -385,6 +402,8 @@ class ReferenceOverlayLayer:
         blackbody: bool = False,
         blackbody_temp: float = DEFAULT_BLACKBODY_TEMP,
         xlim: tuple[float, float] | None = None,
+        observer_scale: float = 1.0,
+        blackbody_scale: float = 1.0,
     ) -> bool:
         """Synchronize active reference overlay artists; return True if axis changed."""
         entries = self._build_sync_entries(
@@ -398,6 +417,8 @@ class ReferenceOverlayLayer:
             blackbody=blackbody,
             blackbody_temp=blackbody_temp,
             xlim=xlim,
+            observer_scale=observer_scale,
+            blackbody_scale=blackbody_scale,
         )
 
         result = self._pool.sync(
