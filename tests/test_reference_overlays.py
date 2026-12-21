@@ -590,9 +590,12 @@ def test_blackbody_normalized_at_and_overlay_match_anchor():
         graph.apply_options('reference_scale', {'mode': 'none', 'wavelength': 650})
         assert float(bb_artist.get_ydata().max()) == pytest.approx(400.0)
 
-        # Clearing reference while in 'match' mode also falls back to current peak (400.0)
+        # Clearing explicit reference while in 'match @ 550' anchors to current (550 nm, 400.0)
         graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
         graph.update(cur.spectrum, [ref], current_item=cur, reference=None)
-        assert float(bb_artist.get_ydata().max()) == pytest.approx(400.0)
+        for artist in (bb_artist, graph._line_pool.get(ref.uid).artist):
+            assert float(np.interp(550.0, artist.get_xdata(), artist.get_ydata())) == (
+                pytest.approx(400.0, rel=1e-3)
+            )
 
         graph.destroy()

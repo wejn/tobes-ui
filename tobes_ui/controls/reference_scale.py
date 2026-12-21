@@ -37,14 +37,18 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
         ratio_radio = ttk.Radiobutton(
             self, text='Ratio (ref=1)', variable=self._mode, value='ratio'
         )
-        ToolTip(ratio_radio, "Divide each spectrum by the reference spectrum")
+        ToolTip(
+            ratio_radio,
+            "Divide each spectrum by the reference spectrum (or current if no reference is set)",
+        )
 
         match_radio = ttk.Radiobutton(
             self, text='Match @ λ:', variable=self._mode, value='match'
         )
         ToolTip(
             match_radio,
-            "Scale each spectrum to match the reference intensity at wavelength λ",
+            "Scale each spectrum to match the reference intensity at wavelength λ\n"
+            "(or current spectrum if no reference is set)",
         )
 
         wl_frame = ttk.Frame(self)

@@ -64,6 +64,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._color_allocator = ColorAllocator()
         self._plotted_series: dict[object, SpectrumSeries] = {}
         self._ref_series: SpectrumSeries | None = None
+        self._scale_ref_series: SpectrumSeries | None = None
         self._ref_bounds = None
         self._legend = None
         self._legend_signature = None
@@ -97,6 +98,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._line_pool.clear(remove_fn=self._remove_line)
         self._plotted_series.clear()
         self._ref_series = None
+        self._scale_ref_series = None
         self._ref_bounds = None
         if self._legend is not None:
             self._legend.remove()
@@ -254,18 +256,29 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             self._clear()
             return
 
-        ref_item = self._reference
-        ref_key = item_key(ref_item) if ref_item is not None else None
-        ref_spec = extract_spectrum(ref_item) if ref_item is not None else None
+        explicit_ref = self._reference
+        explicit_ref_key = item_key(explicit_ref) if explicit_ref is not None else None
+        explicit_ref_spec = extract_spectrum(explicit_ref) if explicit_ref is not None else None
+        if explicit_ref_spec is not None:
+            scale_ref_key = explicit_ref_key
+            scale_ref_spec = explicit_ref_spec
+        else:
+            scale_ref_key = self._primary_key(spectrum)
+            scale_ref_spec = spectrum
         ref_mode = self._ref_mode
         match_wl = self._match_wavelength
-        ref_base_series = ref_spec.series(raw=use_raw) if ref_spec is not None else None
-        ref_series = ref_base_series if ref_mode != 'none' else None
-        ref_id = id(ref_spec) if ref_series is not None else None
+        explicit_ref_base = (
+            explicit_ref_spec.series(raw=use_raw) if explicit_ref_spec is not None else None
+        )
+        scale_ref_base = (
+            scale_ref_spec.series(raw=use_raw) if scale_ref_spec is not None else None
+        )
+        ref_series = scale_ref_base if ref_mode != 'none' else None
+        ref_id = id(scale_ref_spec) if ref_series is not None else None
 
         entries = []
         for key, item, spec, is_current in visible_items:
-            is_ref = ref_key is not None and key == ref_key
+            is_ref = explicit_ref_key is not None and key == explicit_ref_key
             data_token = (
                 id(spec),
                 use_raw,
@@ -277,7 +290,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 'item': item,
                 'spec': spec,
                 'use_raw': use_raw,
-                'ref_spec': ref_spec,
+                'ref_spec': scale_ref_spec,
                 'ref_series': ref_series,
                 'ref_mode': ref_mode,
                 'match_wl': match_wl,
@@ -294,7 +307,12 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             remove_fn=self._remove_line,
         )
 
-        self._ref_series = self._compute_ref_series(ref_key, ref_base_series, ref_series)
+        self._ref_series = self._compute_ref_series(
+            explicit_ref_key, explicit_ref_base, ref_series
+        )
+        self._scale_ref_series = self._compute_ref_series(
+            scale_ref_key, scale_ref_base, ref_series
+        )
         self._ref_bounds = self._ref_series.bounds if self._ref_series is not None else None
         scaling_active = any(e.meta.get('scaling_applied') for e in self._line_pool.values())
         self._ratio_guide.set_visible(ref_mode == 'ratio' and scaling_active)
@@ -304,7 +322,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         else:
             self._match_guide.set_visible(False)
 
-        self._axis.set_ylabel(self._resolve_ylabel(visible_items, ref_spec, scaling_active))
+        self._axis.set_ylabel(self._resolve_ylabel(visible_items, scale_ref_spec, scaling_active))
         self._axis.set_title(self._resolve_title(visible_items))
 
         self._compute_axis_limits()
@@ -316,7 +334,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
 
     def _overlay_blackbody_scale(self, blackbody_temp: float) -> float:
         """Anchor blackbody to Match @ λ when active, else post-scaled current peak."""
-        ref_series = getattr(self, '_ref_series', None)
+        ref_series = getattr(self, '_scale_ref_series', None) or getattr(
+            self, '_ref_series', None
+        )
         if self._ref_mode == 'match' and ref_series is not None:
             ref_val = eval_at_wavelength(ref_series, self._match_wavelength)
             if ref_val is not None and math.isfinite(ref_val) and ref_val > 0.0:

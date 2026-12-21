@@ -377,21 +377,48 @@ def test_graph_overlay_reference_scaling_hidden_ref_guides_and_zoom_preservation
     assert ref_line.get_alpha() == pytest.approx(1.0)
     assert ref_line.get_zorder() == 4
 
+    # Clearing explicit reference restores palette color & dims it, while scaling falls back to cur
     graph.update(cur.spectrum, [hidden_ref], current_item=cur, reference=None)
     assert ref_line.get_color() == orig_ref_color
     assert ref_line.get_alpha() == pytest.approx(GraphOverlay.DIMMED_ALPHA)
     assert ref_line.get_zorder() == 3
-    assert canvas.axis.get_ylabel() == 'Counts (no reference)'
+    assert ref_line.get_ydata() == pytest.approx([200.0, 100.0, 200.0])
+    assert canvas.axis.get_ylabel() == 'Counts (matched @ 550 nm)'
     assert graph._ratio_guide.get_visible() is False
-    assert graph._match_guide.get_visible() is False
+    assert graph._match_guide.get_visible() is True
 
-    # All-zero reference in ratio mode also falls back cleanly
-    zero_ref = CapturedSpectrum(
+
+def test_graph_overlay_scaling_falls_back_to_current():
+    canvas = make_canvas()
+    cur = CapturedSpectrum(
+        spectrum=make_spectrum({400: 50.0, 550: 100.0, 700: 200.0}, name='cur'),
+        visible=True,
+    )
+    other = CapturedSpectrum(
+        spectrum=make_spectrum({400: 100.0, 550: 50.0, 700: 100.0}, name='other'),
+        visible=True,
+    )
+    zero_spec = CapturedSpectrum(
         spectrum=make_spectrum({400: 0.0, 550: 0.0, 700: 0.0}, name='zero'),
         visible=False,
     )
-    graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
-    graph.update(cur.spectrum, [], current_item=cur, reference=zero_ref)
+
+    graph = GraphOverlay(
+        canvas,
+        options={'reference_scale': {'mode': 'ratio', 'wavelength': 550}},
+    )
+    graph.update(cur.spectrum, [other], current_item=cur, reference=None)
+    assert graph._line_pool.get(cur.uid).artist.get_ydata() == pytest.approx([1.0, 1.0, 1.0])
+    assert graph._line_pool.get(other.uid).artist.get_ydata() == pytest.approx([2.0, 0.5, 0.5])
+    assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
+    assert graph._ratio_guide.get_visible() is True
+
+    # All-zero explicit reference or all-zero current with no ref falls back cleanly
+    graph.update(cur.spectrum, [], current_item=cur, reference=zero_spec)
+    assert canvas.axis.get_ylabel() == 'Counts (no reference)'
+    assert graph._ratio_guide.get_visible() is False
+
+    graph.update(zero_spec.spectrum, [other], current_item=zero_spec, reference=None)
     assert canvas.axis.get_ylabel() == 'Counts (no reference)'
     assert graph._ratio_guide.get_visible() is False
 
@@ -763,8 +790,21 @@ def test_graph_overlay_ylabel_same_and_mixed_units():
     graph.update(c1.spectrum, [c2, c3], current_item=c1)
     assert canvas.axis.get_ylabel() == GraphOverlay.MIXED_YLABEL
 
-    # Mixed units in ratio mode without reference report 'mixed (no reference)'
+    # Mixed units in ratio mode without explicit reference fall back to c1
     graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
+    assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
+
+    # Match mode without explicit reference uses current spectrum's unit
+    graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
+    assert canvas.axis.get_ylabel() == 'Counts (matched @ 550 nm)'
+
+    # Inactive scaling (all-zero explicit reference) reports 'mixed (no reference)'
+    zero_ref = CapturedSpectrum(
+        spectrum=make_spectrum({400: 0.0, 550: 0.0}, name='zero', y_axis='Irradiance'),
+        visible=False,
+    )
+    graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
+    graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=zero_ref)
     assert canvas.axis.get_ylabel() == 'mixed (no reference)'
 
     # Active ratio scaling replaces mixed label with relative intensity
