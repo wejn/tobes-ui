@@ -170,6 +170,15 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
         # FIXME: I hate you, ttk  # pylint: disable=fixme
         style = ttk.Style(self.root)
+        theme_use = getattr(style, 'theme_use', None)
+        if callable(theme_use) and theme_use() == 'aqua':
+            toolbutton_layout = style.layout('Toolbutton')
+            style.layout('Flat.TButton', toolbutton_layout)
+            style.layout('Flat.TCheckbutton', toolbutton_layout)
+            style.configure('Flat.TButton', padding=2, width=0)
+            style.configure('Flat.TCheckbutton', padding=2, width=0)
+            return
+
         style.configure('Flat.TButton', relief="flat", borderwidth=0)
         style.configure('Flat.TCheckbutton', relief="flat", padding=3)
         style.map("Flat.TCheckbutton", relief=[

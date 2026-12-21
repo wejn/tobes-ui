@@ -415,6 +415,55 @@ def test_plot_gui_pre_setup_ui_configures_flat_ttk_styles(monkeypatch):
     assert layouts == [('Flat.TCheckbutton', [('Button.border', {'children': []})])]
 
 
+def test_configure_styles_aqua_uses_toolbutton_layout(monkeypatch):
+    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
+
+    configured = []
+    mapped = []
+    layouts = []
+    toolbutton_layout = [('Toolbutton.border', {'sticky': 'nswe', 'children': []})]
+
+    class _StyleStub:
+        def __init__(self, root):
+            self.root = root
+
+        def theme_use(self, themename=None):
+            assert themename is None
+            return 'aqua'
+
+        def configure(self, style_name, **kwargs):
+            configured.append((style_name, kwargs))
+
+        def map(self, style_name, **kwargs):
+            mapped.append((style_name, kwargs))
+
+        def layout(self, style_name, layoutspec=None):
+            if layoutspec is None:
+                assert style_name == 'Toolbutton'
+                return toolbutton_layout
+            layouts.append((style_name, layoutspec))
+            return None
+
+    class _FontStub:
+        def metrics(self):
+            return {'linespace': 18}
+
+    monkeypatch.setattr('tobes_ui.common_gui.tkfont.nametofont', lambda _n: _FontStub())
+    monkeypatch.setattr('tobes_ui.common_gui.ttk.Style', _StyleStub)
+    monkeypatch.setattr('tobes_ui.plot_view.ttk.Style', _StyleStub)
+
+    gui = make_headless_plot_gui()
+    PlotView(gui._root).configure_styles()
+
+    assert layouts == [
+        ('Flat.TButton', toolbutton_layout),
+        ('Flat.TCheckbutton', toolbutton_layout),
+    ]
+    assert ('Flat.TButton', {'padding': 2, 'width': 0}) in configured
+    assert ('Flat.TCheckbutton', {'padding': 2, 'width': 0}) in configured
+    assert not mapped
+
+
 def test_wavelength_calibration_gui_initializes_before_start(monkeypatch):
     root = _FakeRoot()
     observed = {}

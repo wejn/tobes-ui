@@ -1165,3 +1165,155 @@ def test_load_icon_and_reload_methods_scale_for_dpi(monkeypatch):
         assert all((im.width(), im.height()) == (48, 48) for im in dd._images)
     finally:
         root.destroy()
+
+
+def test_button_and_toggle_button_use_zero_width(monkeypatch):
+    seen_kwargs = []
+
+    def _capture_init(self, parent, **kwargs):
+        self.parent = parent
+        seen_kwargs.append((type(self).__name__, kwargs))
+        self._states = set()
+
+    monkeypatch.setattr('tobes_ui.ui_elements._load_icon', lambda _name: None)
+    monkeypatch.setattr('tobes_ui.ui_elements.ToolTip', lambda *_a, **_k: None)
+    monkeypatch.setattr('tobes_ui.ui_elements.tk.BooleanVar', _FakeBoolVar)
+    monkeypatch.setattr(ttk.Button, '__init__', _capture_init)
+    monkeypatch.setattr(ttk.Checkbutton, '__init__', _capture_init)
+
+    root = _FakeRoot()
+    Button(root, 'snapshot', 'Snap')
+    ToggleButton(root, 'history', 'Hist')
+
+    assert len(seen_kwargs) == 2
+    assert seen_kwargs[0][1]['width'] == 0
+    assert seen_kwargs[0][1]['style'] == 'Flat.TButton'
+    assert seen_kwargs[1][1]['width'] == 0
+    assert seen_kwargs[1][1]['style'] == 'Flat.TCheckbutton'
+
+
+@pytest.mark.parametrize('theme', ['default', 'aqua'])
+def test_icon_dropdown_setup_styles_theme_variants(monkeypatch, theme):
+    configured = {}
+    mapped = {}
+    layouts = {}
+    toolbutton_layout = [('Toolbutton.border', {'sticky': 'nswe', 'children': []})]
+
+    class _StyleStub:
+        def __init__(self, _widget):
+            pass
+
+        def theme_use(self, themename=None):
+            assert themename is None
+            return theme
+
+        def layout(self, style_name, layoutspec=None):
+            if layoutspec is None:
+                assert style_name == 'Toolbutton'
+                return toolbutton_layout
+            layouts[style_name] = layoutspec
+            return None
+
+        def lookup(self, style_name, option):
+            assert style_name == '.'
+            return {
+                'background': '#f0f0f0',
+                'foreground': '#111111',
+                'selectbackground': '#3366cc',
+                'selectforeground': '#fefefe',
+            }.get(option, '')
+
+        def configure(self, style_name, **kwargs):
+            configured[style_name] = kwargs
+
+        def map(self, style_name, **kwargs):
+            mapped[style_name] = kwargs
+
+    monkeypatch.setattr('tobes_ui.icon_dropdown.ttk.Style', _StyleStub)
+    dropdown = object.__new__(IconDropdown)
+    dropdown.winfo_rgb = lambda _color: (0, 0, 0)
+
+    dropdown._setup_styles()
+
+    if theme == 'aqua':
+        assert layouts[IconDropdown.STYLE] == toolbutton_layout
+        assert configured[IconDropdown.STYLE] == {
+            'anchor': 'w',
+            'padding': (IconDropdown.AQUA_PAD_X, IconDropdown.AQUA_PAD_Y),
+            'width': 0,
+        }
+        assert layouts[IconDropdown.ROW_STYLE][0][0] == 'Row.IconDropdown.field'
+        assert configured[IconDropdown.ROW_STYLE] == {
+            'anchor': 'w',
+            'padding': (IconDropdown.PAD_X, IconDropdown.PAD_Y),
+            'width': 0,
+            'fieldbackground': '#f0f0f0',
+            'foreground': '#111111',
+        }
+        assert mapped[IconDropdown.ROW_STYLE] == {
+            'fieldbackground': [
+                ('active', 'systemSelectedContentBackgroundColor'),
+                ('pressed', 'systemSelectedContentBackgroundColor'),
+            ],
+            'foreground': [
+                ('active', 'systemAlternateSelectedControlTextColor'),
+                ('pressed', 'systemAlternateSelectedControlTextColor'),
+            ],
+        }
+    else:
+        assert not layouts
+        assert configured[IconDropdown.STYLE] == {
+            'anchor': 'w',
+            'padding': (IconDropdown.PAD_X, IconDropdown.PAD_Y),
+            'relief': 'flat',
+        }
+        assert configured[IconDropdown.ROW_STYLE] == {'relief': 'flat'}
+        assert mapped[IconDropdown.ROW_STYLE] == {
+            'relief': [('pressed', 'flat'), ('!pressed', 'flat')],
+        }
+
+
+def test_icon_dropdown_setup_styles_aqua_highlight_fallback(monkeypatch):
+    mapped = {}
+    configured = {}
+
+    class _StyleStub:
+        def __init__(self, _widget):
+            pass
+
+        def theme_use(self, themename=None):
+            assert themename is None
+            return 'aqua'
+
+        def layout(self, _style_name, layoutspec=None):
+            if layoutspec is None:
+                return [('Toolbutton.border', {'children': []})]
+            return None
+
+        def lookup(self, _style_name, option):
+            return {
+                'selectbackground': '#224488',
+                'selectforeground': '#ffffff',
+            }.get(option, '')
+
+        def configure(self, style_name, **kwargs):
+            configured[style_name] = kwargs
+
+        def map(self, style_name, **kwargs):
+            mapped[style_name] = kwargs
+
+    def _fail_rgb(_color):
+        raise tk.TclError('unknown color name')
+
+    monkeypatch.setattr('tobes_ui.icon_dropdown.ttk.Style', _StyleStub)
+    dropdown = object.__new__(IconDropdown)
+    dropdown.winfo_rgb = _fail_rgb
+
+    dropdown._setup_styles()
+
+    assert configured[IconDropdown.ROW_STYLE]['fieldbackground'] == 'systemWindowBackgroundColor'
+    assert configured[IconDropdown.ROW_STYLE]['foreground'] == 'systemLabelColor'
+    assert mapped[IconDropdown.ROW_STYLE] == {
+        'fieldbackground': [('active', '#224488'), ('pressed', '#224488')],
+        'foreground': [('active', '#ffffff'), ('pressed', '#ffffff')],
+    }

@@ -288,3 +288,25 @@ def test_middle_mouse_pan_real_matplotlib_events(tk_root):
         MouseEvent('button_release_event', canvas, cx - 50.0, cy, button=MouseButton.MIDDLE),
     )
     assert ctrl.is_panning is False
+
+
+@pytest.mark.parametrize('theme', ['default', 'aqua'])
+def test_zoom_buttons_use_toolbutton_on_aqua(monkeypatch, tk_root, theme):
+    class _StyleStub:  # pylint: disable=too-few-public-methods
+        def __init__(self, _widget):
+            pass
+
+        def theme_use(self, themename=None):
+            assert themename is None
+            return theme
+
+    monkeypatch.setattr('tobes_ui.controls.x_axis_zoom.ttk.Style', _StyleStub)
+    canvas = _SpyCanvas()
+    axis = _SpyAxis()
+    ctrl = XAxisZoomControl(tk_root, canvas, axis)
+
+    expected_width = 2 if theme == 'aqua' else 3
+    expected_style = 'Toolbutton' if theme == 'aqua' else ''
+    for btn in (ctrl._zoom_in_btn, ctrl._zoom_out_btn):
+        assert int(btn.cget('width')) == expected_width
+        assert str(btn.cget('style')) == expected_style

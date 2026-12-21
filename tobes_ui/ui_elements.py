@@ -107,7 +107,7 @@ class Button(ttk.Button):
         super().__init__(parent,
                          image=img,
                          command=self._command,
-                         width=3,
+                         width=0,
                          style='Flat.TButton',
                          takefocus=False)
         ToolTip(self, text=tooltip)
@@ -173,7 +173,7 @@ class ToggleButton(ttk.Checkbutton):
                          command=self._command,
                          style='Flat.TCheckbutton',
                          takefocus=False,
-                         width=3)
+                         width=0)
         ToolTip(self, text=tooltip)
 
         self._on_change = on_change

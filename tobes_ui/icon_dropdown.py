@@ -22,6 +22,8 @@ class IconDropdown(ttk.Frame):  # pylint: disable=too-many-ancestors
 
     PAD_X = 12
     PAD_Y = 3
+    AQUA_PAD_X = 8
+    AQUA_PAD_Y = 2
     POPUP_BORDER = 1
 
     STYLE = "IconDropdown.TButton"
@@ -231,8 +233,68 @@ class IconDropdown(ttk.Frame):  # pylint: disable=too-many-ancestors
         if not self.disabled:
             self.select(index)
 
+    def _aqua_row_colors(self, style):
+        normal_bg = str(style.lookup(".", "background") or "systemWindowBackgroundColor")
+        normal_fg = str(style.lookup(".", "foreground") or "systemLabelColor")
+        try:
+            self.winfo_rgb("systemSelectedContentBackgroundColor")
+            self.winfo_rgb("systemAlternateSelectedControlTextColor")
+            active_bg = "systemSelectedContentBackgroundColor"
+            active_fg = "systemAlternateSelectedControlTextColor"
+        except (AttributeError, tk.TclError):
+            active_bg = str(
+                style.lookup(".", "selectbackground")
+                or "systemSelectedTextBackgroundColor"
+            )
+            active_fg = str(
+                style.lookup(".", "selectforeground")
+                or "systemSelectedTextColor"
+            )
+        return normal_bg, normal_fg, active_bg, active_fg
+
     def _setup_styles(self):
         style = ttk.Style(self)
+        theme_use = getattr(style, "theme_use", None)
+        if callable(theme_use) and theme_use() == "aqua":
+            style.layout(self.STYLE, style.layout("Toolbutton"))
+            style.configure(
+                self.STYLE,
+                anchor="w",
+                padding=(self.AQUA_PAD_X, self.AQUA_PAD_Y),
+                width=0,
+            )
+            style.layout(
+                self.ROW_STYLE,
+                [(
+                    "Row.IconDropdown.field",
+                    {
+                        "sticky": "nswe",
+                        "children": [(
+                            "Button.padding",
+                            {
+                                "sticky": "nswe",
+                                "children": [("Button.label", {"sticky": "nswe"})],
+                            },
+                        )],
+                    },
+                )],
+            )
+            normal_bg, normal_fg, active_bg, active_fg = self._aqua_row_colors(style)
+            style.configure(
+                self.ROW_STYLE,
+                anchor="w",
+                padding=(self.PAD_X, self.PAD_Y),
+                width=0,
+                fieldbackground=normal_bg,
+                foreground=normal_fg,
+            )
+            style.map(
+                self.ROW_STYLE,
+                fieldbackground=[("active", active_bg), ("pressed", active_bg)],
+                foreground=[("active", active_fg), ("pressed", active_fg)],
+            )
+            return
+
         style.configure(
             self.STYLE,
             anchor="w",

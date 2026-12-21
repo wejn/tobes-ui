@@ -111,10 +111,18 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors,too-man
         button_frame = ttk.Frame(self)
         button_frame.pack(side=tk.LEFT, padx=(0, 5))
 
-        self._zoom_in_btn = ttk.Button(button_frame, text="+", width=3, command=self.zoom_in)
+        style = ttk.Style(self)
+        theme_use = getattr(style, 'theme_use', None)
+        btn_opts = (
+            {'style': 'Toolbutton', 'width': 2}
+            if callable(theme_use) and theme_use() == 'aqua'
+            else {'width': 3}
+        )
+
+        self._zoom_in_btn = ttk.Button(button_frame, text="+", command=self.zoom_in, **btn_opts)
         self._zoom_in_btn.pack(side=tk.LEFT, padx=2)
 
-        self._zoom_out_btn = ttk.Button(button_frame, text="-", width=3, command=self.zoom_out)
+        self._zoom_out_btn = ttk.Button(button_frame, text="-", command=self.zoom_out, **btn_opts)
         self._zoom_out_btn.pack(side=tk.LEFT, padx=2)
 
         self._scrollbar = ttk.Scale(self, from_=0, to=0, value=0, orient=tk.HORIZONTAL,
