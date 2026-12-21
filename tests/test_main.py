@@ -413,3 +413,27 @@ def test_parse_args_and_main_graph_type_override(monkeypatch):
         monkeypatch.setattr(main_mod, 'parse_args', lambda a=argv: a)
         main_mod.main()
         assert gui_kwargs[-1]['graph_type'] is expected
+
+
+def test_numpy_float_compat_shim():
+    """Importing tobes_ui restores np.float_ without overwriting existing aliases."""
+    from types import SimpleNamespace  # pylint: disable=import-outside-toplevel
+    import warnings  # pylint: disable=import-outside-toplevel
+
+    import numpy as np  # pylint: disable=import-outside-toplevel
+
+    from tobes_ui import _ensure_numpy_compat  # pylint: disable=import-outside-toplevel
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        assert hasattr(np, 'float_')
+        assert np.finfo(np.float_).eps > 0  # pylint: disable=no-member
+
+    missing = SimpleNamespace(float64=np.float64)
+    _ensure_numpy_compat(missing)
+    assert missing.float_ is np.float64
+
+    sentinel = object()
+    existing = SimpleNamespace(float64=np.float64, float_=sentinel)
+    _ensure_numpy_compat(existing)
+    assert existing.float_ is sentinel
