@@ -682,3 +682,92 @@ def test_graph_ces_caption_autofits_overflowing_line_independently():
         fb, tb1, _ = _caption_extents(agg, ax, sub)
         assert tb1.x0 >= fb.x0 and tb1.x1 <= fb.x1 and tb1.y1 <= fb.y1
         graph.destroy()
+
+
+def _make_synth_ces_metrics(
+    ref_rgb: tuple[float, float, float],
+    test_rgb: tuple[float, float, float],
+) -> CESMetrics:
+    ref_srgb = np.broadcast_to(np.array(ref_rgb, dtype=np.float64), (CES_COUNT, 3)).copy()
+    test_srgb = np.broadcast_to(np.array(test_rgb, dtype=np.float64), (CES_COUNT, 3)).copy()
+    ref_srgb.flags.writeable = False
+    test_srgb.flags.writeable = False
+    return CESMetrics(
+        cct=4000.0,
+        duv=0.0,
+        rf=90.0,
+        rg=100.0,
+        r_values=tuple(90.0 for _ in range(CES_COUNT)),
+        delta_e=tuple(1.0 for _ in range(CES_COUNT)),
+        hue_bins=tuple((i % 16) + 1 for i in range(CES_COUNT)),
+        ref_srgb=ref_srgb,
+        test_srgb=test_srgb,
+    )
+
+
+def _tile_pixel_patch(ax, buf: np.ndarray, pos: tuple[float, float], radii: tuple[int, int]):
+    cx, cy = ax.transData.transform(pos)
+    px, py = int(round(cx)), buf.shape[0] - 1 - int(round(cy))
+    dy, dx = radii
+    return buf[py - dy : py + dy + 1, px - dx : px + dx + 1]
+
+
+def _render_rgb_buffer(agg) -> np.ndarray:
+    agg.draw()
+    return np.asarray(agg.buffer_rgba())[:, :, :3].astype(float) / 255.0
+
+
+def _assert_same_color_tiles(ax, buf: np.ndarray, color: tuple[float, float, float]) -> None:
+    target = np.array(color)
+    for row in range(GraphCES._GRID_ROWS):
+        for col in range(GraphCES._GRID_COLS):
+            patch = _tile_pixel_patch(ax, buf, (col + 0.5, (8 - row) + 0.5), (1, 1))
+            assert np.max(np.abs(patch - target)) < 0.01
+
+
+def _assert_contrasting_tiles(ax, buf: np.ndarray) -> None:
+    for row in range(GraphCES._GRID_ROWS):
+        for col in range(GraphCES._GRID_COLS):
+            patch = _tile_pixel_patch(ax, buf, (col + 0.5, (8 - row) + 0.5), (1, 1))
+            assert float(patch[:, :, 1].max()) < 0.005
+            edge = _tile_pixel_patch(
+                ax, buf, (col + 0.5, (8 - row) + GraphCES._CELL_PAD), (2, 0)
+            )
+            assert float(np.max(edge[:, :, 2] - edge[:, :, 1])) < 0.005
+
+
+@pytest.mark.parametrize('dpi', [100, 138])
+def test_graph_ces_swatches_have_no_diagonal_hairline_seam(monkeypatch, dpi):
+    same_color = (0.1, 0.2, 0.3)
+    metrics_box = [_make_synth_ces_metrics(same_color, same_color)]
+    monkeypatch.setattr(
+        'tobes_ui.graph_ces.evaluate_ces',
+        lambda _spec: CESEval(metrics=metrics_box[0]),
+    )
+    canvas = make_canvas()
+    fig, ax = canvas.figure, canvas.axis
+    fig.set_facecolor('white')
+    fig.set_size_inches(8.3, 5.7)
+    fig.set_dpi(dpi)
+    ax.set_facecolor('white')
+    agg = FigureCanvasAgg(fig)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        graph = GraphCES(canvas, spectrum=make_spectrum({400: 1.0, 550: 1.0, 700: 1.0}, name='a'))
+        swatches = graph._artists.swatches
+        assert (
+            swatches.ref_polys.get_zorder()
+            < swatches.test_polys.get_zorder()
+            < swatches.borders.get_zorder()
+        )
+        assert all(
+            col.get_snap() is True
+            for col in (swatches.ref_polys, swatches.test_polys, swatches.borders)
+        )
+        _assert_same_color_tiles(ax, _render_rgb_buffer(agg), same_color)
+
+        metrics_box[0] = _make_synth_ces_metrics((0.0, 0.0, 0.8), (0.8, 0.0, 0.0))
+        graph.update(make_spectrum({400: 1.0, 550: 2.0, 700: 1.0}, name='b'))
+        _assert_contrasting_tiles(ax, _render_rgb_buffer(agg))
+        graph.destroy()

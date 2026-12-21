@@ -334,9 +334,8 @@ class GraphCES(Graph):
 
     def _swatch_tile_geometry(self):
         pad = self._CELL_PAD
-        ref_verts = []
+        tile_verts = []
         test_verts = []
-        border_verts = []
         num_labels: list[Text] = []
         score_labels: list[Text] = []
 
@@ -345,9 +344,8 @@ class GraphCES(Graph):
             x0, x1 = col + pad, col + 1.0 - pad
             y0 = (self._GRID_ROWS - 1 - row) + pad
             y1 = (self._GRID_ROWS - 1 - row) + 1.0 - pad
-            ref_verts.append([(x0, y0), (x0, y1), (x1, y1)])
+            tile_verts.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
             test_verts.append([(x0, y0), (x1, y1), (x1, y0)])
-            border_verts.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
             num_labels.append(
                 self._axis.text(
                     x0 + 0.06,
@@ -375,17 +373,21 @@ class GraphCES(Graph):
                     visible=False,
                 )
             )
-        return ref_verts, test_verts, border_verts, num_labels, score_labels
+        return tile_verts, test_verts, num_labels, score_labels
 
     def _build_swatch_artists(self) -> _SwatchArtists:
-        ref_verts, test_verts, border_verts, num_labels, score_labels = (
+        tile_verts, test_verts, num_labels, score_labels = (
             self._swatch_tile_geometry()
         )
 
+        # Fill the full tile with the Reference color underneath the Test triangle
+        # and snap all three collections to pixel edges so Agg cannot leak a white
+        # antialiasing hairline along the shared diagonal.
         ref_polys = PolyCollection(
-            ref_verts,
+            tile_verts,
             facecolors=['#cccccc'] * CES_COUNT,
             edgecolors='none',
+            snap=True,
             zorder=2,
             visible=False,
         )
@@ -393,14 +395,16 @@ class GraphCES(Graph):
             test_verts,
             facecolors=['#cccccc'] * CES_COUNT,
             edgecolors='none',
-            zorder=2,
+            snap=True,
+            zorder=2.1,
             visible=False,
         )
         borders = PolyCollection(
-            border_verts,
+            tile_verts,
             facecolors='none',
             edgecolors='#333333',
             linewidths=0.6,
+            snap=True,
             zorder=3,
             visible=False,
         )
