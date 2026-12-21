@@ -677,6 +677,52 @@ def test_cursor_blitting_succeeds_at_2x_hidpi_dpr():
     graph.destroy()
 
 
+def test_cursor_blitting_tolerates_1px_tkphoto_truncation_and_ignores_savefig():
+    from pathlib import Path  # pylint: disable=import-outside-toplevel
+    from tobes_ui.graph_ces import GraphCES  # pylint: disable=import-outside-toplevel
+    from tobes_ui.loader import Loader  # pylint: disable=import-outside-toplevel
+
+    class _StubPhoto:
+        def __init__(self, width: int, height: int):
+            self._w = width
+            self._h = height
+
+        def width(self) -> int:
+            return self._w
+
+        def height(self) -> int:
+            return self._h
+
+    fig = Figure(figsize=(5, 4), dpi=100)
+    ax = fig.add_subplot(111)
+    canvas = FigureCanvasAgg(fig)
+    canvas._tkphoto = _StubPhoto(500, 401)
+    spec, _ = Loader.load(str(Path(__file__).resolve().parent.parent / 'examples' / 'halogen.json'))
+
+    graph = GraphCES(canvas, spectrum=spec)
+    assert graph._last_metrics is not None
+    for mode, pt in (('swatches', (5.5, 4.5)), ('bars', (50.0, 50.0))):
+        graph.apply_options('ces', {'mode': mode})
+        canvas.draw()
+        clean = np.asarray(canvas.renderer.buffer_rgba()).copy()
+        assert graph._cursor._bg is not None
+        assert graph._cursor._bg_size == (500, 400)
+
+        assert graph.on_motion(_motion(ax, *pt)) is True
+        graph.redraw_cursor()
+        assert not np.array_equal(clean, np.asarray(canvas.renderer.buffer_rgba()))
+
+        assert graph.on_leave() is True
+        graph.redraw_cursor()
+        assert np.array_equal(clean, np.asarray(canvas.renderer.buffer_rgba()))
+
+    # Larger (>1px) offscreen savefig mismatch must still be ignored
+    canvas._tkphoto = _StubPhoto(500, 400)
+    fig.savefig(io.BytesIO(), format='png', dpi=200)
+    assert graph._cursor._bg_size == (500, 400)
+    graph.destroy()
+
+
 @pytest.mark.parametrize(
     ('locus_cls', 'x_name', 'y_name'),
     [(GraphCIE1931, 'x', 'y'), (GraphCIE1960UCS, 'u', 'v'), (GraphCIE1976UCS, "u'", "v'")],

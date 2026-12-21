@@ -241,6 +241,27 @@ def close_matplotlib_figures() -> None:
         pass
 
 
+def _ensure_figure_physical_size(canvas, target_w: int, target_h: int) -> bool:
+    """Nudge Figure inches when float truncation drops physical size by 1 pixel."""
+    if target_w <= 0 or target_h <= 0:
+        return False
+    fig = getattr(canvas, 'figure', None)
+    if fig is None or not callable(getattr(fig, 'set_size_inches', None)):
+        return False
+    dpival = float(getattr(fig, 'dpi', 0.0) or 0.0)
+    if dpival <= 0.0:
+        return False
+    fig_w, fig_h = canvas.get_width_height(physical=True)
+    if (fig_w, fig_h) == (target_w, target_h):
+        return False
+    if not (0 <= target_w - fig_w <= 1 and 0 <= target_h - fig_h <= 1):
+        return False
+    winch = (target_w + 1e-4) / dpival if fig_w < target_w else target_w / dpival
+    hinch = (target_h + 1e-4) / dpival if fig_h < target_h else target_h / dpival
+    fig.set_size_inches(winch, hinch, forward=False)
+    return True
+
+
 def sync_tk_canvas_size(canvas) -> bool:
     """Sync Figure/PhotoImage physical size to the Tk canvas widget when out of sync."""
     tk_widget = canvas.get_tk_widget()
@@ -267,6 +288,7 @@ def sync_tk_canvas_size(canvas) -> bool:
         return False
 
     canvas.resize(SimpleNamespace(width=width, height=height))
+    _ensure_figure_physical_size(canvas, width, height)
     return True
 
 
@@ -276,6 +298,15 @@ def attach_tk_canvas_size_sync(canvas) -> Callable[[], bool]:
     if not hasattr(tk_widget, 'bind'):
         return lambda: False
     pending_idle: list[str | None] = [None]
+    resize_cid: list[int | None] = [None]
+
+    def _on_resize(_event=None) -> None:
+        photo = getattr(canvas, '_tkphoto', None)
+        if photo is not None:
+            _ensure_figure_physical_size(canvas, int(photo.width()), int(photo.height()))
+
+    if callable(getattr(canvas, 'mpl_connect', None)):
+        resize_cid[0] = canvas.mpl_connect('resize_event', _on_resize)
 
     def _run_idle() -> None:
         pending_idle[0] = None
@@ -284,12 +315,18 @@ def attach_tk_canvas_size_sync(canvas) -> Callable[[], bool]:
     def _cancel_idle(_event=None) -> None:
         after_id = pending_idle[0]
         pending_idle[0] = None
-        if after_id is None:
-            return
-        try:
-            tk_widget.after_cancel(after_id)
-        except tk.TclError:
-            pass
+        if after_id is not None:
+            try:
+                tk_widget.after_cancel(after_id)
+            except tk.TclError:
+                pass
+        cid = resize_cid[0]
+        resize_cid[0] = None
+        if cid is not None and callable(getattr(canvas, 'mpl_disconnect', None)):
+            try:
+                canvas.mpl_disconnect(cid)
+            except (ValueError, RuntimeError):
+                pass
 
     def _on_map(_event=None) -> None:
         sync_tk_canvas_size(canvas)

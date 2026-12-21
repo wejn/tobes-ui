@@ -138,7 +138,9 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
             return
         size = (int(renderer.width), int(renderer.height))
         tkphoto = getattr(self._canvas, '_tkphoto', None)
-        if tkphoto is not None and (tkphoto.width(), tkphoto.height()) != size:
+        if tkphoto is not None and (
+            abs(tkphoto.width() - size[0]) > 1 or abs(tkphoto.height() - size[1]) > 1
+        ):
             return
         self._bg = self._canvas.copy_from_bbox(self._axis.figure.bbox)
         self._bg_size = size

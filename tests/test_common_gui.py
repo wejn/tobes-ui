@@ -1630,6 +1630,98 @@ def test_attach_tk_canvas_size_sync_preserves_map_order_coalesces_and_cancels():
     assert attach_tk_canvas_size_sync(headless_canvas)() is False
 
 
+def test_ensure_figure_physical_size_compensates_matplotlib_float_truncation():
+    from tobes_ui.common_gui import (  # pylint: disable=import-outside-toplevel
+        _ensure_figure_physical_size,
+        attach_tk_canvas_size_sync,
+        sync_tk_canvas_size,
+    )
+
+    class _TruncatingFig:
+        def __init__(self, dpi: float):
+            self.dpi = dpi
+            self.w_in = 6.4
+            self.h_in = 4.8
+
+        def set_size_inches(self, w_in: float, h_in: float, forward: bool = False):
+            assert forward is False
+            self.w_in = w_in
+            self.h_in = h_in
+
+    class _TruncatingCanvas:
+        def __init__(self, base_canvas, base_widget, dpi: float):
+            self._base = base_canvas
+            self._widget = base_widget
+            self._tkphoto = base_canvas._tkphoto
+            self.figure = _TruncatingFig(dpi)
+            self.mpl_callbacks: dict[str, dict[int, object]] = {}
+            self._next_cid = 1
+            self.disconnected: list[int] = []
+
+        def get_tk_widget(self):
+            return self._widget
+
+        def get_width_height(self, *, physical=False):
+            assert physical is True
+            # Simulate Matplotlib < 3.11 truncation without + 1e-8
+            return (
+                int(self.figure.w_in * self.figure.dpi),
+                int(self.figure.h_in * self.figure.dpi),
+            )
+
+        def mpl_connect(self, event_name: str, callback):
+            cid = self._next_cid
+            self._next_cid += 1
+            self.mpl_callbacks.setdefault(event_name, {})[cid] = callback
+            return cid
+
+        def mpl_disconnect(self, cid: int):
+            self.disconnected.append(cid)
+            for handlers in self.mpl_callbacks.values():
+                handlers.pop(cid, None)
+
+        def resize(self, event):
+            self._tkphoto._w = event.width
+            self._tkphoto._h = event.height
+            self.figure.set_size_inches(
+                event.width / self.figure.dpi,
+                event.height / self.figure.dpi,
+                forward=False,
+            )
+            for callback in list(self.mpl_callbacks.get('resize_event', {}).values()):
+                callback(SimpleNamespace(width=event.width, height=event.height))
+
+    # At dpi=143.75, (630 / 143.75) * 143.75 == 629.9999999999999 -> int truncates to 629
+    base_canvas, widget = _make_canvas_sync_pair()
+    dpi = 143.75
+    assert int((630 / dpi) * dpi) == 629
+    canvas = _TruncatingCanvas(base_canvas, widget, dpi=dpi)
+
+    # Larger than 1px delta is ignored
+    canvas.figure.set_size_inches(975 / dpi, 620 / dpi, forward=False)
+    assert _ensure_figure_physical_size(canvas, 975, 630) is False
+
+    # 1px truncation is fixed immediately during resize_event hook
+    attach_tk_canvas_size_sync(canvas)
+    assert len(canvas.mpl_callbacks.get('resize_event', {})) == 1
+    canvas.resize(SimpleNamespace(width=975, height=630))
+    assert canvas.get_width_height(physical=True) == (975, 630)
+    # Exact match is a no-op
+    assert _ensure_figure_physical_size(canvas, 975, 630) is False
+
+    # Disconnecting on <Destroy> removes resize_event callback
+    cid = next(iter(canvas.mpl_callbacks['resize_event']))
+    widget.fire('<Destroy>')
+    assert canvas.disconnected == [cid]
+    assert not canvas.mpl_callbacks.get('resize_event')
+
+    # Direct sync_tk_canvas_size also fixes 1px truncation after resize()
+    widget.width, widget.height = 975, 630
+    canvas._tkphoto._w, canvas._tkphoto._h = 975, 600
+    assert sync_tk_canvas_size(canvas) is True
+    assert canvas.get_width_height(physical=True) == (975, 630)
+
+
 def test_enable_hidpi_awareness_win32_fallback_and_non_win32(monkeypatch):
     import sys  # pylint: disable=import-outside-toplevel
     import tobes_ui.common_gui as cg  # pylint: disable=import-outside-toplevel
