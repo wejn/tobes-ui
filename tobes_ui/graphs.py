@@ -17,10 +17,19 @@ from colour.plotting.tm3018.components import plot_colour_vector_graphic
 from colour.quality import colour_fidelity_index_ANSIIESTM3018
 from colour.temperature import uv_to_CCT
 from colour.utilities import ColourRuntimeWarning
+from matplotlib.colors import to_hex, to_rgb
 from matplotlib.path import Path
 from matplotlib.patches import PathPatch
 import numpy as np
 
+from .app_settings import (
+    DEFAULT_LINE_ALPHA,
+    DEFAULT_LINE_COLOR,
+    DEFAULT_LINE_SHADOW_ALPHA,
+    DEFAULT_LINE_SHADOW_COLOR,
+    DEFAULT_LINE_SHADOW_STYLE,
+    DEFAULT_LINE_STYLE,
+)
 from .artist_pool import ArtistPool
 from .ces import (
     CES_DEFAULT_BLACKBODY_TEMP,
@@ -80,14 +89,22 @@ __all__ = [
 ]
 
 
-class GraphLine(XYGraph):
+def _darken_hex_color(color: str, factor: float = 0.55) -> str:
+    """Return a darker ``#rrggbb`` shade of ``color`` scaled by ``factor``."""
+    return to_hex(
+        tuple(max(0.0, min(1.0, c * factor)) for c in to_rgb(color)),
+        keep_alpha=False,
+    )
+
+
+class GraphLine(XYGraph):  # pylint: disable=too-many-instance-attributes
     """Line graph, the most basic of them all."""
 
-    SHADOW_COLOR = '#808080'
-    SHADOW_ALPHA = 0.4
+    SHADOW_COLOR = DEFAULT_LINE_SHADOW_COLOR
+    SHADOW_ALPHA = DEFAULT_LINE_SHADOW_ALPHA
     SHADOW_REF_COLOR = '#444444'
     SHADOW_REF_ALPHA = 0.55
-    SHADOW_LINESTYLE = '--'
+    SHADOW_LINESTYLE = DEFAULT_LINE_SHADOW_STYLE
     SHADOW_LINEWIDTH = 1.0
 
     SUPPORTS_LOG_Y = True
@@ -105,7 +122,40 @@ class GraphLine(XYGraph):
             canvas, spectrum, additional_items, options=options,
             current_item=current_item, reference=reference, app_settings=app_settings)
 
-        self._line, = self._axis.plot([], [], 'b-', linewidth=1, zorder=5)
+        self._line_color = (
+            app_settings.line_color if app_settings is not None else DEFAULT_LINE_COLOR
+        )
+        self._line_style = (
+            app_settings.line_style if app_settings is not None else DEFAULT_LINE_STYLE
+        )
+        self._line_alpha = (
+            app_settings.line_alpha if app_settings is not None else DEFAULT_LINE_ALPHA
+        )
+        self._shadow_color = (
+            app_settings.line_shadow_color
+            if app_settings is not None
+            else DEFAULT_LINE_SHADOW_COLOR
+        )
+        self._shadow_style = (
+            app_settings.line_shadow_style
+            if app_settings is not None
+            else DEFAULT_LINE_SHADOW_STYLE
+        )
+        self._shadow_alpha = (
+            app_settings.line_shadow_alpha
+            if app_settings is not None
+            else DEFAULT_LINE_SHADOW_ALPHA
+        )
+
+        self._line, = self._axis.plot(
+            [],
+            [],
+            color=self._line_color,
+            linestyle=self._line_style,
+            alpha=self._line_alpha,
+            linewidth=1,
+            zorder=5,
+        )
         self._shadow_pool = ArtistPool()
 
         self.update(spectrum, additional_items, current_item=current_item, reference=reference)
@@ -114,16 +164,28 @@ class GraphLine(XYGraph):
     def _show_shadows(self) -> bool:
         return bool(self._options.get('display', {}).get('show_shadows', False))
 
+    def _shadow_style_for(self, is_ref: bool) -> tuple[str, str, float, int]:
+        if is_ref:
+            ref_color = (
+                self.SHADOW_REF_COLOR
+                if self._shadow_color.lower() == self.SHADOW_COLOR.lower()
+                else _darken_hex_color(self._shadow_color)
+            )
+            ref_alpha = min(1.0, round(self._shadow_alpha + 0.15, 4))
+            return (ref_color, self._shadow_style, ref_alpha, 3)
+        return (self._shadow_color, self._shadow_style, self._shadow_alpha, 2)
+
     def _create_shadow(self, _key, payload):
-        spec, _use_raw, _is_ref = payload
+        spec, _use_raw, is_ref = payload
+        color, linestyle, alpha, zorder = self._shadow_style_for(is_ref)
         line, = self._axis.plot(
             [],
             [],
-            color=self.SHADOW_COLOR,
-            linestyle=self.SHADOW_LINESTYLE,
+            color=color,
+            linestyle=linestyle,
             linewidth=self.SHADOW_LINEWIDTH,
-            alpha=self.SHADOW_ALPHA,
-            zorder=2,
+            alpha=alpha,
+            zorder=zorder,
         )
         return line, {'spec': spec}
 
@@ -137,20 +199,16 @@ class GraphLine(XYGraph):
             entry.artist.set_data(series.wavelengths, series.values)
         entry.meta['spec'] = spec
 
-    @classmethod
-    def _update_shadow_style(cls, entry, payload):
+    def _update_shadow_style(self, entry, payload):
         _spec, _use_raw, is_ref = payload
-        if is_ref:
-            entry.artist.set_color(cls.SHADOW_REF_COLOR)
-            entry.artist.set_alpha(cls.SHADOW_REF_ALPHA)
-            entry.artist.set_zorder(3)
-        else:
-            entry.artist.set_color(cls.SHADOW_COLOR)
-            entry.artist.set_alpha(cls.SHADOW_ALPHA)
-            entry.artist.set_zorder(2)
+        color, linestyle, alpha, zorder = self._shadow_style_for(is_ref)
+        entry.artist.set_color(color)
+        entry.artist.set_linestyle(linestyle)
+        entry.artist.set_alpha(alpha)
+        entry.artist.set_zorder(zorder)
 
     def _sync_shadows(self, spectrum, additional_items):
-        """Synchronize optional dashed shadow lines for additional_items."""
+        """Synchronize optional shadow lines for additional_items."""
         use_raw = self._use_raw
         if not self._show_shadows or spectrum is None or spectrum.series(raw=use_raw).empty:
             self._shadow_pool.clear()
@@ -168,8 +226,11 @@ class GraphLine(XYGraph):
             if key == primary_key:
                 continue
             is_ref = ref_key is not None and key == ref_key
+            style_token = (
+                is_ref, self._shadow_color, self._shadow_style, self._shadow_alpha
+            )
             shadow_entries.append(
-                (key, (id(spec), use_raw), (is_ref,), (spec, use_raw, is_ref))
+                (key, (id(spec), use_raw), style_token, (spec, use_raw, is_ref))
             )
 
         self._shadow_pool.sync(
@@ -178,6 +239,41 @@ class GraphLine(XYGraph):
             update_data_fn=self._update_shadow_data,
             update_style_fn=self._update_shadow_style,
         )
+
+    def apply_app_settings(self, settings) -> bool:
+        """Apply updated line and shadow styling settings; return True if changed."""
+        new_style = (
+            settings.line_color,
+            settings.line_style,
+            settings.line_alpha,
+            settings.line_shadow_color,
+            settings.line_shadow_style,
+            settings.line_shadow_alpha,
+        )
+        old_style = (
+            self._line_color,
+            self._line_style,
+            self._line_alpha,
+            self._shadow_color,
+            self._shadow_style,
+            self._shadow_alpha,
+        )
+        if new_style == old_style:
+            return False
+        (
+            self._line_color,
+            self._line_style,
+            self._line_alpha,
+            self._shadow_color,
+            self._shadow_style,
+            self._shadow_alpha,
+        ) = new_style
+        self._line.set_color(self._line_color)
+        self._line.set_linestyle(self._line_style)
+        self._line.set_alpha(self._line_alpha)
+        spectrum, additional_items = self._last_data
+        self._sync_shadows(spectrum, additional_items)
+        return True
 
     def _clear(self):
         """Clear plotted line, shadow lines, and restore default labels/limits."""

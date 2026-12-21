@@ -652,6 +652,81 @@ def test_graph_line_shadows_optional_dashed_gray_reuse_raw_and_clear():
     graph.destroy()
 
 
+def test_graph_line_app_settings_styling_and_live_update():
+    from tobes_ui.app_settings import AppSettings  # pylint: disable=import-outside-toplevel
+
+    canvas = make_canvas()
+    initial = AppSettings(
+        line_color='#112233',
+        line_style='-.',
+        line_alpha=0.8,
+        line_shadow_color='#446688',
+        line_shadow_style=':',
+        line_shadow_alpha=0.5,
+    )
+    graph = GraphLine(
+        canvas,
+        options={'display': {'raw_data': False, 'show_shadows': True}},
+        app_settings=initial,
+    )
+    c1 = CapturedSpectrum(
+        spectrum=make_spectrum({400: 10.0, 550: 100.0}, name='c1'),
+        visible=True,
+    )
+    c2 = CapturedSpectrum(
+        spectrum=make_spectrum({400: 20.0, 550: 200.0}, name='c2'),
+        visible=True,
+    )
+    c3 = CapturedSpectrum(
+        spectrum=make_spectrum({400: 30.0, 550: 300.0}, name='c3'),
+        visible=True,
+    )
+    graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=c3)
+
+    assert graph._line.get_color() == '#112233'
+    assert graph._line.get_linestyle() == '-.'
+    assert graph._line.get_alpha() == pytest.approx(0.8)
+
+    line2 = graph._shadow_pool.get(c2.uid).artist
+    line3 = graph._shadow_pool.get(c3.uid).artist
+    assert line2.get_color() == '#446688'
+    assert line2.get_linestyle() == ':'
+    assert line2.get_alpha() == pytest.approx(0.5)
+    assert line3.get_color() != '#446688'
+    assert line3.get_linestyle() == ':'
+    assert line3.get_alpha() == pytest.approx(0.65)
+
+    # Identical settings are a no-op
+    assert graph.apply_app_settings(initial) is False
+
+    # Live update restyles existing artists without calling set_data
+    set_data_calls = []
+    for artist in (graph._line, line2, line3):
+        orig = artist.set_data
+        artist.set_data = lambda x, y, _o=orig: (set_data_calls.append(True), _o(x, y))[1]
+
+    updated = AppSettings(
+        line_color='#cc3300',
+        line_style='--',
+        line_alpha=0.9,
+        line_shadow_color='#808080',
+        line_shadow_style='-',
+        line_shadow_alpha=0.4,
+    )
+    assert graph.apply_app_settings(updated) is True
+    assert not set_data_calls
+    assert graph._line.get_color() == '#cc3300'
+    assert graph._line.get_linestyle() == '--'
+    assert graph._line.get_alpha() == pytest.approx(0.9)
+    assert line2.get_color() == GraphLine.SHADOW_COLOR
+    assert line2.get_linestyle() == '-'
+    assert line2.get_alpha() == pytest.approx(0.4)
+    assert line3.get_color() == GraphLine.SHADOW_REF_COLOR
+    assert line3.get_linestyle() == '-'
+    assert line3.get_alpha() == pytest.approx(0.55)
+    graph.destroy()
+
+
 def test_graph_overlay_ylabel_same_and_mixed_units():
     canvas = make_canvas()
     graph = GraphOverlay(canvas)

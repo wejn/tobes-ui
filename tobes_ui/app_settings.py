@@ -3,11 +3,15 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 import json
+import math
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from typing import Any
+
+from matplotlib.colors import is_color_like, to_hex
 
 from tobes_ui.logger import LogLevel, LOGGER
 from tobes_ui.rainbow_source import DEFAULT_RAINBOW_MODE, VALID_RAINBOW_MODES
@@ -85,6 +89,23 @@ DEFAULT_CONFIRM_UNSAVED = True
 DEFAULT_SKIP_SAVE_DIALOG = False
 DEFAULT_SAVE_GRAPH_OPTIONS = False
 DEFAULT_REMEMBER_UI_STATE = False
+
+LINE_STYLES: tuple[tuple[str, str], ...] = (
+    ('-', 'Solid'),
+    ('--', 'Dashed'),
+    ('-.', 'Dash-dot'),
+    (':', 'Dotted'),
+)
+VALID_LINE_STYLES = frozenset(style for style, _label in LINE_STYLES)
+DEFAULT_LINE_COLOR = '#0000ff'
+DEFAULT_LINE_STYLE = '-'
+DEFAULT_LINE_ALPHA = 1.0
+DEFAULT_LINE_SHADOW_COLOR = '#808080'
+DEFAULT_LINE_SHADOW_STYLE = '--'
+DEFAULT_LINE_SHADOW_ALPHA = 0.4
+MIN_LINE_ALPHA = 0.05
+MAX_LINE_ALPHA = 1.0
+_HEX_COLOR_RE = re.compile(r'^#[0-9a-fA-F]{6}$')
 
 TEMPLATE_PLACEHOLDERS = (
     'name',
@@ -225,6 +246,42 @@ def initial_graph_type_enum(graph_type: str | GraphType) -> GraphType:
     return GraphType[_coerce_initial_graph_type(graph_type).upper()]
 
 
+def normalize_color(value: Any, name: str = 'Color') -> str:
+    """Validate and normalize a color string (hex or Matplotlib name) to lowercase ``#rrggbb``."""
+    if not isinstance(value, str):
+        raise ValueError(f'{name} must be a color string, got {value!r}')
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError(f'{name} must not be empty')
+    if stripped.startswith('#') and len(stripped) in (5, 9):
+        raise ValueError(f'{name} must not include an alpha channel, got {value!r}')
+    if not is_color_like(stripped):
+        raise ValueError(f'{name} must be a valid color, got {value!r}')
+    return to_hex(stripped, keep_alpha=False).lower()
+
+
+def _validate_hex_color(name: str, value: Any) -> str:
+    if not isinstance(value, str) or not _HEX_COLOR_RE.match(value):
+        raise ValueError(f'{name} must be a #rrggbb hex color, got {value!r}')
+    return value
+
+
+def _validate_line_style(name: str, value: Any) -> str:
+    if not isinstance(value, str) or value not in VALID_LINE_STYLES:
+        valid = tuple(style for style, _label in LINE_STYLES)
+        raise ValueError(f'{name} must be one of {valid}, got {value!r}')
+    return value
+
+
+def _validate_float_range(name: str, value: Any, lo: float, hi: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f'{name} must be a number between {lo} and {hi}, got {value!r}')
+    fval = float(value)
+    if not math.isfinite(fval) or fval < lo or fval > hi:
+        raise ValueError(f'{name} must be between {lo} and {hi}, got {value}')
+    return fval
+
+
 @dataclass(frozen=True)
 class AppSettings:  # pylint: disable=too-many-instance-attributes
     """Validated application-level configuration settings."""
@@ -247,6 +304,12 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
     window_geometry_mode: str = DEFAULT_WINDOW_GEOMETRY_MODE
     remember_ui_state: bool = DEFAULT_REMEMBER_UI_STATE
     initial_graph_type: str = DEFAULT_INITIAL_GRAPH_TYPE
+    line_color: str = DEFAULT_LINE_COLOR
+    line_style: str = DEFAULT_LINE_STYLE
+    line_alpha: float = DEFAULT_LINE_ALPHA
+    line_shadow_color: str = DEFAULT_LINE_SHADOW_COLOR
+    line_shadow_style: str = DEFAULT_LINE_SHADOW_STYLE
+    line_shadow_alpha: float = DEFAULT_LINE_SHADOW_ALPHA
 
     def __post_init__(self) -> None:
         _validate_int_range(
@@ -275,6 +338,14 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
         _validate_window_geometry_mode(self.window_geometry_mode)
         _validate_bool('Remember UI state', self.remember_ui_state)
         _validate_initial_graph_type(self.initial_graph_type)
+        _validate_hex_color('Line color', self.line_color)
+        _validate_line_style('Line style', self.line_style)
+        _validate_float_range('Line alpha', self.line_alpha, MIN_LINE_ALPHA, MAX_LINE_ALPHA)
+        _validate_hex_color('Shadow color', self.line_shadow_color)
+        _validate_line_style('Shadow style', self.line_shadow_style)
+        _validate_float_range(
+            'Shadow alpha', self.line_shadow_alpha, MIN_LINE_ALPHA, MAX_LINE_ALPHA
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize settings into a versioned JSON-compatible dictionary."""
@@ -298,6 +369,12 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             'window_geometry_mode': self.window_geometry_mode,
             'remember_ui_state': self.remember_ui_state,
             'initial_graph_type': self.initial_graph_type,
+            'line_color': self.line_color,
+            'line_style': self.line_style,
+            'line_alpha': self.line_alpha,
+            'line_shadow_color': self.line_shadow_color,
+            'line_shadow_style': self.line_shadow_style,
+            'line_shadow_alpha': self.line_shadow_alpha,
         }
 
     @classmethod
@@ -402,6 +479,46 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
                 'initial_graph_type',
                 _coerce_initial_graph_type,
                 defaults.initial_graph_type,
+            ),
+            line_color=_coerce_field(
+                raw,
+                'line_color',
+                lambda v: normalize_color(v, 'Line color'),
+                defaults.line_color,
+            ),
+            line_style=_coerce_field(
+                raw,
+                'line_style',
+                lambda v: _validate_line_style('Line style', v),
+                defaults.line_style,
+            ),
+            line_alpha=_coerce_field(
+                raw,
+                'line_alpha',
+                lambda v: _validate_float_range(
+                    'Line alpha', v, MIN_LINE_ALPHA, MAX_LINE_ALPHA
+                ),
+                defaults.line_alpha,
+            ),
+            line_shadow_color=_coerce_field(
+                raw,
+                'line_shadow_color',
+                lambda v: normalize_color(v, 'Shadow color'),
+                defaults.line_shadow_color,
+            ),
+            line_shadow_style=_coerce_field(
+                raw,
+                'line_shadow_style',
+                lambda v: _validate_line_style('Shadow style', v),
+                defaults.line_shadow_style,
+            ),
+            line_shadow_alpha=_coerce_field(
+                raw,
+                'line_shadow_alpha',
+                lambda v: _validate_float_range(
+                    'Shadow alpha', v, MIN_LINE_ALPHA, MAX_LINE_ALPHA
+                ),
+                defaults.line_shadow_alpha,
             ),
         )
 

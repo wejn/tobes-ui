@@ -602,3 +602,113 @@ def test_plot_gui_initial_graph_type_setting_and_cli_override(tmp_path):
         assert store.load().initial_graph_type == 'cie1931'
     finally:
         gui_cli._on_close()
+
+
+def test_app_options_dialog_line_graph_section_picker_and_validation(tk_root, monkeypatch):
+    initial = AppSettings(
+        line_color='#d95f02',
+        line_style='-.',
+        line_alpha=0.80,
+        line_shadow_color='#1b9e77',
+        line_shadow_style=':',
+        line_shadow_alpha=0.60,
+    )
+    dlg = AppOptionsDialog(tk_root, initial)
+    try:
+        assert dlg._line_color_var.get() == '#d95f02'
+        assert dlg._line_style_label_var.get() == 'Dash-dot'
+        assert dlg._line_alpha_var.get() == '0.80'
+        assert dlg._line_shadow_color_var.get() == '#1b9e77'
+        assert dlg._line_shadow_style_label_var.get() == 'Dotted'
+        assert dlg._line_shadow_alpha_var.get() == '0.60'
+
+        # Color picker updates var when confirmed and is a no-op when cancelled
+        monkeypatch.setattr(
+            'tobes_ui.app_options_dialog.colorchooser.askcolor',
+            lambda **_kw: ((18, 52, 86), '#123456'),
+        )
+        dlg._pick_color(dlg._line_color_var, 'Select line color')
+        assert dlg._line_color_var.get() == '#123456'
+        monkeypatch.setattr(
+            'tobes_ui.app_options_dialog.colorchooser.askcolor',
+            lambda **_kw: (None, None),
+        )
+        dlg._pick_color(dlg._line_color_var, 'Select line color')
+        assert dlg._line_color_var.get() == '#123456'
+
+        # Invalid color or alpha blocks Apply
+        for attr, bad_val in (
+            ('_line_color_var', 'not-a-color'),
+            ('_line_shadow_color_var', '#12345678'),
+            ('_line_alpha_var', 'abc'),
+            ('_line_alpha_var', '0.01'),
+            ('_line_shadow_alpha_var', '1.5'),
+        ):
+            dlg._on_reset_defaults()
+            getattr(dlg, attr).set(bad_val)
+            assert dlg.validate() is False
+            assert dlg._error_var.get() != ''
+            dlg._on_apply()
+            assert dlg.result is None
+
+        # Reset defaults restores default line graph settings
+        dlg._on_reset_defaults()
+        assert dlg.build_settings() == AppSettings()
+
+        # Apply & Save returns normalized colors, styles, and alphas
+        dlg._line_color_var.set('Crimson')
+        dlg._line_style_label_var.set('Dashed')
+        dlg._line_alpha_var.set('0.75')
+        dlg._line_shadow_color_var.set('#224466')
+        dlg._line_shadow_style_label_var.set('Solid')
+        dlg._line_shadow_alpha_var.set('0.35')
+        dlg._on_apply_save()
+        assert dlg.result == AppOptionsResult(
+            settings=AppSettings(
+                line_color='#dc143c',
+                line_style='--',
+                line_alpha=0.75,
+                line_shadow_color='#224466',
+                line_shadow_style='-',
+                line_shadow_alpha=0.35,
+            ),
+            persist=True,
+        )
+    finally:
+        if dlg.winfo_exists():
+            dlg.destroy()
+
+
+def test_plot_gui_apply_app_settings_updates_active_graph_line(tmp_path):
+    from tobes_ui.graphs import GraphLine  # pylint: disable=import-outside-toplevel
+
+    store = AppSettingsStore(tmp_path / 'settings.json')
+    canvas = make_canvas()
+    graph = GraphLine(canvas)
+    gui = make_headless_plot_gui(
+        graph=graph,
+        graph_type=GraphType.LINE,
+        refresh_type=RefreshType.DISABLED,
+        settings_store=store,
+        plot_area=PlotAreaWidgets(plot_canvas=canvas),
+    )
+    try:
+        spec = make_spectrum({400: 10.0, 550: 100.0, 700: 40.0}, name='primary')
+        gui._graph.update(spec)
+        canvas.draw_idle_calls = 0
+
+        updated = AppSettings(
+            line_color='#00aa55',
+            line_style=':',
+            line_alpha=0.65,
+            line_shadow_color='#aa0055',
+            line_shadow_style='-.',
+            line_shadow_alpha=0.5,
+        )
+        gui.apply_app_settings(updated, persist=False)
+        assert gui._graph._line.get_color() == '#00aa55'
+        assert gui._graph._line.get_linestyle() == ':'
+        assert gui._graph._line.get_alpha() == pytest.approx(0.65)
+        assert canvas.draw_idle_calls == 1
+    finally:
+        graph.destroy()

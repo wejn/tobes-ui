@@ -19,6 +19,12 @@ from tobes_ui.app_settings import (
     DEFAULT_HISTORY_SIZE,
     DEFAULT_ICON_SIZE,
     DEFAULT_INITIAL_GRAPH_TYPE,
+    DEFAULT_LINE_ALPHA,
+    DEFAULT_LINE_COLOR,
+    DEFAULT_LINE_SHADOW_ALPHA,
+    DEFAULT_LINE_SHADOW_COLOR,
+    DEFAULT_LINE_SHADOW_STYLE,
+    DEFAULT_LINE_STYLE,
     DEFAULT_LOG_LEVEL,
     DEFAULT_OPEN_FILE_TYPE,
     DEFAULT_REMEMBER_UI_STATE,
@@ -27,19 +33,23 @@ from tobes_ui.app_settings import (
     DEFAULT_WINDOW_GEOMETRY_MODE,
     ICON_SIZES,
     INITIAL_GRAPH_TYPES,
+    LINE_STYLES,
     LOG_LEVELS,
     MAX_EXPORT_DIM,
     MAX_EXPORT_DPI,
     MAX_HISTORY_SIZE,
+    MAX_LINE_ALPHA,
     MIN_EXPORT_DIM,
     MIN_EXPORT_DPI,
     MIN_HISTORY_SIZE,
+    MIN_LINE_ALPHA,
     OPEN_FILE_TYPE_MODES,
     SCHEMA_VERSION,
     WINDOW_GEOMETRY_MODES,
     default_settings_path,
     initial_graph_type_enum,
     log_level_enum,
+    normalize_color,
     validate_file_template,
 )
 from tobes_ui.captured_spectrum import CapturedSpectrum
@@ -229,6 +239,70 @@ def test_app_settings_from_dict_ignores_unknown_and_falls_back_per_field():
     assert AppSettings.from_dict({'initial_graph_type': ' CIE1976UCS '}).initial_graph_type == (
         'cie1976ucs'
     )
+
+
+def test_app_settings_line_graph_options_validation_and_normalization():
+    defaults = AppSettings()
+    assert defaults.line_color == DEFAULT_LINE_COLOR == '#0000ff'
+    assert defaults.line_style == DEFAULT_LINE_STYLE == '-'
+    assert defaults.line_alpha == pytest.approx(DEFAULT_LINE_ALPHA)
+    assert defaults.line_shadow_color == DEFAULT_LINE_SHADOW_COLOR == '#808080'
+    assert defaults.line_shadow_style == DEFAULT_LINE_SHADOW_STYLE == '--'
+    assert defaults.line_shadow_alpha == pytest.approx(DEFAULT_LINE_SHADOW_ALPHA)
+    assert [s for s, _l in LINE_STYLES] == ['-', '--', '-.', ':']
+
+    custom = AppSettings(
+        line_color='#d95f02',
+        line_style='-.',
+        line_alpha=0.85,
+        line_shadow_color='#1b9e77',
+        line_shadow_style=':',
+        line_shadow_alpha=0.55,
+    )
+    assert AppSettings.from_dict(custom.to_dict()) == custom
+
+    # from_dict normalizes named/uppercase/short hex colors and falls back per invalid field
+    parsed = AppSettings.from_dict({
+        'line_color': 'Red',
+        'line_style': 'invalid',
+        'line_alpha': 1.5,
+        'line_shadow_color': '#ABC',
+        'line_shadow_style': ':',
+        'line_shadow_alpha': 0.75,
+    })
+    assert parsed.line_color == '#ff0000'
+    assert parsed.line_style == DEFAULT_LINE_STYLE
+    assert parsed.line_alpha == pytest.approx(DEFAULT_LINE_ALPHA)
+    assert parsed.line_shadow_color == '#aabbcc'
+    assert parsed.line_shadow_style == ':'
+    assert parsed.line_shadow_alpha == pytest.approx(0.75)
+
+    for bad_color in ('', 'not-a-color', '#1234', '#12345678', 123):
+        with pytest.raises(ValueError, match='Color'):
+            normalize_color(bad_color)
+        with pytest.raises(ValueError, match='Line color'):
+            AppSettings(line_color=bad_color)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match='Shadow color'):
+            AppSettings(line_shadow_color=bad_color)  # type: ignore[arg-type]
+
+    for bad_style in ('solid', '==', 1):
+        with pytest.raises(ValueError, match='Line style'):
+            AppSettings(line_style=bad_style)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match='Shadow style'):
+            AppSettings(line_shadow_style=bad_style)  # type: ignore[arg-type]
+
+    for bad_alpha in (
+        MIN_LINE_ALPHA - 0.01,
+        MAX_LINE_ALPHA + 0.01,
+        float('nan'),
+        float('inf'),
+        True,
+        '0.5',
+    ):
+        with pytest.raises(ValueError, match='Line alpha'):
+            AppSettings(line_alpha=bad_alpha)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match='Shadow alpha'):
+            AppSettings(line_shadow_alpha=bad_alpha)  # type: ignore[arg-type]
 
 
 def test_app_settings_store_round_trip_corrupt_recovery_and_paths(tmp_path, monkeypatch):

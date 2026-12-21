@@ -3,24 +3,30 @@
 from dataclasses import dataclass
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import colorchooser, filedialog, ttk
 
 from tobes_ui.app_settings import (
     AppSettings,
     DEFAULT_INITIAL_GRAPH_TYPE,
+    DEFAULT_LINE_SHADOW_STYLE,
+    DEFAULT_LINE_STYLE,
     DEFAULT_OPEN_FILE_TYPE,
     ICON_SIZES,
     INITIAL_GRAPH_TYPES,
+    LINE_STYLES,
     LOG_LEVELS,
     MAX_EXPORT_DIM,
     MAX_EXPORT_DPI,
     MAX_HISTORY_SIZE,
+    MAX_LINE_ALPHA,
     MIN_EXPORT_DIM,
     MIN_EXPORT_DPI,
     MIN_HISTORY_SIZE,
+    MIN_LINE_ALPHA,
     OPEN_FILE_TYPE_MODES,
     TEMPLATE_PLACEHOLDERS,
     WINDOW_GEOMETRY_MODES,
+    normalize_color,
 )
 from tobes_ui.rainbow_source import (
     DEFAULT_RAINBOW_MODE,
@@ -35,6 +41,8 @@ _OPEN_TYPE_TO_LABEL = dict(OPEN_FILE_TYPE_MODES)
 _LABEL_TO_OPEN_TYPE = {label: mode for mode, label in OPEN_FILE_TYPE_MODES}
 _GRAPH_TYPE_TO_LABEL = dict(INITIAL_GRAPH_TYPES)
 _LABEL_TO_GRAPH_TYPE = {label: mode for mode, label in INITIAL_GRAPH_TYPES}
+_LINE_STYLE_TO_LABEL = dict(LINE_STYLES)
+_LABEL_TO_LINE_STYLE = {label: style for style, label in LINE_STYLES}
 
 
 @dataclass(frozen=True)
@@ -92,6 +100,21 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             value=_MODE_TO_LABEL.get(settings.rainbow_mode, _MODE_TO_LABEL[DEFAULT_RAINBOW_MODE])
         )
         self._rainbow_image_var = tk.StringVar(value=settings.rainbow_image_path)
+        self._line_color_var = tk.StringVar(value=settings.line_color)
+        self._line_style_label_var = tk.StringVar(
+            value=_LINE_STYLE_TO_LABEL.get(
+                settings.line_style, _LINE_STYLE_TO_LABEL[DEFAULT_LINE_STYLE]
+            )
+        )
+        self._line_alpha_var = tk.StringVar(value=f'{settings.line_alpha:.2f}')
+        self._line_shadow_color_var = tk.StringVar(value=settings.line_shadow_color)
+        self._line_shadow_style_label_var = tk.StringVar(
+            value=_LINE_STYLE_TO_LABEL.get(
+                settings.line_shadow_style,
+                _LINE_STYLE_TO_LABEL[DEFAULT_LINE_SHADOW_STYLE],
+            )
+        )
+        self._line_shadow_alpha_var = tk.StringVar(value=f'{settings.line_shadow_alpha:.2f}')
         self._error_var = tk.StringVar(value='')
 
         self._export_dim_widgets: list[ttk.Widget] = []
@@ -405,6 +428,107 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._rainbow_custom_widgets = [img_entry, browse_btn]
         return section
 
+    @staticmethod
+    def _sync_color_swatch(swatch: tk.Label, var: tk.StringVar) -> None:
+        try:
+            color = normalize_color(var.get())
+        except ValueError:
+            return
+        swatch.configure(background=color)
+
+    def _pick_color(self, var: tk.StringVar, title: str) -> None:
+        try:
+            initial = normalize_color(var.get())
+        except ValueError:
+            initial = '#000000'
+        chosen = colorchooser.askcolor(color=initial, parent=self, title=title)
+        if chosen and chosen[1]:
+            var.set(chosen[1].lower())
+
+    def _add_line_style_row(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        section: ttk.LabelFrame,
+        row: int,
+        label: str,
+        color_var: tk.StringVar,
+        style_var: tk.StringVar,
+        alpha_var: tk.StringVar,
+        picker_title: str,
+    ) -> None:
+        ttk.Label(section, text=label).grid(
+            row=row, column=0, sticky='w', padx=(0, 8), pady=3
+        )
+        controls = ttk.Frame(section)
+        controls.grid(row=row, column=1, sticky='w', pady=3)
+
+        swatch = tk.Label(controls, width=2, relief='solid', borderwidth=1)
+        swatch.grid(row=0, column=0, sticky='w', padx=(0, 4))
+        self._sync_color_swatch(swatch, color_var)
+        color_var.trace_add(
+            'write', lambda *_args, s=swatch, v=color_var: self._sync_color_swatch(s, v)
+        )
+
+        color_entry = ttk.Entry(controls, textvariable=color_var, width=9)
+        color_entry.grid(row=0, column=1, sticky='w', padx=(0, 4))
+        ToolTip(color_entry, f"{picker_title} (hex #rrggbb or Matplotlib color name)")
+
+        pick_btn = ttk.Button(
+            controls,
+            text="Pick...",
+            command=lambda v=color_var, t=picker_title: self._pick_color(v, t),
+        )
+        pick_btn.grid(row=0, column=2, sticky='w', padx=(0, 10))
+        ToolTip(pick_btn, f"Open color picker for {label.rstrip(':').lower()}")
+
+        ttk.Label(controls, text="Style:").grid(row=0, column=3, sticky='w', padx=(0, 4))
+        style_combo = ttk.Combobox(
+            controls,
+            textvariable=style_var,
+            values=[opt_label for _style, opt_label in LINE_STYLES],
+            state='readonly',
+            width=10,
+        )
+        style_combo.grid(row=0, column=4, sticky='w', padx=(0, 10))
+        ToolTip(style_combo, f"Line style for {label.rstrip(':').lower()}")
+
+        ttk.Label(controls, text="Alpha:").grid(row=0, column=5, sticky='w', padx=(0, 4))
+        alpha_spin = ttk.Spinbox(
+            controls,
+            from_=MIN_LINE_ALPHA,
+            to=MAX_LINE_ALPHA,
+            increment=0.05,
+            textvariable=alpha_var,
+            width=5,
+        )
+        alpha_spin.grid(row=0, column=6, sticky='w')
+        ToolTip(
+            alpha_spin,
+            f"Opacity ({MIN_LINE_ALPHA}..{MAX_LINE_ALPHA})",
+        )
+
+    def _build_line_graph_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
+        section = ttk.LabelFrame(parent, text="Line Graph", padding=8)
+        section.grid_columnconfigure(1, weight=1)
+        self._add_line_style_row(
+            section,
+            0,
+            "Line:",
+            self._line_color_var,
+            self._line_style_label_var,
+            self._line_alpha_var,
+            "Select line color",
+        )
+        self._add_line_style_row(
+            section,
+            1,
+            "Shadow:",
+            self._line_shadow_color_var,
+            self._line_shadow_style_label_var,
+            self._line_shadow_alpha_var,
+            "Select shadow color",
+        )
+        return section
+
     def _selected_initial_graph_type(self) -> str:
         return _LABEL_TO_GRAPH_TYPE.get(
             self._initial_graph_type_label_var.get(), DEFAULT_INITIAL_GRAPH_TYPE
@@ -451,7 +575,9 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         row += 1
         self._build_saving_section(frame).grid(row=row, column=0, sticky='ew', pady=(0, 8))
         row += 1
-        self._build_rainbow_section(frame).grid(row=row, column=0, sticky='ew', pady=(0, 4))
+        self._build_rainbow_section(frame).grid(row=row, column=0, sticky='ew', pady=(0, 8))
+        row += 1
+        self._build_line_graph_section(frame).grid(row=row, column=0, sticky='ew', pady=(0, 4))
         row += 1
 
         if settings_path is not None:
@@ -504,6 +630,13 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         except ValueError as exc:
             raise ValueError(f'{label} must be an integer') from exc
 
+    @staticmethod
+    def _parse_float(raw: str, label: str) -> float:
+        try:
+            return float(raw.strip())
+        except ValueError as exc:
+            raise ValueError(f'{label} must be a number') from exc
+
     def build_settings(self) -> AppSettings:
         """Parse widget values into a validated :class:`AppSettings` instance."""
         rainbow_mode = self._selected_rainbow_mode()
@@ -530,6 +663,20 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             window_geometry_mode=self._window_geometry_mode_var.get(),
             remember_ui_state=bool(self._remember_ui_state_var.get()),
             initial_graph_type=self._selected_initial_graph_type(),
+            line_color=normalize_color(self._line_color_var.get(), 'Line color'),
+            line_style=_LABEL_TO_LINE_STYLE.get(
+                self._line_style_label_var.get(), DEFAULT_LINE_STYLE
+            ),
+            line_alpha=self._parse_float(self._line_alpha_var.get(), 'Line alpha'),
+            line_shadow_color=normalize_color(
+                self._line_shadow_color_var.get(), 'Shadow color'
+            ),
+            line_shadow_style=_LABEL_TO_LINE_STYLE.get(
+                self._line_shadow_style_label_var.get(), DEFAULT_LINE_SHADOW_STYLE
+            ),
+            line_shadow_alpha=self._parse_float(
+                self._line_shadow_alpha_var.get(), 'Shadow alpha'
+            ),
         )
 
     def validate(self) -> bool:
@@ -581,6 +728,14 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         self._export_height_var.set(str(defaults.export_height))
         self._rainbow_label_var.set(_MODE_TO_LABEL[defaults.rainbow_mode])
         self._rainbow_image_var.set(defaults.rainbow_image_path)
+        self._line_color_var.set(defaults.line_color)
+        self._line_style_label_var.set(_LINE_STYLE_TO_LABEL[defaults.line_style])
+        self._line_alpha_var.set(f'{defaults.line_alpha:.2f}')
+        self._line_shadow_color_var.set(defaults.line_shadow_color)
+        self._line_shadow_style_label_var.set(
+            _LINE_STYLE_TO_LABEL[defaults.line_shadow_style]
+        )
+        self._line_shadow_alpha_var.set(f'{defaults.line_shadow_alpha:.2f}')
         self._sync_export_dim_state()
         self._sync_rainbow_state()
         self._error_var.set('')
