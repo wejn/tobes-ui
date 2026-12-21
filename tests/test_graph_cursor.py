@@ -86,9 +86,9 @@ def test_xy_graph_cursor_lazy_creation_snapping_dedup_leave_and_destroy():
         assert annot.get_ha() == 'left'
         assert annot.get_va() == 'bottom'
 
-        # Toggle raw_data -> active hover refreshes to raw wavelengths
+        # Toggle raw_data -> active hover refreshes to raw wavelengths (:.2f nm)
         graph.apply_options('display', {'raw_data': True})
-        assert annot.get_text() == 'λ: 395.5 nm\nValue: 5.0000'
+        assert annot.get_text() == 'λ: 395.50 nm\nValue: 5.0000'
 
         # Moving outside data domain hides cursor once, then stays clean
         assert graph.on_motion(_motion(ax, 350.0)) is True
@@ -186,13 +186,13 @@ def test_graph_overlay_cursor_diff_table_and_legend_toggle():
     assert graph._cursor._annot.get_fontfamily() != ['monospace']
     assert graph._cursor._annot.get_text() == 'λ: 550.0 nm\nValue: 100.0000'
 
-    # 2. Multi-curve without reference: current is (   ref   ), others show % diff
+    # 2. Multi-curve without reference: current is (baseline ), others show % diff
     graph.update(cur.spectrum, [c2, c3], current_item=cur)
     text = graph._cursor._annot.get_text()
     assert graph._cursor._annot.get_fontfamily() == ['monospace']
     lines = text.splitlines()
     assert lines[0] == 'λ: 550.0 nm'
-    assert 'cur' in lines[1] and '(   ref   )' in lines[1]
+    assert 'cur' in lines[1] and '(baseline )' in lines[1]
     assert 'double' in lines[2] and '(  +100.0%)' in lines[2]
     assert 'huge' in lines[3] and '+1.9e+03%' in lines[3]
 
@@ -202,6 +202,10 @@ def test_graph_overlay_cursor_diff_table_and_legend_toggle():
     ref_lines = graph._cursor._annot.get_text().splitlines()
     assert 'cur' in ref_lines[1] and '(   -50.0%)' in ref_lines[1]
     assert 'double [ref]' in ref_lines[2] and '(   ref   )' in ref_lines[2]
+
+    # 4. Raw mode uses :.2f nm precision for overlay cursor header
+    graph.apply_options('display', {'raw_data': True, 'show_legend': False})
+    assert graph._cursor._annot.get_text().splitlines()[0] == 'λ: 550.00 nm'
 
 
 def test_graph_overlay_cursor_scaling_gaps_and_row_cap():
@@ -247,7 +251,7 @@ def test_graph_overlay_cursor_scaling_gaps_and_row_cap():
     graph.update(cur_partial.spectrum, [c2], current_item=cur_partial)
     assert graph.on_motion(_motion(ax, 400.0)) is True
     gap_lines = graph._cursor._annot.get_text().splitlines()
-    assert 'n/a' in gap_lines[1] and '(   ref   )' in gap_lines[1]
+    assert 'n/a' in gap_lines[1] and '(baseline )' in gap_lines[1]
     assert '100.0000' in gap_lines[2] and '(   n/a   )' in gap_lines[2]
     assert graph._cursor._dot.get_visible() is False
 
@@ -287,7 +291,7 @@ def test_non_xy_graphs_cursor_hooks_are_safe_noops():
         assert len(ax.texts) == texts_before
 
 
-def test_plot_gui_wires_motion_and_leave_callbacks(monkeypatch):
+def test_plot_gui_wires_motion_and_leave_callbacks(monkeypatch):  # pylint: disable=too-many-statements
     mpl_callbacks = {}
 
     class _FakeFigCanvas:

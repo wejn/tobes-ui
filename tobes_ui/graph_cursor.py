@@ -28,6 +28,11 @@ def format_cursor_value(val: float) -> str:
     return f'{val:.4f}' if val == 0.0 or abs(val) >= 1e-3 else f'{val:.3e}'
 
 
+def format_cursor_wavelength(wl: float, *, raw: bool = False) -> str:
+    """Format a wavelength in nm (two decimals in raw mode, one decimal otherwise)."""
+    return f'{wl:.2f} nm' if raw else f'{wl:.1f} nm'
+
+
 def nearest_series_point(
     series: SpectrumSeries | None, x_pos: float
 ) -> tuple[float, float] | None:

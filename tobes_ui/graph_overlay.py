@@ -14,6 +14,7 @@ from .graph_base import (
     XYGraph,
     extract_spectrum,
     format_cursor_value,
+    format_cursor_wavelength,
     item_key,
     nearest_series_point,
 )
@@ -370,9 +371,11 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         return min(candidates)[1]
 
     @staticmethod
-    def _format_diff_suffix(val: float | None, base_val: float | None, *, is_base: bool) -> str:
+    def _format_diff_suffix(
+        val: float | None, base_val: float | None, *, is_base: bool, has_ref: bool = True
+    ) -> str:
         if is_base:
-            return '(   ref   )'
+            return '(   ref   )' if has_ref else '(baseline )'
         if val is None or base_val is None or base_val == 0.0:
             return '(   n/a   )'
         perc = (val / base_val - 1.0) * 100.0
@@ -387,6 +390,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         values_by_key: dict[object, float | None],
         base_key,
         base_val: float | None,
+        *,
+        has_ref: bool = True,
     ) -> str:
         shown = prioritized[: self.MAX_LEGEND_ITEMS]
         hidden_count = max(0, len(prioritized) - self.MAX_LEGEND_ITEMS)
@@ -396,14 +401,16 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 'n/a'
                 if (val := values_by_key.get(entry.key)) is None
                 else format_cursor_value(val),
-                self._format_diff_suffix(val, base_val, is_base=entry.key == base_key),
+                self._format_diff_suffix(
+                    val, base_val, is_base=entry.key == base_key, has_ref=has_ref
+                ),
             )
             for entry in shown
         ]
         max_label = max(len(lbl) for lbl, _v, _s in rows)
         max_val = max(len(vstr) for _l, vstr, _s in rows)
 
-        lines = [f'λ: {snap_wl:.1f} nm']
+        lines = [f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}']
         lines.extend(
             f'{lbl:<{max_label}}  {vstr:>{max_val}} {suffix}'
             for lbl, vstr, suffix in rows
@@ -426,7 +433,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             for entry in prioritized
         }
         cur_val = values_by_key.get(current_entry.key) if current_entry is not None else None
-        if self._reference is not None:
+        has_ref = self._reference is not None
+        if has_ref:
             base_key = item_key(self._reference)
             base_val = self._eval_series_finite(self._ref_series, snap_wl)
         else:
@@ -434,13 +442,13 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             base_key = base_entry.key
             base_val = values_by_key.get(base_key)
 
-        if len(prioritized) == 1 and self._reference is None:
+        if len(prioritized) == 1 and not has_ref:
             val_str = format_cursor_value(cur_val) if cur_val is not None else 'n/a'
-            text = f'λ: {snap_wl:.1f} nm\nValue: {val_str}'
+            text = f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}\nValue: {val_str}'
             monospace = False
         else:
             text = self._format_diff_table(
-                snap_wl, prioritized, values_by_key, base_key, base_val
+                snap_wl, prioritized, values_by_key, base_key, base_val, has_ref=has_ref
             )
             monospace = True
 

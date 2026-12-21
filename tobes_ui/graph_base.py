@@ -12,6 +12,7 @@ from .graph_cursor import (
     CursorReadout,
     GraphCursor,
     format_cursor_value,
+    format_cursor_wavelength,
     nearest_series_point,
 )
 from .graph_options import (
@@ -34,6 +35,7 @@ __all__ = [
     'build_y_axis_option_spec',
     'extract_spectrum',
     'format_cursor_value',
+    'format_cursor_wavelength',
     'item_key',
     'nearest_series_point',
 ]
@@ -312,10 +314,11 @@ class XYGraph(Graph, ABC):
             return None
         wl, val = pt
         dot_y = None if (self._log_y and val <= 0) else val
+        wl_str = format_cursor_wavelength(wl, raw=self._use_raw)
         return CursorReadout(
             x=wl,
             y=dot_y,
-            text=f'λ: {wl:.1f} nm\nValue: {format_cursor_value(val)}',
+            text=f'λ: {wl_str}\nValue: {format_cursor_value(val)}',
         )
 
     def _refresh_cursor(self) -> bool:
