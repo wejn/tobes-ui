@@ -1230,6 +1230,7 @@ def test_locus_graph_optional_coordinate_legend(monkeypatch, locus_cls, x_name, 
         assert graph._point.get_linestyle() == 'None'
         assert len(legend_calls) == 1
         assert graph._legend.get_zorder() == 15
+        assert graph._legend.get_in_layout() is False
         assert [t.get_text() for t in graph._legend.get_texts()] == [
             f'{x_name}={pt1[0]:.4f}, {y_name}={pt1[1]:.4f}'
         ]
@@ -1373,3 +1374,62 @@ def test_graph_overlay_title_reports_exposure_times():
     z1, z2 = _item('z1', None), _item('z2', None)
     graph.update(z1.spectrum, [z2], current_item=z1)
     assert canvas.axis.get_title() == 'Overlay (2 spectra)'
+
+
+def test_graph_overlay_short_window_no_collapse_and_adaptive_legend():
+    from matplotlib.backend_bases import ResizeEvent  # pylint: disable=import-outside-toplevel
+    from matplotlib.figure import Figure  # pylint: disable=import-outside-toplevel
+
+    dpi = 138
+    fig = Figure(figsize=(8.0, 250 / dpi), dpi=dpi)
+    ax = fig.add_subplot(111)
+    canvas = FigureCanvasAgg(fig)
+    fig.set_layout_engine('compressed')
+
+    items = [
+        CapturedSpectrum(
+            spectrum=make_spectrum(
+                {wl: float(10 + idx) for wl in range(380, 781, 20)},
+                name=f'Spectrum {idx} long name',
+            ),
+            visible=True,
+        )
+        for idx in range(17)
+    ]
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        graph = GraphOverlay(canvas)
+        assert graph._resize_cid is not None
+        graph.update(items[0].spectrum, items[1:], current_item=items[0], reference=items[1])
+        canvas.draw()
+
+        assert graph._legend is not None
+        assert graph._legend.get_in_layout() is False
+        assert ax.bbox.height > 120.0
+        leg_bbox = graph._legend.get_window_extent(canvas.get_renderer())
+        assert leg_bbox.y0 >= ax.bbox.y0 - 2.0
+        texts = [t.get_text() for t in graph._legend.get_texts()]
+        assert 2 <= len(texts) < GraphOverlay.MAX_LEGEND_ITEMS + 1
+        assert texts[0] == 'Spectrum 0 long name'
+        assert texts[1] == 'Spectrum 1 long name [ref]'
+        assert texts[-1] == f'+ {len(items) - (len(texts) - 1)} more'
+
+        # Ultra-short figure hides legend cleanly without collapsing or warning
+        fig.set_size_inches(8.0, 160 / dpi, forward=False)
+        ResizeEvent('resize_event', canvas)._process()
+        canvas.draw()
+        assert graph._legend is None
+        assert ax.bbox.height > 0.0
+
+        # Enlarging figure restores full MAX_LEGEND_ITEMS + '+ 7 more'
+        fig.set_size_inches(8.0, 600 / dpi, forward=False)
+        ResizeEvent('resize_event', canvas)._process()
+        canvas.draw()
+        assert graph._legend is not None
+        full_texts = [t.get_text() for t in graph._legend.get_texts()]
+        assert len(full_texts) == GraphOverlay.MAX_LEGEND_ITEMS + 1
+        assert full_texts[-1] == '+ 7 more'
+
+        graph.destroy()
+        assert graph._resize_cid is None

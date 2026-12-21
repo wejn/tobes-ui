@@ -277,6 +277,40 @@ def test_graph_overlay_cursor_scaling_gaps_and_row_cap():
     assert capped_lines[-1] == '+ 2 more'
 
 
+def test_graph_overlay_cursor_diff_table_adapts_to_short_height():
+    dpi = 138
+    fig = Figure(figsize=(8.0, 250 / dpi), dpi=dpi)
+    fig.add_subplot(111)
+    canvas = FigureCanvasAgg(fig)
+    fig.set_layout_engine('compressed')
+
+    items = [
+        CapturedSpectrum(
+            spectrum=make_spectrum({400: 10.0, 550: 100.0 + i, 700: 20.0}, name=f'spec{i}'),
+            visible=True,
+        )
+        for i in range(17)
+    ]
+    graph = GraphOverlay(canvas)
+    graph.update(items[0].spectrum, items[1:], current_item=items[0], reference=items[1])
+    canvas.draw()
+
+    readout = graph._cursor_readout(550.0)
+    assert readout is not None
+    lines = readout.text.splitlines()
+    assert 3 <= len(lines) < 1 + GraphOverlay.MAX_LEGEND_ITEMS + 1
+    assert 'spec0' in lines[1]
+    assert 'spec1 [ref]' in lines[2]
+    assert lines[-1].startswith('+ ') and lines[-1].endswith(' more')
+
+    fig.set_size_inches(8.0, 150 / dpi, forward=False)
+    canvas.draw()
+    short_readout = graph._cursor_readout(550.0)
+    assert short_readout is not None
+    assert short_readout.text.splitlines()[-1] == '(17 spectra)'
+    graph.destroy()
+
+
 def test_non_xy_graphs_cursor_hooks_are_safe_noops():
     spec = make_spectrum({wl: 100.0 for wl in range(380, 781, 5)}, name='flat')
     for graph_cls in (GraphTM3018,):

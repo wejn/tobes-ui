@@ -2,6 +2,7 @@
 
 import math
 
+from matplotlib.font_manager import FontProperties
 from matplotlib.lines import Line2D
 import numpy as np
 
@@ -53,6 +54,14 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     LINE_WIDTH = 1.0
     DIMMED_ALPHA = 0.5
     REFERENCE_COLOR = '#111111'
+    LEGEND_FONT_SIZE = 'small'
+    LEGEND_LABEL_SPACING = 0.3
+    LEGEND_BORDER_PAD = 0.35
+    LEGEND_HANDLE_TEXT_PAD = 0.5
+    _LEGEND_MAX_HEIGHT_FRACTION = 0.85
+    _LEGEND_OVERHEAD_EM = 1.6
+    _LEGEND_ROW_EM = 1.45
+    _AXES_MARGIN_EM = 6.5
     SUPPORTS_LOG_Y = True
     OPTION_PANELS = XYGraph.make_option_panels(
         OptionSpec(
@@ -103,6 +112,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._ref_bounds = None
         self._legend = None
         self._legend_signature = None
+        self._resize_cid = None
         self._ratio_guide = self._axis.axhline(
             1.0, linewidth=1.0, zorder=1, visible=False
         )
@@ -110,6 +120,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             550.0, linewidth=1.0, zorder=1, visible=False
         )
         self._apply_guide_style()
+        if callable(getattr(canvas, 'mpl_connect', None)):
+            self._resize_cid = canvas.mpl_connect('resize_event', self._on_resize)
         self.update(spectrum, additional_items, current_item=current_item, reference=reference)
 
     def _apply_guide_style(self) -> None:
@@ -198,9 +210,53 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._reset_xy_state()
 
     def destroy(self):
-        """Release pool resources and destroy the overlay graph."""
+        """Release pool resources, disconnect resize handler, and destroy overlay graph."""
+        if self._resize_cid is not None and callable(
+            getattr(self._canvas, 'mpl_disconnect', None)
+        ):
+            self._canvas.mpl_disconnect(self._resize_cid)
+        self._resize_cid = None
         self._reset_overlay_artists()
         super().destroy()
+
+    def _on_resize(self, _event=None) -> None:
+        self._sync_legend()
+
+    def _small_font_px(self) -> float:
+        dpi = float(getattr(self._fig, 'dpi', 0.0) or 0.0)
+        return FontProperties(size=self.LEGEND_FONT_SIZE).get_size_in_points() * dpi / 72.0
+
+    def _available_axes_height_px(self) -> float | None:
+        dpi = float(getattr(self._fig, 'dpi', 0.0) or 0.0)
+        fig_bbox = getattr(self._fig, 'bbox', None)
+        fig_h = float(fig_bbox.height) if fig_bbox is not None else 0.0
+        if not (math.isfinite(dpi) and dpi > 0.0 and math.isfinite(fig_h) and fig_h > 0.0):
+            return None
+        if self._fig.get_layout_engine() is not None:
+            return max(0.0, fig_h - self._AXES_MARGIN_EM * self._small_font_px())
+        ax_bbox = getattr(self._axis, 'bbox', None)
+        ax_h = float(ax_bbox.height) if ax_bbox is not None else 0.0
+        return ax_h if (math.isfinite(ax_h) and ax_h > 0.0) else None
+
+    def _max_visible_rows(self, total_items: int, *, extra_rows: int = 0) -> int:
+        if total_items <= 0:
+            return 0
+        avail_h = self._available_axes_height_px()
+        if avail_h is None:
+            return min(total_items, self.MAX_LEGEND_ITEMS)
+        font_px = self._small_font_px()
+        budget_h = avail_h * self._LEGEND_MAX_HEIGHT_FRACTION
+        overhead_px = self._LEGEND_OVERHEAD_EM * font_px
+        row_px = self._LEGEND_ROW_EM * font_px
+        max_lines = max(0, int((budget_h - overhead_px) // row_px))
+        usable_lines = max_lines - extra_rows
+        if usable_lines <= 0:
+            return 0
+        if total_items <= usable_lines and total_items <= self.MAX_LEGEND_ITEMS:
+            return total_items
+        if usable_lines < 2:
+            return 0
+        return min(self.MAX_LEGEND_ITEMS, usable_lines - 1)
 
     def _create_line(self, _key, payload):
         slot, color = self._color_allocator.acquire()
@@ -552,8 +608,14 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         *,
         has_ref: bool = True,
     ) -> str:
-        shown = prioritized[: self.MAX_LEGEND_ITEMS]
-        hidden_count = max(0, len(prioritized) - self.MAX_LEGEND_ITEMS)
+        max_items = self._max_visible_rows(len(prioritized), extra_rows=1)
+        if max_items == 0:
+            return (
+                f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}\n'
+                f'({len(prioritized)} spectra)'
+            )
+        shown = prioritized[:max_items]
+        hidden_count = max(0, len(prioritized) - max_items)
         rows = [
             (
                 self._format_legend_label(entry, max_len=self.MAX_CURSOR_LABEL_LEN),
@@ -623,8 +685,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     def _sync_legend(self):
         prioritized, _ = self._prioritized_entries()
 
-        shown = prioritized[: self.MAX_LEGEND_ITEMS]
-        hidden_count = max(0, len(prioritized) - self.MAX_LEGEND_ITEMS)
+        max_items = self._max_visible_rows(len(prioritized))
+        shown = prioritized[:max_items]
+        hidden_count = max(0, len(prioritized) - max_items) if shown else 0
 
         if not self._show_legend or not shown:
             legend_sig = (False, (), 0)
@@ -665,8 +728,16 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             labels.append(f'+ {hidden_count} more')
 
         self._legend = self._axis.legend(
-            handles, labels, loc='upper right', framealpha=0.8, fontsize='small'
+            handles,
+            labels,
+            loc='upper right',
+            framealpha=0.8,
+            fontsize=self.LEGEND_FONT_SIZE,
+            labelspacing=self.LEGEND_LABEL_SPACING,
+            borderpad=self.LEGEND_BORDER_PAD,
+            handletextpad=self.LEGEND_HANDLE_TEXT_PAD,
         )
+        self._legend.set_in_layout(False)
         texts = self._legend.get_texts()
         for idx, entry in enumerate(shown):
             if entry.meta.get('is_current'):

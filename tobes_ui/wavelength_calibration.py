@@ -827,6 +827,7 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
         single = mpatches.Patch(color=self.PEAK_COLORS.single, label='Single ref')
         multi = mpatches.Patch(color=self.PEAK_COLORS.multi, label='Multi refs')
         self._ui_elements.plot_legend = axis.legend(handles=[cali, none, single, multi])
+        self._ui_elements.plot_legend.set_in_layout(False)
         self._ui_elements.plot_legend.set_visible(False)
 
         ax2 = axis.twinx()

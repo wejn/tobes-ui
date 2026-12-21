@@ -701,6 +701,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
             numpoints=1,
         )
         self._legend.set_zorder(15)
+        self._legend.set_in_layout(False)
         self._legend_handles = handles
         self._legend_labels = labels
 
