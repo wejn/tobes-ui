@@ -109,18 +109,24 @@ def photosensitivity_curve(name: str) -> tuple[np.ndarray, np.ndarray]:
     return (wls, vals)
 
 
+def _planck_safe(wl_nm: np.ndarray, temp: float) -> np.ndarray:
+    """Evaluate Planck spectral radiance at wl_nm (nm) without exp overflow warnings."""
+    wl_m = wl_nm * 1e-9
+    exponent = _PLANCK_C2 / (wl_m * temp)
+    safe = exponent < 700.0
+    vals = np.zeros_like(wl_nm, dtype=np.float64)
+    if np.any(safe):
+        vals[safe] = colour.colorimetry.planck_law(wl_m[safe], temp)
+    return vals
+
+
 @lru_cache(maxsize=64)
 def _cached_blackbody_curve(
     temp: float, lo: float, hi: float
 ) -> tuple[np.ndarray, np.ndarray]:
     n_pts = max(200, min(2000, int(math.ceil(hi - lo)) + 1))
     wls = np.linspace(lo, hi, n_pts, dtype=np.float64)
-    wl_m = wls * 1e-9
-    exponent = _PLANCK_C2 / (wl_m * temp)
-    safe = exponent < 700.0
-    vals = np.zeros_like(wls, dtype=np.float64)
-    if np.any(safe):
-        vals[safe] = colour.colorimetry.planck_law(wl_m[safe], temp)
+    vals = _planck_safe(wls, temp)
     max_val = float(np.max(vals))
     if max_val > 0.0 and math.isfinite(max_val):
         vals = vals / max_val
@@ -147,6 +153,25 @@ def blackbody_curve(
         return (empty, empty)
 
     return _cached_blackbody_curve(round(temp, 3), round(lo, 3), round(hi, 3))
+
+
+def blackbody_normalized_at(
+    temperature: float, x_min: float, x_max: float, wavelength: float
+) -> float | None:
+    """Evaluate blackbody_curve(temperature, x_min, x_max) normalized value at wavelength."""
+    wls, vals = blackbody_curve(temperature, x_min, x_max)
+    if wls.size == 0 or not math.isfinite(wavelength) or wavelength <= 0.0:
+        return None
+    wl = float(wavelength)
+    if wls[0] <= wl <= wls[-1]:
+        val = float(np.interp(wl, wls, vals))
+        return val if (math.isfinite(val) and val > 0.0) else None
+    peak_wl = float(wls[int(np.argmax(vals))])
+    pair = _planck_safe(np.array([peak_wl, wl], dtype=np.float64), float(temperature))
+    if pair[0] <= 0.0 or pair[1] <= 0.0:
+        return None
+    ratio = float(pair[1] / pair[0])
+    return ratio if (math.isfinite(ratio) and ratio > 0.0) else None
 
 
 def _noop(_entry, _payload) -> None:

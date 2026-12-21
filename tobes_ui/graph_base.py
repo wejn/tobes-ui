@@ -470,8 +470,9 @@ class XYGraph(Graph, ABC):
         self._apply_x_limit()
         self._apply_y_limit()
 
-    def _overlay_blackbody_scale(self) -> float:
+    def _overlay_blackbody_scale(self, blackbody_temp: float) -> float:
         """Anchor blackbody peak to current spectrum peak (or ylim fallback)."""
+        del blackbody_temp
         spectrum = self._last_data[0]
         bounds = _spectrum_bounds(spectrum, raw=self._use_raw)
         if bounds is not None and math.isfinite(bounds.y_max) and bounds.y_max > 0.0:
@@ -506,7 +507,7 @@ class XYGraph(Graph, ABC):
             blackbody_temp=blackbody_temp,
             xlim=self._xlim,
             observer_scale=self._overlay_observer_scale(),
-            blackbody_scale=self._overlay_blackbody_scale(),
+            blackbody_scale=self._overlay_blackbody_scale(blackbody_temp),
         )
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:

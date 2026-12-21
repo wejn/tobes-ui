@@ -18,6 +18,7 @@ from tobes_ui.reference_overlays import (
     SPECTRUM_NON_VISIBLE_BANDS,
     SPECTRUM_NON_VISIBLE_EDGES,
     blackbody_curve,
+    blackbody_normalized_at,
     photosensitivity_curve,
 )
 from tobes_ui.plot_view import PlotAreaWidgets
@@ -480,3 +481,93 @@ def test_non_visible_spectral_bands_hatching_uv_ir_only_and_dynamic_labels():
     assert layer.clear() is True
     assert layer._xlim_cid is None
     assert not ax.patches and not ax.lines and not ax.texts
+
+
+def test_blackbody_normalized_at_and_overlay_match_anchor():
+    import numpy as np  # pylint: disable=import-outside-toplevel
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        # Inside [x_min, x_max] matches blackbody_curve interpolation
+        wls, vals = blackbody_curve(5500, 380.0, 780.0)
+        assert blackbody_normalized_at(5500, 380.0, 780.0, 550.0) == pytest.approx(
+            float(np.interp(550.0, wls, vals))
+        )
+        # Outside [x_min, x_max] evaluates Planck ratio relative to visible peak
+        out_val = blackbody_normalized_at(5500, 400.0, 600.0, 700.0)
+        assert out_val is not None and 0.0 < out_val < 1.0
+        wls_wide, vals_wide = blackbody_curve(5500, 400.0, 700.0)
+        peak_in_400_600 = float(np.interp(400.0, wls_wide, vals_wide))
+        # At 5500 K peak (~527 nm) is inside 400..600, so ratio matches wide curve at 700 nm
+        assert peak_in_400_600 > 0.0
+        assert out_val == pytest.approx(float(vals_wide[-1]), rel=1e-3)
+        # Invalid / extreme UV wavelengths return None without warnings
+        assert blackbody_normalized_at(5500, 380.0, 780.0, 0.0) is None
+        assert blackbody_normalized_at(5500, 380.0, 780.0, -50.0) is None
+        assert blackbody_normalized_at(5500, 380.0, 780.0, float('nan')) is None
+        assert blackbody_normalized_at(500, 380.0, 780.0, 1.0) is None
+
+    # GraphOverlay Match @ λ anchors blackbody to (match_wl, ref(match_wl))
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    cur = CapturedSpectrum(
+        spectrum=make_spectrum({380: 10.0, 550: 400.0, 650: 200.0, 780: 50.0}, name='cur'),
+        visible=True,
+    )
+    ref = CapturedSpectrum(
+        spectrum=make_spectrum({380: 20.0, 550: 120.0, 650: 180.0, 780: 40.0}, name='ref'),
+        visible=True,
+    )
+    graph = GraphOverlay(
+        canvas,
+        options={
+            'overlays': {'blackbody': True, 'blackbody_temp': 5500},
+            'reference_scale': {'mode': 'match', 'wavelength': 550},
+        },
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        graph.update(cur.spectrum, [ref], current_item=cur, reference=ref)
+        agg.draw()
+        bb_artist = graph._overlay_layer.get(('curve', 'blackbody')).artist
+        bb_at_550 = float(np.interp(550.0, bb_artist.get_xdata(), bb_artist.get_ydata()))
+        assert bb_at_550 == pytest.approx(120.0, rel=1e-3)
+
+        # Changing temperature pivots around (550 nm, 120.0) in place (same artist)
+        graph.apply_options('overlays', {'blackbody': True, 'blackbody_temp': 2700})
+        assert graph._overlay_layer.get(('curve', 'blackbody')).artist is bb_artist
+        bb_at_550_warm = float(np.interp(550.0, bb_artist.get_xdata(), bb_artist.get_ydata()))
+        assert bb_at_550_warm == pytest.approx(120.0, rel=1e-3)
+
+        # Changing match wavelength to 650 nm anchors at (650 nm, 180.0) in place
+        graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 650})
+        assert graph._overlay_layer.get(('curve', 'blackbody')).artist is bb_artist
+        bb_at_650 = float(np.interp(650.0, bb_artist.get_xdata(), bb_artist.get_ydata()))
+        assert bb_at_650 == pytest.approx(180.0, rel=1e-3)
+
+        # Works in Log Y mode and when match_wl is outside fixed xlim
+        graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})
+        agg.draw()
+        assert float(np.interp(650.0, bb_artist.get_xdata(), bb_artist.get_ydata())) == (
+            pytest.approx(180.0, rel=1e-3)
+        )
+        graph.apply_options('x_axis', {'mode': 'fixed', 'min': 400, 'max': 600})
+        agg.draw()
+        expected_at_500 = 180.0 * (
+            blackbody_normalized_at(2700, 400.0, 600.0, 500.0)
+            / blackbody_normalized_at(2700, 400.0, 600.0, 650.0)
+        )
+        assert float(np.interp(500.0, bb_artist.get_xdata(), bb_artist.get_ydata())) == (
+            pytest.approx(expected_at_500, rel=1e-3)
+        )
+
+        # Reverting reference_scale to 'none' reverts blackbody peak to current spectrum (400.0)
+        graph.apply_options('reference_scale', {'mode': 'none', 'wavelength': 650})
+        assert float(bb_artist.get_ydata().max()) == pytest.approx(400.0)
+
+        # Clearing reference while in 'match' mode also falls back to current peak (400.0)
+        graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
+        graph.update(cur.spectrum, [ref], current_item=cur, reference=None)
+        assert float(bb_artist.get_ydata().max()) == pytest.approx(400.0)
+
+        graph.destroy()

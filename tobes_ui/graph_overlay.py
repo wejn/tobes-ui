@@ -19,6 +19,7 @@ from .graph_base import (
     nearest_series_point,
 )
 from .graph_options import OptionSpec
+from .reference_overlays import blackbody_normalized_at
 from .reference_scaling import (
     VALID_REFERENCE_MODES,
     eval_at_wavelength,
@@ -313,8 +314,19 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             self._apply_y_limit()
         self._sync_legend()
 
-    def _overlay_blackbody_scale(self) -> float:
-        """Anchor blackbody peak to post-scaled current curve peak (or ylim fallback)."""
+    def _overlay_blackbody_scale(self, blackbody_temp: float) -> float:
+        """Anchor blackbody to Match @ λ when active, else post-scaled current peak."""
+        ref_series = getattr(self, '_ref_series', None)
+        if self._ref_mode == 'match' and ref_series is not None:
+            ref_val = eval_at_wavelength(ref_series, self._match_wavelength)
+            if ref_val is not None and math.isfinite(ref_val) and ref_val > 0.0:
+                bb_norm = blackbody_normalized_at(
+                    blackbody_temp, self._xlim[0], self._xlim[1], self._match_wavelength
+                )
+                if bb_norm is not None and bb_norm > 1e-300:
+                    scale = float(ref_val) / bb_norm
+                    if math.isfinite(scale) and scale > 0.0:
+                        return scale
         spectrum = self._last_data[0]
         if spectrum is not None:
             cur = self._plotted_series.get(self._primary_key(spectrum))
