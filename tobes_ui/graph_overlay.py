@@ -5,7 +5,21 @@ import math
 from matplotlib.lines import Line2D
 import numpy as np
 
-from .artist_pool import ArtistPool, ColorAllocator
+from .app_settings import (
+    DEFAULT_GUIDE_ALPHA,
+    DEFAULT_GUIDE_COLOR,
+    DEFAULT_GUIDE_STYLE,
+    DEFAULT_INACTIVE_SPEC,
+    DEFAULT_LINE_SPEC,
+    DEFAULT_REF_LINE_SPEC,
+    apply_line_style,
+)
+from .artist_pool import (
+    ArtistPool,
+    ColorAllocator,
+    DEFAULT_OVERLAY_PALETTE,
+    overlay_palette_colors,
+)
 from .controls.reference_scale import ReferenceScaleControl
 from .graph_base import (
     CursorReadout,
@@ -61,7 +75,28 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             canvas, spectrum, additional_items, options=options,
             current_item=current_item, reference=reference, app_settings=app_settings)
         self._line_pool = ArtistPool()
-        self._color_allocator = ColorAllocator()
+        self._palette_name = (
+            app_settings.overlay_palette
+            if app_settings is not None
+            else DEFAULT_OVERLAY_PALETTE
+        )
+        self._color_allocator = ColorAllocator(overlay_palette_colors(self._palette_name))
+        self._current_spec = (
+            app_settings.line_spec if app_settings is not None else DEFAULT_LINE_SPEC
+        )
+        self._ref_spec = (
+            app_settings.ref_line_spec if app_settings is not None else DEFAULT_REF_LINE_SPEC
+        )
+        self._inactive_spec = (
+            app_settings.overlay_inactive_spec
+            if app_settings is not None
+            else DEFAULT_INACTIVE_SPEC
+        )
+        self._guide_style = (
+            (app_settings.guide_color, app_settings.guide_style, app_settings.guide_alpha)
+            if app_settings is not None
+            else (DEFAULT_GUIDE_COLOR, DEFAULT_GUIDE_STYLE, DEFAULT_GUIDE_ALPHA)
+        )
         self._plotted_series: dict[object, SpectrumSeries] = {}
         self._ref_series: SpectrumSeries | None = None
         self._scale_ref_series: SpectrumSeries | None = None
@@ -69,12 +104,62 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._legend = None
         self._legend_signature = None
         self._ratio_guide = self._axis.axhline(
-            1.0, color='gray', linestyle=':', linewidth=1.0, alpha=0.6, zorder=1, visible=False
+            1.0, linewidth=1.0, zorder=1, visible=False
         )
         self._match_guide = self._axis.axvline(
-            550.0, color='gray', linestyle=':', linewidth=1.0, alpha=0.6, zorder=1, visible=False
+            550.0, linewidth=1.0, zorder=1, visible=False
         )
+        self._apply_guide_style()
         self.update(spectrum, additional_items, current_item=current_item, reference=reference)
+
+    def _apply_guide_style(self) -> None:
+        color, linestyle, alpha = self._guide_style
+        for guide in (self._ratio_guide, self._match_guide):
+            guide.set_color(color)
+            guide.set_linestyle(linestyle)
+            guide.set_alpha(alpha)
+
+    def apply_app_settings(self, settings) -> bool:
+        """Apply updated grid, blackbody, palette, line, reference, inactive, and guide styles."""
+        changed = super().apply_app_settings(settings)
+        new_guide = (settings.guide_color, settings.guide_style, settings.guide_alpha)
+        if new_guide != self._guide_style:
+            self._guide_style = new_guide
+            self._apply_guide_style()
+            changed = True
+
+        palette_changed = settings.overlay_palette != self._palette_name
+        if palette_changed:
+            self._palette_name = settings.overlay_palette
+            self._color_allocator.set_palette(overlay_palette_colors(self._palette_name))
+            for entry in self._line_pool.values():
+                slot, color = self._color_allocator.acquire()
+                entry.meta['color_slot'] = slot
+                entry.meta['color'] = color
+
+        new_specs = (settings.line_spec, settings.ref_line_spec, settings.overlay_inactive_spec)
+        styles_changed = new_specs != (self._current_spec, self._ref_spec, self._inactive_spec)
+        if styles_changed:
+            self._current_spec, self._ref_spec, self._inactive_spec = new_specs
+
+        if palette_changed or styles_changed:
+            for entry in self._line_pool.values():
+                payload = {
+                    'item': entry.meta['item'],
+                    'is_current': entry.meta['is_current'],
+                    'is_ref': entry.meta['is_ref'],
+                }
+                self._update_line_style(entry, payload)
+                entry.style_token = self._style_token_for(payload['is_current'], payload['is_ref'])
+            self._sync_legend()
+            changed = True
+        return changed
+
+    def _style_token_for(self, is_current: bool, is_ref: bool) -> tuple:
+        if is_ref:
+            return (is_current, True, self._ref_spec, self._palette_name)
+        spec = self._current_spec if is_current else self._inactive_spec
+        return (is_current, False, spec.linestyle, spec.alpha, spec.linewidth, self._palette_name)
 
     @property
     def _show_legend(self) -> bool:
@@ -156,17 +241,20 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         entry.meta['ref_spec'] = payload['ref_spec']
         entry.meta['scaling_applied'] = applied
 
-    @classmethod
-    def _update_line_style(cls, entry, payload):
+    def _update_line_style(self, entry, payload):
         is_current = payload['is_current']
         is_ref = payload['is_ref']
-        color = cls.REFERENCE_COLOR if is_ref else entry.meta['color']
-        alpha = 1.0 if (is_current or is_ref) else cls.DIMMED_ALPHA
-        zorder = 5 if is_current else (4 if is_ref else 3)
-        entry.artist.set_color(color)
-        entry.artist.set_linewidth(cls.LINE_WIDTH)
-        entry.artist.set_linestyle('-')
-        entry.artist.set_alpha(alpha)
+        if is_ref:
+            apply_line_style(entry.artist, self._ref_spec, apply_color=True)
+            zorder = 5 if is_current else 4
+        elif is_current:
+            entry.artist.set_color(entry.meta['color'])
+            apply_line_style(entry.artist, self._current_spec, apply_color=False)
+            zorder = 5
+        else:
+            entry.artist.set_color(entry.meta['color'])
+            apply_line_style(entry.artist, self._inactive_spec, apply_color=False)
+            zorder = 3
         entry.artist.set_zorder(zorder)
         entry.meta['item'] = payload['item']
         entry.meta['is_current'] = is_current
@@ -297,7 +385,12 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 'is_current': is_current,
                 'is_ref': is_ref,
             }
-            entries.append((key, data_token, (is_current, is_ref), payload))
+            entries.append((
+                key,
+                data_token,
+                self._style_token_for(is_current, is_ref),
+                payload,
+            ))
 
         self._line_pool.sync(
             entries,
@@ -543,6 +636,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                         e.key,
                         id(e.artist),
                         e.artist.get_color(),
+                        e.artist.get_linestyle(),
+                        e.artist.get_linewidth(),
+                        e.artist.get_alpha(),
                         self._format_legend_label(e),
                         bool(e.meta.get('is_current', False)),
                         bool(e.meta.get('is_ref', False)),

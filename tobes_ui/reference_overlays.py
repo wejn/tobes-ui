@@ -161,10 +161,6 @@ def blackbody_normalized_at(
     return ratio if (math.isfinite(ratio) and ratio > 0.0) else None
 
 
-def _noop(_entry, _payload) -> None:
-    pass
-
-
 class ReferenceOverlayLayer:
     """Manages reusable blended-transform spectral and photosensitivity overlays."""
 
@@ -232,16 +228,24 @@ class ReferenceOverlayLayer:
             return (empty, empty)
         return (wls, vals * float(scale))
 
-    def _create_blackbody(self, temp: float, x0: float, x1: float, scale: float) -> Line2D:
+    def _create_blackbody(  # pylint: disable=too-many-arguments
+        self,
+        temp: float,
+        x0: float,
+        x1: float,
+        scale: float,
+        style: tuple[str, str, float, float],
+    ) -> Line2D:
         wls, vals = blackbody_curve(temp, x0, x1)
         plot_wls, plot_vals = self._scaled_xy(wls, vals, scale)
+        color, linestyle, alpha, linewidth = style
         line = Line2D(
             plot_wls,
             plot_vals,
-            color=BLACKBODY_STYLE[0],
-            linestyle=BLACKBODY_STYLE[1],
-            linewidth=BLACKBODY_LINEWIDTH,
-            alpha=BLACKBODY_ALPHA,
+            color=color,
+            linestyle=linestyle,
+            linewidth=linewidth,
+            alpha=alpha,
             zorder=1.6,
             transform=self._axis.transData,
             clip_on=True,
@@ -284,13 +288,22 @@ class ReferenceOverlayLayer:
     def _update_data(cls, entry, payload) -> None:
         kind = payload[0]
         if kind == 'blackbody':
-            _, temp, x0, x1, scale = payload
+            _, temp, x0, x1, scale, _style = payload
             wls, vals = blackbody_curve(temp, x0, x1)
             entry.artist.set_data(*cls._scaled_xy(wls, vals, scale))
         elif kind == 'curve':
             _, name, scale = payload
             wls, vals = photosensitivity_curve(name)
             entry.artist.set_data(*cls._scaled_xy(wls, vals, scale))
+
+    @staticmethod
+    def _update_style(entry, payload) -> None:
+        if payload[0] == 'blackbody':
+            color, linestyle, alpha, linewidth = payload[5]
+            entry.artist.set_color(color)
+            entry.artist.set_linestyle(linestyle)
+            entry.artist.set_alpha(alpha)
+            entry.artist.set_linewidth(linewidth)
 
     def _connect_xlim_callback(self) -> None:
         if self._xlim_cid is not None:
@@ -353,6 +366,31 @@ class ReferenceOverlayLayer:
             entries.append((label_key, label_key, label_key, ('band_label', band)))
         return entries
 
+    @staticmethod
+    def _blackbody_sync_entry(
+        blackbody_temp: float,
+        blackbody_style: tuple[str, str, float, float] | None,
+        xlim: tuple[float, float] | None,
+        blackbody_scale: float,
+    ) -> tuple:
+        style = (
+            (BLACKBODY_STYLE[0], BLACKBODY_STYLE[1], BLACKBODY_ALPHA, BLACKBODY_LINEWIDTH)
+            if blackbody_style is None
+            else (
+                str(blackbody_style[0]),
+                str(blackbody_style[1]),
+                float(blackbody_style[2]),
+                float(blackbody_style[3]),
+            )
+        )
+        x0, x1 = (
+            DEFAULT_BLACKBODY_XLIM
+            if xlim is None
+            else (float(xlim[0]), float(xlim[1]))
+        )
+        data_token = ('blackbody', float(blackbody_temp), x0, x1, float(blackbody_scale))
+        return (('curve', 'blackbody'), data_token, ('blackbody', style), (*data_token, style))
+
     @classmethod
     def _build_sync_entries(  # pylint: disable=too-many-arguments
         cls,
@@ -360,25 +398,16 @@ class ReferenceOverlayLayer:
         spectrum_bands: bool,
         include_visible_bands: bool,
         curves: tuple[tuple[str, bool], ...],
-        blackbody: bool,
-        blackbody_temp: float,
-        xlim: tuple[float, float] | None,
+        blackbody_entry: tuple | None,
         observer_scale: float,
-        blackbody_scale: float,
     ) -> list[tuple]:
         entries = cls._band_sync_entries(include_visible_bands) if spectrum_bands else []
         for name, enabled in curves:
             if enabled:
                 token = ('curve', name, float(observer_scale))
                 entries.append((('curve', name), token, ('curve', name), token))
-        if blackbody:
-            x0, x1 = (
-                DEFAULT_BLACKBODY_XLIM
-                if xlim is None
-                else (float(xlim[0]), float(xlim[1]))
-            )
-            token = ('blackbody', float(blackbody_temp), x0, x1, float(blackbody_scale))
-            entries.append((('curve', 'blackbody'), token, ('curve', 'blackbody'), token))
+        if blackbody_entry is not None:
+            entries.append(blackbody_entry)
         return entries
 
     def sync(  # pylint: disable=too-many-arguments
@@ -391,6 +420,7 @@ class ReferenceOverlayLayer:
         melanopic: bool = False,
         blackbody: bool = False,
         blackbody_temp: float = DEFAULT_BLACKBODY_TEMP,
+        blackbody_style: tuple[str, str, float, float] | None = None,
         xlim: tuple[float, float] | None = None,
         observer_scale: float = 1.0,
         blackbody_scale: float = 1.0,
@@ -404,18 +434,21 @@ class ReferenceOverlayLayer:
                 ('scotopic', scotopic),
                 ('melanopic', melanopic),
             ),
-            blackbody=blackbody,
-            blackbody_temp=blackbody_temp,
-            xlim=xlim,
+            blackbody_entry=(
+                self._blackbody_sync_entry(
+                    blackbody_temp, blackbody_style, xlim, blackbody_scale
+                )
+                if blackbody
+                else None
+            ),
             observer_scale=observer_scale,
-            blackbody_scale=blackbody_scale,
         )
 
         result = self._pool.sync(
             entries,
             create_fn=self._create_artist,
             update_data_fn=self._update_data,
-            update_style_fn=_noop,
+            update_style_fn=self._update_style,
         )
         labels_changed = False
         if spectrum_bands:

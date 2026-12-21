@@ -13,6 +13,11 @@ from typing import Any
 
 from matplotlib.colors import is_color_like, to_hex
 
+from tobes_ui.artist_pool import (
+    DEFAULT_OVERLAY_PALETTE,
+    OVERLAY_PALETTE_CHOICES,
+    VALID_OVERLAY_PALETTES,
+)
 from tobes_ui.logger import LogLevel, LOGGER
 from tobes_ui.rainbow_source import DEFAULT_RAINBOW_MODE, VALID_RAINBOW_MODES
 from tobes_ui.types import GraphType
@@ -100,11 +105,32 @@ VALID_LINE_STYLES = frozenset(style for style, _label in LINE_STYLES)
 DEFAULT_LINE_COLOR = '#0000ff'
 DEFAULT_LINE_STYLE = '-'
 DEFAULT_LINE_ALPHA = 1.0
+DEFAULT_LINE_WIDTH = 1.0
+DEFAULT_REF_LINE_COLOR = '#111111'
+DEFAULT_REF_LINE_STYLE = '-'
+DEFAULT_REF_LINE_ALPHA = 1.0
+DEFAULT_REF_LINE_WIDTH = 1.0
 DEFAULT_LINE_SHADOW_COLOR = '#808080'
 DEFAULT_LINE_SHADOW_STYLE = '--'
 DEFAULT_LINE_SHADOW_ALPHA = 0.4
+DEFAULT_LINE_SHADOW_WIDTH = 1.0
+DEFAULT_BLACKBODY_COLOR = '#cc4400'
+DEFAULT_BLACKBODY_STYLE = '--'
+DEFAULT_BLACKBODY_ALPHA = 0.45
+DEFAULT_BLACKBODY_WIDTH = 1.25
+DEFAULT_OVERLAY_INACTIVE_STYLE = '-'
+DEFAULT_OVERLAY_INACTIVE_ALPHA = 0.5
+DEFAULT_OVERLAY_INACTIVE_WIDTH = 1.0
+DEFAULT_GUIDE_COLOR = '#808080'
+DEFAULT_GUIDE_STYLE = ':'
+DEFAULT_GUIDE_ALPHA = 0.6
+DEFAULT_GRID_ALPHA = 0.3
 MIN_LINE_ALPHA = 0.05
 MAX_LINE_ALPHA = 1.0
+MIN_LINE_WIDTH = 0.5
+MAX_LINE_WIDTH = 4.0
+MIN_GRID_ALPHA = 0.0
+MAX_GRID_ALPHA = 1.0
 _HEX_COLOR_RE = re.compile(r'^#[0-9a-fA-F]{6}$')
 
 TEMPLATE_PLACEHOLDERS = (
@@ -282,6 +308,148 @@ def _validate_float_range(name: str, value: Any, lo: float, hi: float) -> float:
     return fval
 
 
+def _validate_overlay_palette(value: Any) -> str:
+    if not isinstance(value, str) or value not in VALID_OVERLAY_PALETTES:
+        valid = tuple(key for key, _label in OVERLAY_PALETTE_CHOICES)
+        raise ValueError(f'Overlay palette must be one of {valid}, got {value!r}')
+    return value
+
+
+@dataclass(frozen=True)
+class LineStyleSpec:
+    """Reusable stroke style specification for Matplotlib Line2D artists."""
+
+    color: str
+    linestyle: str
+    alpha: float
+    linewidth: float
+
+
+def apply_line_style(artist, spec: LineStyleSpec, *, apply_color: bool = True) -> None:
+    """Apply ``spec`` attributes to a Matplotlib ``Line2D`` artist."""
+    if apply_color:
+        artist.set_color(spec.color)
+    artist.set_linestyle(spec.linestyle)
+    artist.set_alpha(spec.alpha)
+    artist.set_linewidth(spec.linewidth)
+
+
+DEFAULT_LINE_SPEC = LineStyleSpec(
+    DEFAULT_LINE_COLOR, DEFAULT_LINE_STYLE, DEFAULT_LINE_ALPHA, DEFAULT_LINE_WIDTH
+)
+DEFAULT_REF_LINE_SPEC = LineStyleSpec(
+    DEFAULT_REF_LINE_COLOR,
+    DEFAULT_REF_LINE_STYLE,
+    DEFAULT_REF_LINE_ALPHA,
+    DEFAULT_REF_LINE_WIDTH,
+)
+DEFAULT_SHADOW_SPEC = LineStyleSpec(
+    DEFAULT_LINE_SHADOW_COLOR,
+    DEFAULT_LINE_SHADOW_STYLE,
+    DEFAULT_LINE_SHADOW_ALPHA,
+    DEFAULT_LINE_SHADOW_WIDTH,
+)
+DEFAULT_INACTIVE_SPEC = LineStyleSpec(
+    DEFAULT_LINE_COLOR,
+    DEFAULT_OVERLAY_INACTIVE_STYLE,
+    DEFAULT_OVERLAY_INACTIVE_ALPHA,
+    DEFAULT_OVERLAY_INACTIVE_WIDTH,
+)
+
+
+def _coerce_appearance_fields(raw: Mapping[str, Any], defaults: 'AppSettings') -> dict[str, Any]:
+    """Parse and validate all line/overlay/guide/grid appearance fields from raw dict."""
+    def alpha(label: str, lo: float = MIN_LINE_ALPHA, hi: float = MAX_LINE_ALPHA):
+        return lambda v: _validate_float_range(label, v, lo, hi)
+
+    def width(label: str):
+        return lambda v: _validate_float_range(label, v, MIN_LINE_WIDTH, MAX_LINE_WIDTH)
+    return {
+        'line_color': _coerce_field(
+            raw, 'line_color', lambda v: normalize_color(v, 'Line color'), defaults.line_color
+        ),
+        'line_style': _coerce_field(
+            raw, 'line_style', lambda v: _validate_line_style('Line style', v),
+            defaults.line_style,
+        ),
+        'line_alpha': _coerce_field(raw, 'line_alpha', alpha('Line alpha'), defaults.line_alpha),
+        'line_width': _coerce_field(raw, 'line_width', width('Line width'), defaults.line_width),
+        'ref_line_color': _coerce_field(
+            raw, 'ref_line_color', lambda v: normalize_color(v, 'Reference color'),
+            defaults.ref_line_color,
+        ),
+        'ref_line_style': _coerce_field(
+            raw, 'ref_line_style', lambda v: _validate_line_style('Reference style', v),
+            defaults.ref_line_style,
+        ),
+        'ref_line_alpha': _coerce_field(
+            raw, 'ref_line_alpha', alpha('Reference alpha'), defaults.ref_line_alpha
+        ),
+        'ref_line_width': _coerce_field(
+            raw, 'ref_line_width', width('Reference width'), defaults.ref_line_width
+        ),
+        'line_shadow_color': _coerce_field(
+            raw, 'line_shadow_color', lambda v: normalize_color(v, 'Shadow color'),
+            defaults.line_shadow_color,
+        ),
+        'line_shadow_style': _coerce_field(
+            raw, 'line_shadow_style', lambda v: _validate_line_style('Shadow style', v),
+            defaults.line_shadow_style,
+        ),
+        'line_shadow_alpha': _coerce_field(
+            raw, 'line_shadow_alpha', alpha('Shadow alpha'), defaults.line_shadow_alpha
+        ),
+        'line_shadow_width': _coerce_field(
+            raw, 'line_shadow_width', width('Shadow width'), defaults.line_shadow_width
+        ),
+        'blackbody_color': _coerce_field(
+            raw, 'blackbody_color', lambda v: normalize_color(v, 'Blackbody color'),
+            defaults.blackbody_color,
+        ),
+        'blackbody_style': _coerce_field(
+            raw, 'blackbody_style', lambda v: _validate_line_style('Blackbody style', v),
+            defaults.blackbody_style,
+        ),
+        'blackbody_alpha': _coerce_field(
+            raw, 'blackbody_alpha', alpha('Blackbody alpha'), defaults.blackbody_alpha
+        ),
+        'blackbody_width': _coerce_field(
+            raw, 'blackbody_width', width('Blackbody width'), defaults.blackbody_width
+        ),
+        'overlay_palette': _coerce_field(
+            raw, 'overlay_palette', _validate_overlay_palette, defaults.overlay_palette
+        ),
+        'overlay_inactive_style': _coerce_field(
+            raw, 'overlay_inactive_style',
+            lambda v: _validate_line_style('Inactive style', v),
+            defaults.overlay_inactive_style,
+        ),
+        'overlay_inactive_alpha': _coerce_field(
+            raw, 'overlay_inactive_alpha', alpha('Inactive alpha'),
+            defaults.overlay_inactive_alpha,
+        ),
+        'overlay_inactive_width': _coerce_field(
+            raw, 'overlay_inactive_width', width('Inactive width'),
+            defaults.overlay_inactive_width,
+        ),
+        'guide_color': _coerce_field(
+            raw, 'guide_color', lambda v: normalize_color(v, 'Guide color'),
+            defaults.guide_color,
+        ),
+        'guide_style': _coerce_field(
+            raw, 'guide_style', lambda v: _validate_line_style('Guide style', v),
+            defaults.guide_style,
+        ),
+        'guide_alpha': _coerce_field(
+            raw, 'guide_alpha', alpha('Guide alpha'), defaults.guide_alpha
+        ),
+        'grid_alpha': _coerce_field(
+            raw, 'grid_alpha', alpha('Grid alpha', MIN_GRID_ALPHA, MAX_GRID_ALPHA),
+            defaults.grid_alpha,
+        ),
+    }
+
+
 @dataclass(frozen=True)
 class AppSettings:  # pylint: disable=too-many-instance-attributes
     """Validated application-level configuration settings."""
@@ -307,9 +475,107 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
     line_color: str = DEFAULT_LINE_COLOR
     line_style: str = DEFAULT_LINE_STYLE
     line_alpha: float = DEFAULT_LINE_ALPHA
+    line_width: float = DEFAULT_LINE_WIDTH
+    ref_line_color: str = DEFAULT_REF_LINE_COLOR
+    ref_line_style: str = DEFAULT_REF_LINE_STYLE
+    ref_line_alpha: float = DEFAULT_REF_LINE_ALPHA
+    ref_line_width: float = DEFAULT_REF_LINE_WIDTH
     line_shadow_color: str = DEFAULT_LINE_SHADOW_COLOR
     line_shadow_style: str = DEFAULT_LINE_SHADOW_STYLE
     line_shadow_alpha: float = DEFAULT_LINE_SHADOW_ALPHA
+    line_shadow_width: float = DEFAULT_LINE_SHADOW_WIDTH
+    blackbody_color: str = DEFAULT_BLACKBODY_COLOR
+    blackbody_style: str = DEFAULT_BLACKBODY_STYLE
+    blackbody_alpha: float = DEFAULT_BLACKBODY_ALPHA
+    blackbody_width: float = DEFAULT_BLACKBODY_WIDTH
+    overlay_palette: str = DEFAULT_OVERLAY_PALETTE
+    overlay_inactive_style: str = DEFAULT_OVERLAY_INACTIVE_STYLE
+    overlay_inactive_alpha: float = DEFAULT_OVERLAY_INACTIVE_ALPHA
+    overlay_inactive_width: float = DEFAULT_OVERLAY_INACTIVE_WIDTH
+    guide_color: str = DEFAULT_GUIDE_COLOR
+    guide_style: str = DEFAULT_GUIDE_STYLE
+    guide_alpha: float = DEFAULT_GUIDE_ALPHA
+    grid_alpha: float = DEFAULT_GRID_ALPHA
+
+    @property
+    def line_spec(self) -> LineStyleSpec:
+        """Primary line style specification."""
+        return LineStyleSpec(self.line_color, self.line_style, self.line_alpha, self.line_width)
+
+    @property
+    def ref_line_spec(self) -> LineStyleSpec:
+        """Reference line style specification."""
+        return LineStyleSpec(
+            self.ref_line_color, self.ref_line_style, self.ref_line_alpha, self.ref_line_width
+        )
+
+    @property
+    def shadow_spec(self) -> LineStyleSpec:
+        """Line graph shadow style specification."""
+        return LineStyleSpec(
+            self.line_shadow_color,
+            self.line_shadow_style,
+            self.line_shadow_alpha,
+            self.line_shadow_width,
+        )
+
+    @property
+    def blackbody_spec(self) -> LineStyleSpec:
+        """Blackbody reference curve style specification."""
+        return LineStyleSpec(
+            self.blackbody_color,
+            self.blackbody_style,
+            self.blackbody_alpha,
+            self.blackbody_width,
+        )
+
+    @property
+    def overlay_inactive_spec(self) -> LineStyleSpec:
+        """Inactive Overlay curve style specification (color comes from palette)."""
+        return LineStyleSpec(
+            self.line_shadow_color,
+            self.overlay_inactive_style,
+            self.overlay_inactive_alpha,
+            self.overlay_inactive_width,
+        )
+
+    def _validate_appearance(self) -> None:
+        for label, color in (
+            ('Line color', self.line_color),
+            ('Reference color', self.ref_line_color),
+            ('Shadow color', self.line_shadow_color),
+            ('Blackbody color', self.blackbody_color),
+            ('Guide color', self.guide_color),
+        ):
+            _validate_hex_color(label, color)
+        for label, style in (
+            ('Line style', self.line_style),
+            ('Reference style', self.ref_line_style),
+            ('Shadow style', self.line_shadow_style),
+            ('Blackbody style', self.blackbody_style),
+            ('Inactive style', self.overlay_inactive_style),
+            ('Guide style', self.guide_style),
+        ):
+            _validate_line_style(label, style)
+        for label, val in (
+            ('Line alpha', self.line_alpha),
+            ('Reference alpha', self.ref_line_alpha),
+            ('Shadow alpha', self.line_shadow_alpha),
+            ('Blackbody alpha', self.blackbody_alpha),
+            ('Inactive alpha', self.overlay_inactive_alpha),
+            ('Guide alpha', self.guide_alpha),
+        ):
+            _validate_float_range(label, val, MIN_LINE_ALPHA, MAX_LINE_ALPHA)
+        for label, val in (
+            ('Line width', self.line_width),
+            ('Reference width', self.ref_line_width),
+            ('Shadow width', self.line_shadow_width),
+            ('Blackbody width', self.blackbody_width),
+            ('Inactive width', self.overlay_inactive_width),
+        ):
+            _validate_float_range(label, val, MIN_LINE_WIDTH, MAX_LINE_WIDTH)
+        _validate_overlay_palette(self.overlay_palette)
+        _validate_float_range('Grid alpha', self.grid_alpha, MIN_GRID_ALPHA, MAX_GRID_ALPHA)
 
     def __post_init__(self) -> None:
         _validate_int_range(
@@ -338,14 +604,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
         _validate_window_geometry_mode(self.window_geometry_mode)
         _validate_bool('Remember UI state', self.remember_ui_state)
         _validate_initial_graph_type(self.initial_graph_type)
-        _validate_hex_color('Line color', self.line_color)
-        _validate_line_style('Line style', self.line_style)
-        _validate_float_range('Line alpha', self.line_alpha, MIN_LINE_ALPHA, MAX_LINE_ALPHA)
-        _validate_hex_color('Shadow color', self.line_shadow_color)
-        _validate_line_style('Shadow style', self.line_shadow_style)
-        _validate_float_range(
-            'Shadow alpha', self.line_shadow_alpha, MIN_LINE_ALPHA, MAX_LINE_ALPHA
-        )
+        self._validate_appearance()
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize settings into a versioned JSON-compatible dictionary."""
@@ -372,9 +631,27 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             'line_color': self.line_color,
             'line_style': self.line_style,
             'line_alpha': self.line_alpha,
+            'line_width': self.line_width,
+            'ref_line_color': self.ref_line_color,
+            'ref_line_style': self.ref_line_style,
+            'ref_line_alpha': self.ref_line_alpha,
+            'ref_line_width': self.ref_line_width,
             'line_shadow_color': self.line_shadow_color,
             'line_shadow_style': self.line_shadow_style,
             'line_shadow_alpha': self.line_shadow_alpha,
+            'line_shadow_width': self.line_shadow_width,
+            'blackbody_color': self.blackbody_color,
+            'blackbody_style': self.blackbody_style,
+            'blackbody_alpha': self.blackbody_alpha,
+            'blackbody_width': self.blackbody_width,
+            'overlay_palette': self.overlay_palette,
+            'overlay_inactive_style': self.overlay_inactive_style,
+            'overlay_inactive_alpha': self.overlay_inactive_alpha,
+            'overlay_inactive_width': self.overlay_inactive_width,
+            'guide_color': self.guide_color,
+            'guide_style': self.guide_style,
+            'guide_alpha': self.guide_alpha,
+            'grid_alpha': self.grid_alpha,
         }
 
     @classmethod
@@ -480,46 +757,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
                 _coerce_initial_graph_type,
                 defaults.initial_graph_type,
             ),
-            line_color=_coerce_field(
-                raw,
-                'line_color',
-                lambda v: normalize_color(v, 'Line color'),
-                defaults.line_color,
-            ),
-            line_style=_coerce_field(
-                raw,
-                'line_style',
-                lambda v: _validate_line_style('Line style', v),
-                defaults.line_style,
-            ),
-            line_alpha=_coerce_field(
-                raw,
-                'line_alpha',
-                lambda v: _validate_float_range(
-                    'Line alpha', v, MIN_LINE_ALPHA, MAX_LINE_ALPHA
-                ),
-                defaults.line_alpha,
-            ),
-            line_shadow_color=_coerce_field(
-                raw,
-                'line_shadow_color',
-                lambda v: normalize_color(v, 'Shadow color'),
-                defaults.line_shadow_color,
-            ),
-            line_shadow_style=_coerce_field(
-                raw,
-                'line_shadow_style',
-                lambda v: _validate_line_style('Shadow style', v),
-                defaults.line_shadow_style,
-            ),
-            line_shadow_alpha=_coerce_field(
-                raw,
-                'line_shadow_alpha',
-                lambda v: _validate_float_range(
-                    'Shadow alpha', v, MIN_LINE_ALPHA, MAX_LINE_ALPHA
-                ),
-                defaults.line_shadow_alpha,
-            ),
+            **_coerce_appearance_fields(raw, defaults),
         )
 
 

@@ -6,6 +6,13 @@ import copy
 from dataclasses import dataclass
 import math
 
+from .app_settings import (
+    DEFAULT_BLACKBODY_ALPHA,
+    DEFAULT_BLACKBODY_COLOR,
+    DEFAULT_BLACKBODY_STYLE,
+    DEFAULT_BLACKBODY_WIDTH,
+    DEFAULT_GRID_ALPHA,
+)
 from .controls.axis_control import AxisControl
 from .controls.overlays import OverlaysControl
 from .graph_cursor import (
@@ -135,6 +142,14 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
             self._clear()
         else:
             self._update(spectrum, items)
+
+    def _reupdate_from_last_data(self):
+        """Refresh artists from cached _last_data."""
+        spectrum, additional_items = self._last_data
+        if spectrum is None:
+            self._clear()
+        else:
+            self._update(spectrum, additional_items)
 
     @abstractmethod
     def _clear(self):
@@ -272,14 +287,60 @@ class XYGraph(Graph, ABC):
             current_item=current_item, reference=reference, app_settings=app_settings)
         self._xlim = self.DEFAULT_XLIM
         self._ylim = self.DEFAULT_YLIM
+        self._grid_alpha = (
+            float(app_settings.grid_alpha)
+            if app_settings is not None
+            else DEFAULT_GRID_ALPHA
+        )
+        self._blackbody_style = (
+            (
+                app_settings.blackbody_color,
+                app_settings.blackbody_style,
+                app_settings.blackbody_alpha,
+                app_settings.blackbody_width,
+            )
+            if app_settings is not None
+            else (
+                DEFAULT_BLACKBODY_COLOR,
+                DEFAULT_BLACKBODY_STYLE,
+                DEFAULT_BLACKBODY_ALPHA,
+                DEFAULT_BLACKBODY_WIDTH,
+            )
+        )
         self._axis.set_xlabel('Wavelength $\\lambda$ (nm)')
         self._axis.set_ylabel(self.DEFAULT_YLABEL)
         self._axis.set_title(self.DEFAULT_TITLE)
-        self._axis.grid(True, alpha=0.3)
+        self._apply_grid_alpha()
         self._axis.set_aspect('auto')
         self._cursor = GraphCursor(self._axis, canvas=self._canvas)
         self._overlay_layer = ReferenceOverlayLayer(self._axis)
         self._sync_reference_overlays()
+
+    def _apply_grid_alpha(self) -> None:
+        if self._grid_alpha <= 0.0:
+            self._axis.grid(False)
+        else:
+            self._axis.grid(True, alpha=self._grid_alpha)
+
+    def apply_app_settings(self, settings) -> bool:
+        """Apply grid opacity and blackbody curve styling; return True if redraw is needed."""
+        new_grid_alpha = float(settings.grid_alpha)
+        new_bb_style = (
+            settings.blackbody_color,
+            settings.blackbody_style,
+            settings.blackbody_alpha,
+            settings.blackbody_width,
+        )
+        changed = False
+        if new_grid_alpha != self._grid_alpha:
+            self._grid_alpha = new_grid_alpha
+            self._apply_grid_alpha()
+            changed = True
+        if new_bb_style != self._blackbody_style:
+            self._blackbody_style = new_bb_style
+            if self._sync_reference_overlays():
+                changed = True
+        return changed
 
     @property
     def _use_raw(self) -> bool:
@@ -344,14 +405,6 @@ class XYGraph(Graph, ABC):
         self._axis.set_title(self.DEFAULT_TITLE)
         self._compute_axis_limits()
         self._apply_limits()
-
-    def _reupdate_from_last_data(self):
-        """Refresh artists from cached _last_data."""
-        spectrum, additional_items = self._last_data
-        if spectrum is None:
-            self._clear()
-        else:
-            self._update(spectrum, additional_items)
 
     def _compute_axis_limits(self):
         """Compute intended X and Y axis limits from options and cached data."""
@@ -505,6 +558,7 @@ class XYGraph(Graph, ABC):
             melanopic=bool(opts.get('melanopic')),
             blackbody=bool(opts.get('blackbody')),
             blackbody_temp=blackbody_temp,
+            blackbody_style=self._blackbody_style,
             xlim=self._xlim,
             observer_scale=self._overlay_observer_scale(),
             blackbody_scale=self._overlay_blackbody_scale(blackbody_temp),

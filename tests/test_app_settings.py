@@ -305,6 +305,77 @@ def test_app_settings_line_graph_options_validation_and_normalization():
             AppSettings(line_shadow_alpha=bad_alpha)  # type: ignore[arg-type]
 
 
+def test_app_settings_extended_appearance_options():
+    from tobes_ui import app_settings as app_cfg  # pylint: disable=import-outside-toplevel
+    from tobes_ui.artist_pool import DEFAULT_OVERLAY_PALETTE  # pylint: disable=import-outside-toplevel
+
+    defaults = AppSettings()
+    assert defaults.line_width == pytest.approx(app_cfg.DEFAULT_LINE_WIDTH)
+    assert defaults.ref_line_color == app_cfg.DEFAULT_REF_LINE_COLOR == '#111111'
+    assert defaults.ref_line_style == app_cfg.DEFAULT_REF_LINE_STYLE == '-'
+    assert defaults.ref_line_alpha == pytest.approx(app_cfg.DEFAULT_REF_LINE_ALPHA)
+    assert defaults.ref_line_width == pytest.approx(app_cfg.DEFAULT_REF_LINE_WIDTH)
+    assert defaults.line_shadow_width == pytest.approx(app_cfg.DEFAULT_LINE_SHADOW_WIDTH)
+    assert defaults.blackbody_color == app_cfg.DEFAULT_BLACKBODY_COLOR == '#cc4400'
+    assert defaults.blackbody_style == app_cfg.DEFAULT_BLACKBODY_STYLE == '--'
+    assert defaults.blackbody_alpha == pytest.approx(app_cfg.DEFAULT_BLACKBODY_ALPHA)
+    assert defaults.blackbody_width == pytest.approx(app_cfg.DEFAULT_BLACKBODY_WIDTH)
+    assert defaults.overlay_palette == DEFAULT_OVERLAY_PALETTE == 'tab10'
+    assert defaults.overlay_inactive_style == app_cfg.DEFAULT_OVERLAY_INACTIVE_STYLE == '-'
+    assert defaults.overlay_inactive_alpha == pytest.approx(app_cfg.DEFAULT_OVERLAY_INACTIVE_ALPHA)
+    assert defaults.overlay_inactive_width == pytest.approx(app_cfg.DEFAULT_OVERLAY_INACTIVE_WIDTH)
+    assert defaults.guide_color == app_cfg.DEFAULT_GUIDE_COLOR == '#808080'
+    assert defaults.guide_style == app_cfg.DEFAULT_GUIDE_STYLE == ':'
+    assert defaults.guide_alpha == pytest.approx(app_cfg.DEFAULT_GUIDE_ALPHA)
+    assert defaults.grid_alpha == pytest.approx(app_cfg.DEFAULT_GRID_ALPHA)
+
+    custom = AppSettings(
+        line_width=2.0,
+        ref_line_color='#222222',
+        ref_line_style='--',
+        ref_line_alpha=0.9,
+        ref_line_width=1.75,
+        line_shadow_width=0.75,
+        blackbody_color='#aa3300',
+        blackbody_style=':',
+        blackbody_alpha=0.6,
+        blackbody_width=1.5,
+        overlay_palette='okabe_ito',
+        overlay_inactive_style='-.',
+        overlay_inactive_alpha=0.35,
+        overlay_inactive_width=0.8,
+        guide_color='#444444',
+        guide_style='--',
+        guide_alpha=0.4,
+        grid_alpha=0.0,
+    )
+    assert AppSettings.from_dict(custom.to_dict()) == custom
+    assert custom.line_spec.linewidth == pytest.approx(2.0)
+    assert custom.ref_line_spec.color == '#222222'
+    assert custom.shadow_spec.linewidth == pytest.approx(0.75)
+    assert custom.blackbody_spec.linestyle == ':'
+    assert custom.overlay_inactive_spec.alpha == pytest.approx(0.35)
+
+    for bad_w in (app_cfg.MIN_LINE_WIDTH - 0.1, app_cfg.MAX_LINE_WIDTH + 0.1, True, '1.0'):
+        with pytest.raises(ValueError, match='Line width'):
+            AppSettings(line_width=bad_w)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match='Overlay palette'):
+        AppSettings(overlay_palette='rainbow_unicorn')
+    with pytest.raises(ValueError, match='Grid alpha'):
+        AppSettings(grid_alpha=app_cfg.MAX_GRID_ALPHA + 0.1)
+
+    parsed = AppSettings.from_dict({
+        'overlay_palette': 'bogus',
+        'grid_alpha': -0.1,
+        'ref_line_color': 'Navy',
+        'blackbody_width': 99.0,
+    })
+    assert parsed.overlay_palette == DEFAULT_OVERLAY_PALETTE
+    assert parsed.grid_alpha == pytest.approx(app_cfg.DEFAULT_GRID_ALPHA)
+    assert parsed.ref_line_color == '#000080'
+    assert parsed.blackbody_width == pytest.approx(app_cfg.DEFAULT_BLACKBODY_WIDTH)
+
+
 def test_app_settings_store_round_trip_corrupt_recovery_and_paths(tmp_path, monkeypatch):
     cfg_path = tmp_path / 'nested' / 'dir' / 'settings.json'
     store = AppSettingsStore(cfg_path)

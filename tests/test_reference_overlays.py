@@ -599,3 +599,34 @@ def test_blackbody_normalized_at_and_overlay_match_anchor():
             )
 
         graph.destroy()
+
+
+def test_blackbody_style_live_update_reuses_artist():
+    from tobes_ui.app_settings import AppSettings  # pylint: disable=import-outside-toplevel
+
+    canvas = make_canvas()
+    spec = make_spectrum({380: 10.0, 550: 200.0, 780: 50.0}, name='bb-style')
+    graph = GraphLine(
+        canvas,
+        spectrum=spec,
+        options={'overlays': {'blackbody': True, 'blackbody_temp': 5000}},
+    )
+    bb_artist = graph._overlay_layer.get(('curve', 'blackbody')).artist
+    set_data_calls = []
+    orig_set_data = bb_artist.set_data
+    bb_artist.set_data = lambda x, y: (set_data_calls.append(True), orig_set_data(x, y))[1]
+
+    updated = AppSettings(
+        blackbody_color='#0077cc',
+        blackbody_style=':',
+        blackbody_alpha=0.8,
+        blackbody_width=2.25,
+    )
+    assert graph.apply_app_settings(updated) is True
+    assert graph._overlay_layer.get(('curve', 'blackbody')).artist is bb_artist
+    assert not set_data_calls
+    assert bb_artist.get_color() == '#0077cc'
+    assert bb_artist.get_linestyle() == ':'
+    assert bb_artist.get_alpha() == pytest.approx(0.8)
+    assert bb_artist.get_linewidth() == pytest.approx(2.25)
+    graph.destroy()

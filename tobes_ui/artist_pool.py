@@ -20,6 +20,64 @@ _FALLBACK_TAB10: tuple[str, ...] = (
     '#17becf',
 )
 
+_OKABE_ITO: tuple[str, ...] = (
+    '#0072b2',
+    '#e69f00',
+    '#009e73',
+    '#d55e00',
+    '#cc79a7',
+    '#56b4e9',
+    '#f0e442',
+    '#000000',
+)
+
+_DARK2: tuple[str, ...] = (
+    '#1b9e77',
+    '#d95f02',
+    '#7570b3',
+    '#e7298a',
+    '#66a61e',
+    '#e6ab02',
+    '#a6761d',
+    '#666666',
+)
+
+_TAB20: tuple[str, ...] = (
+    '#1f77b4', '#aec7e8',
+    '#ff7f0e', '#ffbb78',
+    '#2ca02c', '#98df8a',
+    '#d62728', '#ff9896',
+    '#9467bd', '#c5b0d5',
+    '#8c564b', '#c49c94',
+    '#e377c2', '#f7b6d2',
+    '#7f7f7f', '#c7c7c7',
+    '#bcbd22', '#dbdb8d',
+    '#17becf', '#9edae5',
+)
+
+OVERLAY_PALETTES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ('tab10', 'Matplotlib (tab10)', _FALLBACK_TAB10),
+    ('okabe_ito', 'Colorblind-safe (Okabe-Ito)', _OKABE_ITO),
+    ('dark2', 'High contrast (Dark2)', _DARK2),
+    ('tab20', 'Extended (tab20)', _TAB20),
+)
+OVERLAY_PALETTE_CHOICES: tuple[tuple[str, str], ...] = tuple(
+    (key, label) for key, label, _colors in OVERLAY_PALETTES
+)
+DEFAULT_OVERLAY_PALETTE = 'tab10'
+VALID_OVERLAY_PALETTES = frozenset(key for key, _label, _colors in OVERLAY_PALETTES)
+_PALETTE_MAP = {key: colors for key, _label, colors in OVERLAY_PALETTES}
+
+
+def overlay_palette_colors(name: str) -> tuple[str, ...]:
+    """Return hex color tuple for the named overlay palette."""
+    if name not in _PALETTE_MAP:
+        raise ValueError(
+            f'Overlay palette must be one of {tuple(k for k, _l in OVERLAY_PALETTE_CHOICES)}, '
+            f'got {name!r}'
+        )
+    return _PALETTE_MAP[name]
+
 
 def _normalize_color(color: Any) -> str:
     return color if isinstance(color, str) else mcolors.to_hex(color)
@@ -71,6 +129,12 @@ class ColorAllocator:
     def palette(self) -> tuple[str, ...]:
         """Configured color palette tuple."""
         return self._palette
+
+    def set_palette(self, palette: Sequence[Any]) -> None:
+        """Replace the active color palette and reset all usage counts."""
+        resolved = tuple(_normalize_color(c) for c in palette) or _FALLBACK_TAB10
+        self._palette = resolved
+        self._counts = [0] * len(self._palette)
 
     def acquire(self) -> tuple[int, str]:
         """Acquire the lowest-index palette slot with minimum active count."""

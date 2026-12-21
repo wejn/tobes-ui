@@ -687,9 +687,15 @@ def test_graph_line_app_settings_styling_and_live_update():
         line_color='#112233',
         line_style='-.',
         line_alpha=0.8,
+        line_width=1.75,
+        ref_line_color='#550055',
+        ref_line_style='--',
+        ref_line_alpha=0.9,
+        ref_line_width=1.5,
         line_shadow_color='#446688',
         line_shadow_style=':',
         line_shadow_alpha=0.5,
+        line_shadow_width=0.75,
     )
     graph = GraphLine(
         canvas,
@@ -713,15 +719,18 @@ def test_graph_line_app_settings_styling_and_live_update():
     assert graph._line.get_color() == '#112233'
     assert graph._line.get_linestyle() == '-.'
     assert graph._line.get_alpha() == pytest.approx(0.8)
+    assert graph._line.get_linewidth() == pytest.approx(1.75)
 
     line2 = graph._shadow_pool.get(c2.uid).artist
     line3 = graph._shadow_pool.get(c3.uid).artist
     assert line2.get_color() == '#446688'
     assert line2.get_linestyle() == ':'
     assert line2.get_alpha() == pytest.approx(0.5)
-    assert line3.get_color() != '#446688'
-    assert line3.get_linestyle() == ':'
-    assert line3.get_alpha() == pytest.approx(0.65)
+    assert line2.get_linewidth() == pytest.approx(0.75)
+    assert line3.get_color() == '#550055'
+    assert line3.get_linestyle() == '--'
+    assert line3.get_alpha() == pytest.approx(0.9)
+    assert line3.get_linewidth() == pytest.approx(1.5)
 
     # Identical settings are a no-op
     assert graph.apply_app_settings(initial) is False
@@ -736,22 +745,127 @@ def test_graph_line_app_settings_styling_and_live_update():
         line_color='#cc3300',
         line_style='--',
         line_alpha=0.9,
+        line_width=2.0,
+        ref_line_color=GraphLine.SHADOW_REF_COLOR,
+        ref_line_style='-',
+        ref_line_alpha=GraphLine.SHADOW_REF_ALPHA,
+        ref_line_width=1.0,
         line_shadow_color='#808080',
         line_shadow_style='-',
         line_shadow_alpha=0.4,
+        line_shadow_width=1.0,
     )
     assert graph.apply_app_settings(updated) is True
     assert not set_data_calls
     assert graph._line.get_color() == '#cc3300'
     assert graph._line.get_linestyle() == '--'
     assert graph._line.get_alpha() == pytest.approx(0.9)
+    assert graph._line.get_linewidth() == pytest.approx(2.0)
     assert line2.get_color() == GraphLine.SHADOW_COLOR
     assert line2.get_linestyle() == '-'
     assert line2.get_alpha() == pytest.approx(0.4)
     assert line3.get_color() == GraphLine.SHADOW_REF_COLOR
     assert line3.get_linestyle() == '-'
-    assert line3.get_alpha() == pytest.approx(0.55)
+    assert line3.get_alpha() == pytest.approx(GraphLine.SHADOW_REF_ALPHA)
     graph.destroy()
+
+
+def test_overlay_apply_app_settings_live():
+    from tobes_ui.app_settings import AppSettings  # pylint: disable=import-outside-toplevel
+    from tobes_ui.artist_pool import overlay_palette_colors  # pylint: disable=import-outside-toplevel
+
+    c1 = CapturedSpectrum(
+        spectrum=make_spectrum({400: 10.0, 550: 100.0, 700: 40.0}, name='c1'),
+        visible=True,
+    )
+    c2 = CapturedSpectrum(
+        spectrum=make_spectrum({400: 20.0, 550: 200.0, 700: 60.0}, name='c2'),
+        visible=True,
+    )
+    c3 = CapturedSpectrum(
+        spectrum=make_spectrum({400: 30.0, 550: 150.0, 700: 50.0}, name='c3'),
+        visible=True,
+    )
+
+    ovl = GraphOverlay(make_canvas())
+    ovl.update(c1.spectrum, [c2, c3], current_item=c1, reference=c3)
+    lines = tuple(ovl._line_pool.get(item.uid).artist for item in (c1, c2, c3))
+    set_data_calls = []
+    for artist in lines:
+        orig = artist.set_data
+        artist.set_data = lambda x, y, _o=orig: (set_data_calls.append(True), _o(x, y))[1]
+
+    custom = AppSettings(
+        line_style='-.',
+        line_alpha=0.85,
+        line_width=2.0,
+        ref_line_color='#008800',
+        ref_line_style='--',
+        ref_line_alpha=0.95,
+        ref_line_width=1.5,
+        overlay_palette='okabe_ito',
+        overlay_inactive_style=':',
+        overlay_inactive_alpha=0.35,
+        overlay_inactive_width=0.75,
+        guide_color='#333333',
+        guide_style='--',
+        guide_alpha=0.8,
+        grid_alpha=0.0,
+    )
+    assert ovl.apply_app_settings(custom) is True
+    assert not set_data_calls
+    okabe = overlay_palette_colors('okabe_ito')
+    assert lines[0].get_color() == okabe[0]
+    assert lines[0].get_linestyle() == '-.'
+    assert lines[0].get_linewidth() == pytest.approx(2.0)
+    assert lines[1].get_color() == okabe[1]
+    assert lines[1].get_linestyle() == ':'
+    assert lines[1].get_alpha() == pytest.approx(0.35)
+    assert lines[2].get_color() == '#008800'
+    assert lines[2].get_linestyle() == '--'
+    assert lines[2].get_linewidth() == pytest.approx(1.5)
+    assert ovl._ratio_guide.get_color() == '#333333'
+    assert ovl._ratio_guide.get_linestyle() == '--'
+    assert ovl._ratio_guide.get_alpha() == pytest.approx(0.8)
+    assert ovl.apply_app_settings(custom) is False
+    ovl.destroy()
+
+
+def test_spectrum_and_locus_apply_app_settings_live():
+    from tobes_ui.app_settings import AppSettings  # pylint: disable=import-outside-toplevel
+
+    c1 = CapturedSpectrum(
+        spectrum=make_spectrum(
+            {wl: 10.0 + (wl - 400) * 0.2 for wl in range(400, 701, 20)},
+            name='c1',
+        ),
+        visible=True,
+    )
+    c3 = CapturedSpectrum(
+        spectrum=make_spectrum(
+            {wl: 30.0 + (wl - 400) * 0.1 for wl in range(400, 701, 20)},
+            name='c3',
+        ),
+        visible=True,
+    )
+    custom = AppSettings(line_width=2.0, ref_line_color='#008800')
+
+    spec_graph = GraphSpectrum(make_canvas(), spectrum=c1.spectrum, app_settings=custom)
+    assert spec_graph._line.get_linewidth() == pytest.approx(2.0)
+    assert spec_graph.apply_app_settings(AppSettings(line_width=1.25)) is True
+    assert spec_graph._line.get_linewidth() == pytest.approx(1.25)
+    spec_graph.destroy()
+
+    locus = GraphCIE1931(
+        make_canvas(),
+        options={'display': {'show_shadows': True}},
+        app_settings=custom,
+    )
+    locus.update(c1.spectrum, [c3], current_item=c1, reference=c3)
+    assert locus._ref_edge_color == '#008800'
+    assert locus.apply_app_settings(AppSettings(ref_line_color='#aa0000')) is True
+    assert locus._ref_edge_color == '#aa0000'
+    locus.destroy()
 
 
 def test_graph_overlay_ylabel_same_and_mixed_units():

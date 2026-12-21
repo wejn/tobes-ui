@@ -17,18 +17,24 @@ from colour.plotting.tm3018.components import plot_colour_vector_graphic
 from colour.quality import colour_fidelity_index_ANSIIESTM3018
 from colour.temperature import uv_to_CCT
 from colour.utilities import ColourRuntimeWarning
-from matplotlib.colors import to_hex, to_rgb
 from matplotlib.path import Path
 from matplotlib.patches import PathPatch
 import numpy as np
 
 from .app_settings import (
-    DEFAULT_LINE_ALPHA,
-    DEFAULT_LINE_COLOR,
     DEFAULT_LINE_SHADOW_ALPHA,
     DEFAULT_LINE_SHADOW_COLOR,
     DEFAULT_LINE_SHADOW_STYLE,
-    DEFAULT_LINE_STYLE,
+    DEFAULT_LINE_SHADOW_WIDTH,
+    DEFAULT_LINE_SPEC,
+    DEFAULT_LINE_WIDTH,
+    DEFAULT_REF_LINE_ALPHA,
+    DEFAULT_REF_LINE_COLOR,
+    DEFAULT_REF_LINE_SPEC,
+    DEFAULT_REF_LINE_STYLE,
+    DEFAULT_SHADOW_SPEC,
+    LineStyleSpec,
+    apply_line_style,
 )
 from .artist_pool import ArtistPool
 from .ces import (
@@ -89,23 +95,16 @@ __all__ = [
 ]
 
 
-def _darken_hex_color(color: str, factor: float = 0.55) -> str:
-    """Return a darker ``#rrggbb`` shade of ``color`` scaled by ``factor``."""
-    return to_hex(
-        tuple(max(0.0, min(1.0, c * factor)) for c in to_rgb(color)),
-        keep_alpha=False,
-    )
-
-
-class GraphLine(XYGraph):  # pylint: disable=too-many-instance-attributes
+class GraphLine(XYGraph):
     """Line graph, the most basic of them all."""
 
     SHADOW_COLOR = DEFAULT_LINE_SHADOW_COLOR
     SHADOW_ALPHA = DEFAULT_LINE_SHADOW_ALPHA
-    SHADOW_REF_COLOR = '#444444'
-    SHADOW_REF_ALPHA = 0.55
+    SHADOW_REF_COLOR = DEFAULT_REF_LINE_COLOR
+    SHADOW_REF_ALPHA = DEFAULT_REF_LINE_ALPHA
+    SHADOW_REF_LINESTYLE = DEFAULT_REF_LINE_STYLE
     SHADOW_LINESTYLE = DEFAULT_LINE_SHADOW_STYLE
-    SHADOW_LINEWIDTH = 1.0
+    SHADOW_LINEWIDTH = DEFAULT_LINE_SHADOW_WIDTH
 
     SUPPORTS_LOG_Y = True
 
@@ -122,40 +121,16 @@ class GraphLine(XYGraph):  # pylint: disable=too-many-instance-attributes
             canvas, spectrum, additional_items, options=options,
             current_item=current_item, reference=reference, app_settings=app_settings)
 
-        self._line_color = (
-            app_settings.line_color if app_settings is not None else DEFAULT_LINE_COLOR
+        self._line_spec = app_settings.line_spec if app_settings is not None else DEFAULT_LINE_SPEC
+        self._ref_spec = (
+            app_settings.ref_line_spec if app_settings is not None else DEFAULT_REF_LINE_SPEC
         )
-        self._line_style = (
-            app_settings.line_style if app_settings is not None else DEFAULT_LINE_STYLE
-        )
-        self._line_alpha = (
-            app_settings.line_alpha if app_settings is not None else DEFAULT_LINE_ALPHA
-        )
-        self._shadow_color = (
-            app_settings.line_shadow_color
-            if app_settings is not None
-            else DEFAULT_LINE_SHADOW_COLOR
-        )
-        self._shadow_style = (
-            app_settings.line_shadow_style
-            if app_settings is not None
-            else DEFAULT_LINE_SHADOW_STYLE
-        )
-        self._shadow_alpha = (
-            app_settings.line_shadow_alpha
-            if app_settings is not None
-            else DEFAULT_LINE_SHADOW_ALPHA
+        self._shadow_spec = (
+            app_settings.shadow_spec if app_settings is not None else DEFAULT_SHADOW_SPEC
         )
 
-        self._line, = self._axis.plot(
-            [],
-            [],
-            color=self._line_color,
-            linestyle=self._line_style,
-            alpha=self._line_alpha,
-            linewidth=1,
-            zorder=5,
-        )
+        self._line, = self._axis.plot([], [], zorder=5)
+        apply_line_style(self._line, self._line_spec)
         self._shadow_pool = ArtistPool()
 
         self.update(spectrum, additional_items, current_item=current_item, reference=reference)
@@ -164,29 +139,14 @@ class GraphLine(XYGraph):  # pylint: disable=too-many-instance-attributes
     def _show_shadows(self) -> bool:
         return bool(self._options.get('display', {}).get('show_shadows', False))
 
-    def _shadow_style_for(self, is_ref: bool) -> tuple[str, str, float, int]:
-        if is_ref:
-            ref_color = (
-                self.SHADOW_REF_COLOR
-                if self._shadow_color.lower() == self.SHADOW_COLOR.lower()
-                else _darken_hex_color(self._shadow_color)
-            )
-            ref_alpha = min(1.0, round(self._shadow_alpha + 0.15, 4))
-            return (ref_color, self._shadow_style, ref_alpha, 3)
-        return (self._shadow_color, self._shadow_style, self._shadow_alpha, 2)
+    def _shadow_spec_for(self, is_ref: bool) -> tuple[LineStyleSpec, int]:
+        return (self._ref_spec, 3) if is_ref else (self._shadow_spec, 2)
 
     def _create_shadow(self, _key, payload):
         spec, _use_raw, is_ref = payload
-        color, linestyle, alpha, zorder = self._shadow_style_for(is_ref)
-        line, = self._axis.plot(
-            [],
-            [],
-            color=color,
-            linestyle=linestyle,
-            linewidth=self.SHADOW_LINEWIDTH,
-            alpha=alpha,
-            zorder=zorder,
-        )
+        style_spec, zorder = self._shadow_spec_for(is_ref)
+        line, = self._axis.plot([], [], zorder=zorder)
+        apply_line_style(line, style_spec)
         return line, {'spec': spec}
 
     @staticmethod
@@ -201,10 +161,8 @@ class GraphLine(XYGraph):  # pylint: disable=too-many-instance-attributes
 
     def _update_shadow_style(self, entry, payload):
         _spec, _use_raw, is_ref = payload
-        color, linestyle, alpha, zorder = self._shadow_style_for(is_ref)
-        entry.artist.set_color(color)
-        entry.artist.set_linestyle(linestyle)
-        entry.artist.set_alpha(alpha)
+        style_spec, zorder = self._shadow_spec_for(is_ref)
+        apply_line_style(entry.artist, style_spec)
         entry.artist.set_zorder(zorder)
 
     def _sync_shadows(self, spectrum, additional_items):
@@ -226,9 +184,7 @@ class GraphLine(XYGraph):  # pylint: disable=too-many-instance-attributes
             if key == primary_key:
                 continue
             is_ref = ref_key is not None and key == ref_key
-            style_token = (
-                is_ref, self._shadow_color, self._shadow_style, self._shadow_alpha
-            )
+            style_token = (is_ref, self._ref_spec if is_ref else self._shadow_spec)
             shadow_entries.append(
                 (key, (id(spec), use_raw), style_token, (spec, use_raw, is_ref))
             )
@@ -241,36 +197,13 @@ class GraphLine(XYGraph):  # pylint: disable=too-many-instance-attributes
         )
 
     def apply_app_settings(self, settings) -> bool:
-        """Apply updated line and shadow styling settings; return True if changed."""
-        new_style = (
-            settings.line_color,
-            settings.line_style,
-            settings.line_alpha,
-            settings.line_shadow_color,
-            settings.line_shadow_style,
-            settings.line_shadow_alpha,
-        )
-        old_style = (
-            self._line_color,
-            self._line_style,
-            self._line_alpha,
-            self._shadow_color,
-            self._shadow_style,
-            self._shadow_alpha,
-        )
-        if new_style == old_style:
-            return False
-        (
-            self._line_color,
-            self._line_style,
-            self._line_alpha,
-            self._shadow_color,
-            self._shadow_style,
-            self._shadow_alpha,
-        ) = new_style
-        self._line.set_color(self._line_color)
-        self._line.set_linestyle(self._line_style)
-        self._line.set_alpha(self._line_alpha)
+        """Apply updated grid, blackbody, line, reference, and shadow styling settings."""
+        changed = super().apply_app_settings(settings)
+        new_specs = (settings.line_spec, settings.ref_line_spec, settings.shadow_spec)
+        if new_specs == (self._line_spec, self._ref_spec, self._shadow_spec):
+            return changed
+        self._line_spec, self._ref_spec, self._shadow_spec = new_specs
+        apply_line_style(self._line, self._line_spec)
         spectrum, additional_items = self._last_data
         self._sync_shadows(spectrum, additional_items)
         return True
@@ -372,13 +305,26 @@ class GraphSpectrum(XYGraph):
         self._axis.add_patch(self._patch)
         self._im.set_clip_path(self._patch)
 
-        self._line, = self._axis.plot([], [], 'k-', linewidth=1)
+        self._line_width = (
+            float(app_settings.line_width)
+            if app_settings is not None
+            else DEFAULT_LINE_WIDTH
+        )
+        self._line, = self._axis.plot([], [], 'k-', linewidth=self._line_width)
 
         self.update(spectrum, additional_items, current_item=current_item, reference=reference)
 
     def apply_app_settings(self, settings) -> bool:
-        """Apply updated rainbow source settings and return whether redraw is needed."""
-        return self.set_rainbow_source(settings.rainbow_mode, settings.rainbow_image_path)
+        """Apply updated grid, blackbody, line width, and rainbow source settings."""
+        changed = super().apply_app_settings(settings)
+        new_width = float(settings.line_width)
+        if new_width != self._line_width:
+            self._line_width = new_width
+            self._line.set_linewidth(self._line_width)
+            changed = True
+        if self.set_rainbow_source(settings.rainbow_mode, settings.rainbow_image_path):
+            changed = True
+        return changed
 
     def set_rainbow_source(self, mode: str, image_path: str = '') -> bool:
         """Update rainbow strip preset/image and refresh active image data if changed."""
@@ -522,6 +468,11 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._legend = None
         self._legend_handles: tuple[object, ...] = ()
         self._legend_labels: tuple[str, ...] = ()
+        self._ref_edge_color = (
+            app_settings.ref_line_color
+            if app_settings is not None
+            else DEFAULT_REF_LINE_COLOR
+        )
         self._shadow_pool = ArtistPool()
         self._gamut_overlay = LocusGamutOverlay(
             self._axis, type(self).XY_TO_TGT  # pylint: disable=no-member
@@ -623,12 +574,11 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         entry.meta['spec'] = spec
         entry.meta['point'] = point
 
-    @staticmethod
-    def _update_shadow_style(entry, payload):
+    def _update_shadow_style(self, entry, payload):
         _spec, is_ref = payload
         entry.meta['is_ref'] = is_ref
         if is_ref:
-            entry.artist.set_edgecolors('#111111')
+            entry.artist.set_edgecolors(self._ref_edge_color)
             entry.artist.set_linewidths(1.2)
             entry.artist.set_zorder(9)
         else:
@@ -654,7 +604,8 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
             if key == primary_key:
                 continue
             is_ref = ref_key is not None and key == ref_key
-            shadow_entries.append((key, (id(spec),), (is_ref,), (spec, is_ref)))
+            style_token = (is_ref, self._ref_edge_color if is_ref else '#555555')
+            shadow_entries.append((key, (id(spec),), style_token, (spec, is_ref)))
 
         self._shadow_pool.sync(
             shadow_entries,
@@ -662,6 +613,15 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
             update_data_fn=self._update_shadow_data,
             update_style_fn=self._update_shadow_style,
         )
+
+    def apply_app_settings(self, settings) -> bool:
+        """Apply updated reference outline color to LocusGraph shadow markers."""
+        if settings.ref_line_color == self._ref_edge_color:
+            return False
+        self._ref_edge_color = settings.ref_line_color
+        spectrum, additional_items = self._last_data
+        self._sync_shadows(spectrum, additional_items)
+        return True
 
     def _resolve_target_white(self):
         if self._reference is None:
@@ -1289,11 +1249,7 @@ class GraphTM3018(Graph):
         prev_sig = self._ref_option_sig
         super().apply_options(key, options)
         if key == 'tm30_reference' and self._ref_option_sig != prev_sig:
-            spectrum, additional_items = self._last_data
-            if spectrum is None:
-                self._clear()
-            else:
-                self._update(spectrum, additional_items)
+            self._reupdate_from_last_data()
             return OptionApplyResult(redraw=True)
         return OptionApplyResult()
 
