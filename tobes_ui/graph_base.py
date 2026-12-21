@@ -237,6 +237,8 @@ class XYGraph(Graph, ABC):
     LOG_EMPTY_YLIM = (1e-3, 1.0)
     LOG_MIN_FALLBACK = 1e-6
     LOG_HARD_MIN = 1e-12
+    DEFAULT_XLABEL = 'Wavelength $\\lambda$ (nm, 1 nm grid)'
+    RAW_XLABEL = 'Wavelength $\\lambda$ (nm, raw)'
     DEFAULT_YLABEL = 'Counts'
     DEFAULT_TITLE = 'Spectral Data'
 
@@ -298,7 +300,7 @@ class XYGraph(Graph, ABC):
                 DEFAULT_BLACKBODY_WIDTH,
             )
         )
-        self._axis.set_xlabel('Wavelength $\\lambda$ (nm)')
+        self._sync_xlabel()
         self._axis.set_ylabel(self.DEFAULT_YLABEL)
         self._axis.set_title(self.DEFAULT_TITLE)
         self._apply_grid_alpha()
@@ -337,6 +339,10 @@ class XYGraph(Graph, ABC):
     def _use_raw(self) -> bool:
         """Whether this graph should render raw (uninterpolated) spectrum data."""
         return bool(self._options.get('display', {}).get('raw_data', False))
+
+    def _sync_xlabel(self) -> None:
+        """Update X-axis label to reflect 1 nm grid vs raw wavelength mode."""
+        self._axis.set_xlabel(self.RAW_XLABEL if self._use_raw else self.DEFAULT_XLABEL)
 
     @property
     def _log_y(self) -> bool:
@@ -394,6 +400,7 @@ class XYGraph(Graph, ABC):
     def _reset_xy_state(self):
         """Restore default labels, hide cursor, and recompute/apply axis limits."""
         self._cursor.hide(clear_hover=True)
+        self._sync_xlabel()
         self._axis.set_ylabel(self.DEFAULT_YLABEL)
         self._axis.set_title(self.DEFAULT_TITLE)
         self._compute_axis_limits()
@@ -570,6 +577,7 @@ class XYGraph(Graph, ABC):
             self._apply_y_limit()
             return OptionApplyResult(redraw=True)
         if key == 'display' and self._use_raw != prev_raw:
+            self._sync_xlabel()
             self._reupdate_from_last_data()
             return OptionApplyResult(redraw=True, xlim_changed=True)
         if key == 'overlays':

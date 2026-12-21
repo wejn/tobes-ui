@@ -776,6 +776,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             prev_legend = self._show_legend
             Graph.apply_options(self, key, options)
             if self._use_raw != prev_raw:
+                self._sync_xlabel()
                 self._reupdate_from_last_data()
                 return OptionApplyResult(redraw=True, xlim_changed=True)
             if self._show_legend != prev_legend:

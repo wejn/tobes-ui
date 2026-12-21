@@ -53,7 +53,8 @@ class DisplayControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-ma
             row = self._add_toggle(
                 row,
                 'Raw data',
-                "Plot uninterpolated detector wavelengths and intensities",
+                "Plot native detector wavelengths and intensities\n"
+                "(unchecked: plotted on the 1 nm grid)",
                 self._raw_data,
             )
 

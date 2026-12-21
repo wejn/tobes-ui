@@ -1661,3 +1661,38 @@ def test_graph_overlay_auto_and_global_xlim():
     assert graph.xlim == (250, 1050)
     assert canvas.axis.get_xlim() == pytest.approx((250, 1050))
     graph.destroy()
+
+
+@pytest.mark.parametrize('graph_cls', [GraphLine, GraphSpectrum, GraphOverlay])
+def test_xy_graph_xlabel_reflects_raw_mode(graph_cls):
+    spec = make_spectrum({400: 10.0, 550: 100.0, 700: 20.0}, name='s1')
+
+    # Default initialization (empty and with spectrum) shows 1 nm grid label
+    canvas = make_canvas()
+    graph = graph_cls(canvas)
+    assert canvas.axis.get_xlabel() == XYGraph.DEFAULT_XLABEL
+    graph.update(spec, [])
+    assert canvas.axis.get_xlabel() == XYGraph.DEFAULT_XLABEL
+
+    # Toggling raw_data updates xlabel immediately and restores on revert
+    res = graph.apply_options('display', {'raw_data': True})
+    assert res.redraw is True
+    assert canvas.axis.get_xlabel() == XYGraph.RAW_XLABEL
+    res = graph.apply_options('display', {'raw_data': False})
+    assert res.redraw is True
+    assert canvas.axis.get_xlabel() == XYGraph.DEFAULT_XLABEL
+
+    # Clearing to empty state and toggling while empty keeps xlabel synced
+    graph.update(None, [])
+    assert canvas.axis.get_xlabel() == XYGraph.DEFAULT_XLABEL
+    graph.apply_options('display', {'raw_data': True})
+    assert canvas.axis.get_xlabel() == XYGraph.RAW_XLABEL
+    graph.apply_options('display', {'raw_data': False})
+    assert canvas.axis.get_xlabel() == XYGraph.DEFAULT_XLABEL
+    graph.destroy()
+
+    # Constructing directly with raw_data=True starts with RAW_XLABEL
+    raw_canvas = make_canvas()
+    raw_graph = graph_cls(raw_canvas, spec, options={'display': {'raw_data': True}})
+    assert raw_canvas.axis.get_xlabel() == XYGraph.RAW_XLABEL
+    raw_graph.destroy()
