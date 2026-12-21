@@ -160,23 +160,37 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         ToolTip(self._fixed_max_spinbox, "Max for the axis")
         return frame
 
-    def _build_auto_widget(self):
-        """Create the Auto radiobutton, optionally paired with the +Ref checkbutton."""
-        if not self._show_include_ref:
-            auto_radio = ttk.Radiobutton(self, text="Auto", variable=self._mode, value='auto')
-            ToolTip(auto_radio, "Use automatic range")
-            return auto_radio
-        row0 = ttk.Frame(self)
-        auto_radio = ttk.Radiobutton(row0, text="Auto", variable=self._mode, value='auto')
-        ToolTip(auto_radio, "Use automatic range")
-        self._include_ref = tk.BooleanVar(value=bool(self._data.get('include_ref', False)))
-        self._ref_cb = ttk.Checkbutton(
-            row0, text="+Ref", variable=self._include_ref, command=self._change_cb
-        )
-        ToolTip(self._ref_cb, "Also include reference spectrum in Auto range")
-        auto_radio.pack(side='left')
-        self._ref_cb.pack(side='left', padx=(6, 0))
-        return row0
+    def _build_row0_right(self):
+        """Build the column-1 widget for row 0 (+Ref and/or → Fixed), or None."""
+        has_to_fixed = self._lim_fetcher is not None
+        if not has_to_fixed and not self._show_include_ref:
+            return None, ''
+        both = has_to_fixed and self._show_include_ref
+        parent = ttk.Frame(self) if both else self
+
+        if self._show_include_ref:
+            self._include_ref = tk.BooleanVar(value=bool(self._data.get('include_ref', False)))
+            self._ref_cb = ttk.Checkbutton(
+                parent, text="+Ref", variable=self._include_ref, command=self._change_cb
+            )
+            ToolTip(self._ref_cb, "Also include reference spectrum in Auto range")
+
+        to_fixed_label = None
+        if has_to_fixed:
+            to_fixed_label = ttk.Label(parent, text="(→ Fixed)", anchor="center")
+            to_fixed_label.bind("<Button-1>", self._on_to_fixed_click)
+            ToolTip(
+                to_fixed_label,
+                "Copy auto range min/max (full, not current view) to fixed range",
+            )
+
+        if both:
+            self._ref_cb.pack(side='left')
+            to_fixed_label.pack(side='right')
+            return parent, 'ew'
+        if self._show_include_ref:
+            return self._ref_cb, 'w'
+        return to_fixed_label, 'nsew'
 
     def _setup_gui(self):
         """Setup GUI elements for the control."""
@@ -186,7 +200,9 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         )
 
         # --- Widgets ---
-        row0_widget = self._build_auto_widget()
+        auto_radio = ttk.Radiobutton(self, text="Auto", variable=self._mode, value='auto')
+        ToolTip(auto_radio, "Use automatic range")
+        row0_right, row0_right_sticky = self._build_row0_right()
 
         fixed_radio = ttk.Radiobutton(self, text="Fixed:", variable=self._mode, value='fixed')
         ToolTip(fixed_radio, "Use fixed min..max")
@@ -194,12 +210,6 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
                                           value='global')
         ToolTip(global_radio,
                 "Use global min..max range\n(all visible spectra considered)")
-
-        if self._lim_fetcher is not None:
-            to_fixed_label = ttk.Label(self, text="(→ Fixed)", anchor="center")
-            to_fixed_label.bind("<Button-1>", self._on_to_fixed_click)
-            ToolTip(to_fixed_label,
-                    "Copy auto range min/max (full, not current view) to fixed range")
 
         fixed_widgets_frame = self._setup_fixed_spinboxes()
 
@@ -219,11 +229,11 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
             ToolTip(log_cb, "Use logarithmic scale")
 
         # --- Layout ---
-        if self._lim_fetcher is None:
-            row0_widget.grid(row=0, column=0, sticky='w', padx=5, pady=2, columnspan=2)
+        if row0_right is None:
+            auto_radio.grid(row=0, column=0, sticky='w', padx=5, pady=2, columnspan=2)
         else:
-            row0_widget.grid(row=0, column=0, sticky='w', padx=5, pady=2)
-            to_fixed_label.grid(row=0, column=1, sticky='nsew', padx=5, pady=2)
+            auto_radio.grid(row=0, column=0, sticky='w', padx=5, pady=2)
+            row0_right.grid(row=0, column=1, sticky=row0_right_sticky, padx=5, pady=2)
         fixed_radio.grid(row=1, column=0, sticky='sw', padx=5, pady=3)
         fixed_widgets_frame.grid(row=1, column=1, sticky='w', padx=5, pady=2)
         if self._show_vis and self._show_log:

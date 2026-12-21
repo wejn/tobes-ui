@@ -937,6 +937,12 @@ def test_axis_control_include_ref_and_log_clamping(tk_root):
         on_change=events.append,
     )
     assert ctrl._ref_cb is not None
+    auto_radio = next(
+        w for w in ctrl.winfo_children()
+        if isinstance(w, ttk.Radiobutton) and w.cget('text') == 'Auto'
+    )
+    assert int(auto_radio.grid_info()['column']) == 0
+    assert int(ctrl._ref_cb.grid_info()['column']) == 1
     assert str(ctrl._ref_cb.cget('state')) == 'normal'
     assert ctrl.controls_state['include_ref'] is False
 
@@ -975,6 +981,29 @@ def test_axis_control_include_ref_and_log_clamping(tk_root):
     ctrl._change_cb()
     assert events[-1]['include_ref'] is True
     ctrl.destroy()
+
+    # With lim_fetcher, Auto stays alone in col 0 while +Ref and (→ Fixed) share col 1
+    ctrl_both = AxisControl(
+        tk_root,
+        show_log=True,
+        show_include_ref=True,
+        lim_fetcher=lambda: (1.0, 100.0),
+    )
+    auto_both = next(
+        w for w in ctrl_both.winfo_children()
+        if isinstance(w, ttk.Radiobutton) and w.cget('text') == 'Auto'
+    )
+    assert int(auto_both.grid_info()['column']) == 0
+    row0_right = ctrl_both._ref_cb.master
+    assert row0_right is not ctrl_both
+    assert int(row0_right.grid_info()['column']) == 1
+    labels = [
+        str(w.cget('text'))
+        for w in row0_right.winfo_children()
+        if isinstance(w, (ttk.Checkbutton, ttk.Label))
+    ]
+    assert labels == ['+Ref', '(→ Fixed)']
+    ctrl_both.destroy()
 
 
 def test_clamped_spinbox_strip_modifiers_ctrl_keys_and_log_mode(tk_root):
