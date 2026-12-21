@@ -510,19 +510,23 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         return hi / self.Y_MARGIN if (math.isfinite(hi) and hi > 0.0) else 0.0
 
     def _limit_bounds(self, axis, mode, spectrum, additional_items):
-        """Resolve axis limits over post-scaled curves (auto Y uses current, optional +Ref)."""
+        """Resolve axis limits over post-scaled curves (auto uses current; Y allows +Ref)."""
         del additional_items
-        if axis == 'y' and mode != 'global':
+        if mode != 'global':
             result = []
             if spectrum is not None:
                 cur = self._plotted_series.get(self._primary_key(spectrum))
                 if cur is not None and cur.bounds is not None:
                     result.append(cur.bounds)
-            if self._include_ref_y and self._ref_bounds is not None:
+                elif axis == 'x':
+                    raw_bounds = spectrum.bounds(raw=self._use_raw)
+                    if raw_bounds is not None:
+                        result.append(raw_bounds)
+            if axis == 'y' and self._include_ref_y and self._ref_bounds is not None:
                 result.append(self._ref_bounds)
             if result:
                 return result
-            if self._ref_bounds is not None:
+            if axis == 'y' and self._ref_bounds is not None:
                 return [self._ref_bounds]
         return [s.bounds for s in self._plotted_series.values() if s.bounds is not None]
 

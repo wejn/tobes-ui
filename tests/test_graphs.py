@@ -950,12 +950,13 @@ def test_graph_overlay_auto_ylim_uses_ref_or_current_and_global_uses_all():
         visible=False,
     )
 
-    # No ref: auto Y follows current (c1=100 -> c2=400), global follows tallest (c3=800)
+    # No ref: auto X/Y follow current (c1: 400..700, 100 -> c2: 380..720, 400), global Y uses c3=800
     graph.update(c1.spectrum, [c2, c3], current_item=c1)
-    assert graph.xlim == (380, 760)
+    assert graph.xlim == (400, 700)
     assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
 
     graph.update(c2.spectrum, [c1, c3], current_item=c2)
+    assert graph.xlim == (380, 720)
     assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
 
     assert graph.apply_options('y_axis', {'mode': 'global'}) == OptionApplyResult(redraw=True)
@@ -1433,3 +1434,115 @@ def test_graph_overlay_short_window_no_collapse_and_adaptive_legend():
 
         graph.destroy()
         assert graph._resize_cid is None
+
+
+def test_graph_overlay_auto_and_global_xlim():
+    canvas = make_canvas()
+    graph = GraphOverlay(canvas)
+    cur = CapturedSpectrum(
+        spectrum=Spectrum(
+            status=ExposureStatus.NORMAL,
+            exposure=ExposureMode.MANUAL,
+            time=10.0,
+            spd={350: 10.0, 550: 100.0, 800: 20.0},
+            wavelength_range=range(350, 800),
+            wavelengths_raw=[349.5, 550.0, 800.5],
+            spd_raw=[10.0, 100.0, 20.0],
+            ts=datetime(2026, 1, 1, 12, 0, 0),
+            name='cur',
+            y_axis='Counts',
+            device='fake',
+            meta={},
+        ),
+        visible=True,
+    )
+    wide = CapturedSpectrum(
+        spectrum=Spectrum(
+            status=ExposureStatus.NORMAL,
+            exposure=ExposureMode.MANUAL,
+            time=10.0,
+            spd={250: 5.0, 550: 200.0, 950: 40.0, 1050: 15.0},
+            wavelength_range=range(250, 1050),
+            wavelengths_raw=[249.25, 550.0, 950.0, 1051.75],
+            spd_raw=[5.0, 200.0, 40.0, 15.0],
+            ts=datetime(2026, 1, 1, 12, 0, 0),
+            name='wide',
+            y_axis='Counts',
+            device='fake',
+            meta={},
+        ),
+        visible=True,
+    )
+    mid = CapturedSpectrum(
+        spectrum=make_spectrum({400: 20.0, 550: 120.0, 700: 30.0}, name='mid'),
+        visible=True,
+    )
+    wide_ref = CapturedSpectrum(
+        spectrum=make_spectrum({250: 10.0, 550: 150.0, 950: 50.0, 1050: 10.0}, name='wref'),
+        visible=False,
+    )
+    empty_cur = CapturedSpectrum(
+        spectrum=make_spectrum({}, name='empty'),
+        visible=True,
+    )
+
+    # Default auto mode tracks current spectrum, not global min/max of visible spectra
+    graph.update(cur.spectrum, [wide, mid], current_item=cur)
+    assert graph.xlim == (350, 800)
+    assert canvas.axis.get_xlim() == pytest.approx((350, 800))
+
+    # Switching current item updates auto xlim in both directions
+    graph.update(wide.spectrum, [cur, mid], current_item=wide)
+    assert graph.xlim == (250, 1050)
+    assert canvas.axis.get_xlim() == pytest.approx((250, 1050))
+    graph.update(cur.spectrum, [wide, mid], current_item=cur)
+    assert graph.xlim == (350, 800)
+    assert canvas.axis.get_xlim() == pytest.approx((350, 800))
+
+    # Global mode spans all visible spectra; auto restores current range
+    assert graph.apply_options('x_axis', {'mode': 'global'}) == OptionApplyResult(
+        redraw=True, xlim_changed=True, reset_zoom=True
+    )
+    assert graph.xlim == (250, 1050)
+    assert canvas.axis.get_xlim() == pytest.approx((250, 1050))
+
+    assert graph.apply_options('x_axis', {'mode': 'auto'}) == OptionApplyResult(
+        redraw=True, xlim_changed=True, reset_zoom=True
+    )
+    assert graph.xlim == (350, 800)
+    assert canvas.axis.get_xlim() == pytest.approx((350, 800))
+
+    # Vis and fixed modes remain exact
+    assert graph.apply_options('x_axis', {'mode': 'vis'}) == OptionApplyResult(
+        redraw=True, xlim_changed=True, reset_zoom=True
+    )
+    assert graph.xlim == (380, 780)
+    assert graph.apply_options(
+        'x_axis', {'mode': 'fixed', 'min': 420, 'max': 650}
+    ) == OptionApplyResult(redraw=True, xlim_changed=True, reset_zoom=True)
+    assert graph.xlim == (420, 650)
+
+    # Raw mode uses raw bounds of current in auto vs union in global
+    graph.apply_options('x_axis', {'mode': 'auto'})
+    assert graph.apply_options('display', {'raw_data': True}) == OptionApplyResult(
+        redraw=True, xlim_changed=True
+    )
+    assert graph.xlim == pytest.approx((349.5, 800.5))
+    graph.apply_options('x_axis', {'mode': 'global'})
+    assert graph.xlim == pytest.approx((249.25, 1051.75))
+    graph.apply_options('display', {'raw_data': False})
+    graph.apply_options('x_axis', {'mode': 'auto'})
+
+    # Match @ 950 nm scales current to empty, yet auto X stays anchored to current (350..800)
+    graph.update(cur.spectrum, [wide, mid], current_item=cur, reference=wide_ref)
+    assert graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 950}) == (
+        OptionApplyResult(redraw=True)
+    )
+    assert graph.xlim == (350, 800)
+    graph.apply_options('reference_scale', {'mode': 'none', 'wavelength': 550})
+
+    # Empty current alongside a visible spectrum falls back to the visible spectrum's bounds
+    graph.update(empty_cur.spectrum, [wide], current_item=empty_cur)
+    assert graph.xlim == (250, 1050)
+    assert canvas.axis.get_xlim() == pytest.approx((250, 1050))
+    graph.destroy()
