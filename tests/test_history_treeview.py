@@ -767,3 +767,54 @@ def test_history_treeview_context_menu_disables_current_and_live_actions(tk_root
     for enabled in ('Set as Reference (R)', 'Set as Dark (D)', 'Save…', 'Rename…'):
         assert cur_live_states[enabled] == 'normal'
     cur_live_menu.destroy()
+
+
+def test_history_treeview_context_menu_dismisses_on_click_away(tk_root):
+    win = tk.Toplevel(tk_root)
+    win.overrideredirect(True)
+    win.geometry('+40+40')
+    try:
+        btn_clicks: list[int] = []
+        tv, item_a, _item_b, _refs, _darks, _calls = _make_context_menu_fixture(win)
+        tv.pack(side='left', fill='both', expand=True)
+        btn = ttk.Button(win, text='Other', command=lambda: btn_clicks.append(1))
+        btn.pack(side='right', padx=10, pady=10)
+        win.update()
+
+        iid_a = tv._uid_to_iid[item_a.uid]
+        box = tv.bbox(iid_a, 'name')
+        assert box
+        row_x = box[0] + max(4, box[2] // 4)
+        row_y = box[1] + max(2, box[3] // 2)
+        root_x = tv.winfo_rootx() + row_x
+        root_y = tv.winfo_rooty() + row_y
+
+        tv.focus_force()
+        win.update()
+
+        result = tv._on_click(
+            SimpleNamespace(x=row_x, y=row_y, x_root=root_x, y_root=root_y, num=3)
+        )
+        win.update()
+        assert result == 'break'
+        menu = tv._context_menu
+        assert menu is not None
+        assert menu.winfo_ismapped() == 1
+        assert list(tv.selection()) == [iid_a]
+        if win.tk.call('tk', 'windowingsystem') == 'x11':
+            assert win.grab_current() == menu
+
+        # Click outside the menu over the sibling button coordinates
+        out_rx = btn.winfo_rootx() + btn.winfo_width() // 2
+        out_ry = btn.winfo_rooty() + btn.winfo_height() // 2
+        out_x = out_rx - menu.winfo_rootx()
+        out_y = out_ry - menu.winfo_rooty()
+        menu.event_generate('<ButtonPress-1>', x=out_x, y=out_y, rootx=out_rx, rooty=out_ry)
+        menu.event_generate('<ButtonRelease-1>', x=out_x, y=out_y, rootx=out_rx, rooty=out_ry)
+        win.update()
+
+        assert menu.winfo_ismapped() == 0
+        assert win.grab_current() is None
+        assert not btn_clicks
+    finally:
+        win.destroy()

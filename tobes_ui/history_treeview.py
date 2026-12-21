@@ -558,6 +558,8 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
 
     def _on_focus_out(self, _event):
         """Clear selection on focus out"""
+        if self._is_context_menu_open():
+            return
         self.selection_remove(self.selection())
         self.focus("")
         self._sync_selection_badges()
@@ -567,21 +569,31 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         if cb is not None:
             cb(*args, **kwargs)
 
+    def _is_context_menu_open(self) -> bool:
+        menu = getattr(self, '_context_menu', None)
+        if menu is None:
+            return False
+        try:
+            return bool(menu.winfo_exists()) and bool(menu.winfo_ismapped())
+        except tk.TclError:
+            return False
+
     def _destroy_context_menu(self) -> None:
         menu = getattr(self, '_context_menu', None)
         if menu is not None:
-            try:
-                menu.destroy()
-            except tk.TclError:
-                pass
+            for op in (menu.unpost, menu.destroy):
+                try:
+                    op()
+                except tk.TclError:
+                    pass
             self._context_menu = None
 
-    @staticmethod
-    def _popup_menu(menu: tk.Menu, event) -> None:
+    def _popup_menu(self, menu: tk.Menu, event) -> None:
         try:
             menu.tk_popup(event.x_root, event.y_root)
         finally:
-            menu.grab_release()
+            if self.tk.call('tk', 'windowingsystem') != 'x11':
+                menu.grab_release()
 
     def _active_role_flags(self) -> tuple[bool, bool]:
         cb = self._callbacks
@@ -727,11 +739,10 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         self._popup_menu(menu, event)
         return True
 
-    def _handle_heading_click(self, event, col_key: str | None) -> None:
+    def _handle_heading_click(self, event, col_key: str | None) -> bool:
         if event.num not in (1, 2, 3):
-            return
-        cb = self._callbacks
-        uids = list(self._uid_to_iid.keys())  # all
+            return False
+        cb, uids = self._callbacks, list(self._uid_to_iid.keys())
         num_to_mode = {1: 'set', 2: 'toggle', 3: 'unset'}
         match col_key:
             case 'visible':
@@ -742,38 +753,35 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
                 self._invoke(cb.on_save, uids)
             case 'role':
                 if event.num == 3:
-                    if not self._open_context_menu(event, 'heading', col_key, None):
-                        self._clear_both_roles()
+                    if self._open_context_menu(event, 'heading', col_key, None):
+                        return True
+                    self._clear_both_roles()
             case 'name':
-                if event.num == 3:
-                    self._open_context_menu(event, 'heading', col_key, None)
+                return event.num == 3 and self._open_context_menu(event, 'heading', col_key, None)
             case _:
                 LOGGER.debug('action %s has no click-%d handler', col_key, event.num)
+        return False
 
     def _on_click(self, event):
         """Handler for clicking headings, badge strip slots, and context menus."""
         if self._callbacks is None:
-            return
-        region = self.identify_region(event.x, event.y)
-        cb = self._callbacks
+            return None
+        region, cb = self.identify_region(event.x, event.y), self._callbacks
         if region == 'heading':
             col_key = self._resolve_target_key(event.x, self.identify_column(event.x), region, None)
-            self._handle_heading_click(event, col_key)
-        elif region in ('tree', 'cell'):
+            return 'break' if self._handle_heading_click(event, col_key) else None
+        if region in ('tree', 'cell'):
             iid = self.identify_row(event.y)
-            if event.num == 3:
-                col_key = self._resolve_target_key(
-                    event.x, self.identify_column(event.x), region, iid
-                )
-                self._open_context_menu(event, region, col_key, iid)
-            elif region == 'tree' and event.num == 2 and cb.on_dark_change is not None:
-                col_key = self._resolve_target_key(
-                    event.x, self.identify_column(event.x), region, iid
-                )
+            col_key = self._resolve_target_key(event.x, self.identify_column(event.x), region, iid)
+            if event.num == 3 and self._open_context_menu(event, region, col_key, iid):
+                return 'break'
+            if region == 'tree' and event.num == 2 and cb.on_dark_change is not None:
                 if col_key == 'role' and iid in self._iid_to_uid:
                     self._invoke(cb.on_dark_change, [self._iid_to_uid[iid]], mode='toggle')
         elif region == 'nothing' and event.num == 3:
-            self._open_context_menu(event, region, None, None)
+            if self._open_context_menu(event, region, None, None):
+                return 'break'
+        return None
 
     def _dispatch_row_double_click(self, event, region: str) -> None:
         cb = self._callbacks
