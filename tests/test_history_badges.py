@@ -66,13 +66,14 @@ def test_all_badge_states_and_header_render_distinct_rgba_pngs():
 
     seen_pngs: set[bytes] = set()
     states = [
-        BadgeState(visible=v, locked=lk, unsaved=u, role=r)
+        BadgeState(visible=v, locked=lk, unsaved=u, role=r, selected=s)
+        for s in (False, True)
         for v in (False, True)
         for lk in (False, True)
         for u in (False, True)
         for r in (None, 'reference', 'dark')
     ]
-    assert len(states) == 24
+    assert len(states) == 48
 
     for state in states:
         png = render_row_strip_png(state, metrics)
@@ -83,6 +84,43 @@ def test_all_badge_states_and_header_render_distinct_rgba_pngs():
             assert img.size == expected_size
 
     assert header_png not in seen_pngs
+
+
+def _slot_max_color_dist(
+    strip_img: Image.Image, metrics, slot: str, bg: tuple[int, int, int], *, non_red: bool = False
+) -> float:
+    x0, x1 = metrics.slot_x_range(FLAG_SLOTS.index(slot))
+    raw = strip_img.crop((x0, 0, x1, metrics.strip_height)).tobytes()
+    best = 0.0
+    for idx in range(0, len(raw), 4):
+        if raw[idx + 3] < 10:
+            continue
+        alpha = raw[idx + 3] / 255.0
+        comp = tuple(ch * alpha + bch * (1.0 - alpha) for ch, bch in zip(raw[idx:idx + 3], bg))
+        if non_red and (comp[0] - max(comp[1], comp[2])) > 40:
+            continue
+        best = max(best, sum((c - bch) ** 2 for c, bch in zip(comp, bg)) ** 0.5)
+    return best
+
+
+def test_selected_row_icons_have_high_contrast_on_selection_blue():
+    metrics = compute_badge_metrics(1.0)
+    sel_bg = (74, 105, 132)  # ttk default '#4a6984'
+
+    cases = [
+        (BadgeState(visible=True, locked=False, unsaved=False, role=None, selected=True),
+         [('visible', False, 110.0), ('locked', False, 60.0),
+          ('unsaved', False, 60.0), ('role', False, 60.0)]),
+        (BadgeState(visible=False, locked=True, unsaved=True, role='reference', selected=True),
+         [('visible', True, 110.0), ('locked', False, 110.0),
+          ('unsaved', False, 110.0), ('role', False, 110.0)]),
+        (BadgeState(visible=False, locked=False, unsaved=False, role='dark', selected=True),
+         [('visible', True, 110.0), ('role', False, 110.0)]),
+    ]
+    for state, checks in cases:
+        with Image.open(io.BytesIO(render_row_strip_png(state, metrics))) as img:
+            for slot, non_red, min_dist in checks:
+                assert _slot_max_color_dist(img, metrics, slot, sel_bg, non_red=non_red) > min_dist
 
 
 def test_badge_image_cache_creates_and_reuses_photoimages():

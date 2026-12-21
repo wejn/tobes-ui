@@ -3,7 +3,7 @@
 # pylint: disable=too-many-ancestors
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial, wraps
 from typing import Literal
 
@@ -252,6 +252,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         self._uid_to_iid = {}  # unique id to insertion index
         self._iid_to_uid = {}  # insertion index to unique id
         self._iid_to_badge_state: dict[str, BadgeState] = {}
+        self._selected_iids: set[str] = set()
         self._badge_metrics = compute_badge_metrics(1.0)
         self._badge_cache: BadgeImageCache | None = None
         self._context_menu: tk.Menu | None = None
@@ -267,6 +268,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         self._configure_columns_and_tags()
         self._register_shortcuts(shortcut_registry)
 
+        self.bind('<<TreeviewSelect>>', self._on_selection_change)
         self.bind('<Double-1>', self._on_double_click)
         self.bind('<FocusOut>', self._on_focus_out)
         self.bind('<Button-1>', self._on_click)
@@ -280,40 +282,30 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         return getattr(self, '_badge_metrics', None) or compute_badge_metrics(1.0)
 
     def _apply_badge_style(
-        self,
-        style: ttk.Style,
-        eff_scale: float,
-        metrics: BadgeStripMetrics,
-        linespace: int,
+        self, style: ttk.Style, eff_scale: float, metrics: BadgeStripMetrics, linespace: int
     ) -> None:
         """Configure the custom ``History.Treeview`` layout, indent, and rowheight."""
         try:
-            style.layout(
-                f'{_TREEVIEW_STYLE}.Item',
-                _strip_tree_indicator(style.layout('Treeview.Item')),
-            )
-            style.layout(
-                f'{_TREEVIEW_STYLE}.Heading',
-                _heading_image_left(style.layout('Treeview.Heading')),
-            )
+            style.layout(f'{_TREEVIEW_STYLE}.Item',
+                         _strip_tree_indicator(style.layout('Treeview.Item')))
+            style.layout(f'{_TREEVIEW_STYLE}.Heading',
+                         _heading_image_left(style.layout('Treeview.Heading')))
         except tk.TclError:
             pass
-
-        rowheight = max(
-            int(round(20 * eff_scale)),
-            linespace + int(round(4 * eff_scale)),
-            metrics.strip_height + int(round(4 * eff_scale)),
-        )
+        rowheight = max(int(round(20 * eff_scale)), linespace + int(round(4 * eff_scale)),
+                        metrics.strip_height + int(round(4 * eff_scale)))
         style.configure(_TREEVIEW_STYLE, indent=0, rowheight=rowheight)
 
     def _refresh_row_images(self, cache: BadgeImageCache) -> None:
         """Re-apply row badge strip images from ``cache`` before swapping caches."""
+        selected_iids = getattr(self, '_selected_iids', set())
         for iid in self.get_children():
+            sel = iid in selected_iids
             item = self._item_for_iid(iid)
             if item is not None:
-                state = self._badge_state_for(item)
+                state = self._badge_state_for(item, selected=sel)
             else:
-                state = self._iid_to_badge_state.get(iid, BadgeState())
+                state = replace(self._iid_to_badge_state.get(iid, BadgeState()), selected=sel)
             self._iid_to_badge_state[iid] = state
             self.item(iid, image=cache.row_photo(state))
 
@@ -321,49 +313,35 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         """Configure the ``#0`` badge strip, stretched name column, and row tags."""
         style = ttk.Style(self)
         default_font = _resolve_font(
-            style.lookup('Treeview', 'font') or 'TkDefaultFont',
-            tkfont.nametofont('TkDefaultFont'),
+            style.lookup('Treeview', 'font') or 'TkDefaultFont', tkfont.nametofont('TkDefaultFont')
         )
         bold_font = default_font.copy()
         bold_font.configure(weight='bold')
         heading_font = _resolve_font(
-            style.lookup('Treeview.Heading', 'font') or 'TkHeadingFont',
-            default_font,
+            style.lookup('Treeview.Heading', 'font') or 'TkHeadingFont', default_font
         )
         measure_fonts = (default_font, bold_font, heading_font)
         self._name_measure_fonts = (bold_font, heading_font)
         eff_scale = max(1.0, float(ui_dpi_scale(self)))
         metrics = compute_badge_metrics(eff_scale)
-
         linespace = max(default_font.metrics('linespace'), bold_font.metrics('linespace'))
         self._apply_badge_style(style, eff_scale, metrics, linespace)
 
         new_cache = BadgeImageCache(self, metrics)
         self.heading('#0', text='', image=new_cache.header_photo(), anchor='w')
-        self.column(
-            '#0',
-            width=metrics.column_width,
-            minwidth=metrics.column_width,
-            anchor='w',
-            stretch=False,
-        )
+        self.column('#0', width=metrics.column_width, minwidth=metrics.column_width,
+                    anchor='w', stretch=False)
 
         for col, config in self.HISTORY_COLUMNS.items():
             width, minwidth = _compute_column_width(config, measure_fonts, scale=eff_scale)
             self.heading(col, text=config.text)
-            self.column(
-                col,
-                width=width,
-                minwidth=minwidth,
-                anchor=config.anchor,
-                stretch=config.stretch,
-            )
+            self.column(col, width=width, minwidth=minwidth,
+                        anchor=config.anchor, stretch=config.stretch)
 
         # Re-apply row images before replacing self._badge_cache so Tk never drops live photos.
         self._refresh_row_images(new_cache)
         self._badge_metrics = metrics
         self._badge_cache = new_cache
-
         self.tag_configure(self.CURRENT_TAG, font=bold_font, background='lightgray')
         self.tag_configure(self.NOT_VISIBLE_TAG, foreground='lightgray')
         self.tag_configure(self.LIVE_TAG, foreground='green')
@@ -377,13 +355,8 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         registry = ShortcutRegistry() if shortcut_registry is None else shortcut_registry
         for name, label, method_name, shortcuts, _show in self.SHORTCUT_DEFS:
             handler = partial(getattr(self, method_name), None)
-            spec = ActionSpec(
-                name=name,
-                icon='',
-                tooltip=label,
-                callback=handler,
-                shortcuts=shortcuts,
-            )
+            spec = ActionSpec(name=name, icon='', tooltip=label,
+                              callback=handler, shortcuts=shortcuts)
             registry.register(self, spec, handler=handler)
 
     def natural_width(self) -> int:
@@ -466,13 +439,44 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
             return 'dark'
         return None
 
-    def _badge_state_for(self, item: CapturedSpectrum) -> BadgeState:
+    def _badge_state_for(self, item: CapturedSpectrum, *, selected: bool = False) -> BadgeState:
         return BadgeState(
             visible=bool(item.visible),
             locked=bool(item.locked),
             unsaved=bool(item.dirty),
             role=self._role_for(item),
+            selected=selected,
         )
+
+    def _sync_selection_badges(self) -> None:
+        """Swap row badge strip images for rows whose selection state changed."""
+        try:
+            current_sel = set(self.selection())
+        except (tk.TclError, AttributeError):
+            return
+        prev_sel = getattr(self, '_selected_iids', set())
+        changed = prev_sel ^ current_sel
+        self._selected_iids = current_sel
+        cache = getattr(self, '_badge_cache', None)
+        if cache is None or not changed:
+            return
+        states = getattr(self, '_iid_to_badge_state', None)
+        for iid in changed:
+            if not self.exists(iid):
+                continue
+            sel = iid in current_sel
+            item = self._item_for_iid(iid)
+            if item is not None:
+                state = self._badge_state_for(item, selected=sel)
+            else:
+                prev = states.get(iid, BadgeState()) if states is not None else BadgeState()
+                state = replace(prev, selected=sel)
+            if states is not None:
+                states[iid] = state
+            self.item(iid, image=cache.row_photo(state))
+
+    def _on_selection_change(self, _event=None) -> None:
+        self._sync_selection_badges()
 
     def _legend_text(self) -> str:
         return _HISTORY_LEGEND_WITH_DARK if self._has_dark_support() else _HISTORY_LEGEND
@@ -550,11 +554,13 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
     def _on_select_all(self, _event):
         """Select all"""
         self.selection_set(self.get_children())
+        self._sync_selection_badges()
 
     def _on_focus_out(self, _event):
         """Clear selection on focus out"""
         self.selection_remove(self.selection())
         self.focus("")
+        self._sync_selection_badges()
 
     @staticmethod
     def _invoke(cb, *args, **kwargs):
@@ -581,14 +587,8 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         cb = self._callbacks
         if cb is None:
             return (False, False)
-        has_ref = bool(
-            cb.is_reference is not None
-            and any(cb.is_reference(uid) for uid in self._uid_to_iid)
-        )
-        has_dark = bool(
-            cb.is_dark is not None
-            and any(cb.is_dark(uid) for uid in self._uid_to_iid)
-        )
+        has_ref = cb.is_reference is not None and any(cb.is_reference(u) for u in self._uid_to_iid)
+        has_dark = cb.is_dark is not None and any(cb.is_dark(u) for u in self._uid_to_iid)
         return (has_ref, has_dark)
 
     def _clear_both_roles(self) -> None:
@@ -700,6 +700,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
             current_sel = tuple(self.selection())
             if iid not in current_sel:
                 self.selection_set((iid,))
+                self._sync_selection_badges()
                 selected_iids = (iid,)
             else:
                 selected_iids = current_sel
@@ -936,6 +937,9 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         states = getattr(self, '_iid_to_badge_state', None)
         if states is not None:
             states.pop(iid, None)
+        selected_iids = getattr(self, '_selected_iids', None)
+        if selected_iids is not None:
+            selected_iids.discard(iid)
         if self._current_iid == iid:
             self._current_iid = None
             return True
@@ -947,7 +951,8 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         if iid is None:
             LOGGER.debug('item %d not on list', item.uid)
             return
-        state = self._badge_state_for(item)
+        sel = iid in getattr(self, '_selected_iids', ())
+        state = self._badge_state_for(item, selected=sel)
         cache = getattr(self, '_badge_cache', None)
         img_kwargs = {'image': cache.row_photo(state)} if cache is not None else {}
         states = getattr(self, '_iid_to_badge_state', None)

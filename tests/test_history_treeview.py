@@ -656,3 +656,36 @@ def test_history_treeview_heading_and_empty_area_context_menus(tk_root):
             ('add_files',),
         ]
     tv._destroy_context_menu()
+
+
+def test_history_treeview_selection_swaps_and_preserves_selected_badges(tk_root):
+    tv, item_a, item_b, _ref_uids, _dark_uids, _calls = _make_context_menu_fixture(tk_root)
+    iid_a = tv._uid_to_iid[item_a.uid]
+    iid_b = tv._uid_to_iid[item_b.uid]
+
+    assert tv._iid_to_badge_state[iid_a].selected is False
+    assert tv._iid_to_badge_state[iid_b].selected is False
+    unselected_img_a = str(tv.item(iid_a, 'image'))
+
+    tv.selection_set((iid_a,))
+    tv.event_generate('<<TreeviewSelect>>')
+    tk_root.update_idletasks()
+    assert tv._iid_to_badge_state[iid_a].selected is True
+    assert tv._iid_to_badge_state[iid_b].selected is False
+    selected_img_a = str(tv.item(iid_a, 'image'))
+    assert selected_img_a != unselected_img_a
+
+    # update_item and refresh_columns preserve selected=True
+    item_a.locked = True
+    tv.update_item(item_a)
+    assert tv._iid_to_badge_state[iid_a].selected is True
+    assert tv._iid_to_badge_state[iid_a].locked is True
+
+    tv.refresh_columns()
+    assert tv._iid_to_badge_state[iid_a].selected is True
+    assert tv._iid_to_badge_state[iid_b].selected is False
+
+    # _on_focus_out clears selection and restores unselected badge state
+    tv._on_focus_out(SimpleNamespace())
+    assert not tv.selection()
+    assert tv._iid_to_badge_state[iid_a].selected is False

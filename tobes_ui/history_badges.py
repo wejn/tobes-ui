@@ -16,14 +16,22 @@ FLAG_SLOTS: tuple[str, ...] = ('visible', 'locked', 'unsaved', 'role')
 _CANVAS_SIZE = 64
 _TRANSPARENT = (0, 0, 0, 0)
 _INK = (36, 46, 60, 255)
-_INK_MUTED = (120, 134, 150, 185)
-_DOT_OFF = (156, 168, 182, 125)
+_INK_MUTED = (96, 110, 128, 215)
+_EYE_HIDDEN = (118, 130, 146, 180)
+_DOT_OFF = (132, 144, 160, 165)
 _BLUE = (29, 108, 224, 255)
 _BLUE_TINT = (206, 224, 250, 255)
 _DARK_BADGE = (52, 60, 82, 255)
+_DARK_BADGE_SEL = (34, 40, 56, 255)
 _AMBER = (217, 119, 6, 255)
+_AMBER_SEL = (252, 192, 56, 255)
 _UNSAVED_COLOR = (214, 72, 42, 255)
-_HIDDEN_COLOR = (180, 68, 76, 215)
+_UNSAVED_COLOR_SEL = (255, 112, 76, 255)
+_HIDDEN_COLOR = (192, 58, 66, 235)
+_HIDDEN_COLOR_SEL = (255, 118, 118, 255)
+_EYE_VISIBLE_SEL = (242, 246, 252, 235)
+_EYE_HIDDEN_SEL = (226, 234, 244, 200)
+_DOT_OFF_SEL = (224, 234, 246, 175)
 _WHITE = (255, 255, 255, 255)
 
 
@@ -35,6 +43,7 @@ class BadgeState:
     locked: bool = False
     unsaved: bool = False
     role: SpectrumRole = None
+    selected: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,9 +128,21 @@ def _eye_outline_points(
     return top + bottom[-2:0:-1]
 
 
-def _draw_dot(draw: ImageDraw.ImageDraw, color: tuple[int, int, int, int], radius: float) -> None:
+def _draw_dot(
+    draw: ImageDraw.ImageDraw,
+    color: tuple[int, int, int, int],
+    radius: float,
+    *,
+    outline: tuple[int, int, int, int] | None = None,
+    width: int = 0,
+) -> None:
     cx = cy = _CANVAS_SIZE / 2.0
-    draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=color)
+    draw.ellipse(
+        (cx - radius, cy - radius, cx + radius, cy + radius),
+        fill=color,
+        outline=outline,
+        width=width,
+    )
 
 
 def _draw_eye(
@@ -129,6 +150,7 @@ def _draw_eye(
     color: tuple[int, int, int, int],
     *,
     slashed: bool = False,
+    slash_color: tuple[int, int, int, int] = _HIDDEN_COLOR,
     line_width: int = 6,
 ) -> None:
     cx = cy = _CANVAS_SIZE / 2.0
@@ -137,9 +159,9 @@ def _draw_eye(
     pupil_r = 6.5 if not slashed else 5.5
     draw.ellipse((cx - pupil_r, cy - pupil_r, cx + pupil_r, cy + pupil_r), fill=color)
     if slashed:
-        draw.line((12, 52, 52, 12), fill=_HIDDEN_COLOR, width=8)
-        draw.ellipse((8, 48, 16, 56), fill=_HIDDEN_COLOR)
-        draw.ellipse((48, 8, 56, 16), fill=_HIDDEN_COLOR)
+        draw.line((12, 52, 52, 12), fill=slash_color, width=8)
+        draw.ellipse((8, 48, 16, 56), fill=slash_color)
+        draw.ellipse((48, 8, 56, 16), fill=slash_color)
 
 
 def _draw_padlock(
@@ -147,6 +169,7 @@ def _draw_padlock(
     color: tuple[int, int, int, int],
     *,
     filled: bool,
+    keyhole_color: tuple[int, int, int, int] = _WHITE,
 ) -> None:
     # Shackle arc
     draw.arc((20, 9, 44, 34), start=180, end=0, fill=color, width=6)
@@ -155,8 +178,8 @@ def _draw_padlock(
     body = (14, 28, 50, 56)
     if filled:
         draw.rounded_rectangle(body, radius=7, fill=color)
-        draw.ellipse((28, 37, 36, 45), fill=_WHITE)
-        draw.rectangle((30, 42, 34, 50), fill=_WHITE)
+        draw.ellipse((28, 37, 36, 45), fill=keyhole_color)
+        draw.rectangle((30, 42, 34, 50), fill=keyhole_color)
     else:
         draw.rounded_rectangle(body, radius=7, outline=color, width=6)
         draw.ellipse((28, 39, 36, 47), fill=color)
@@ -200,12 +223,25 @@ def _draw_vector_d(draw: ImageDraw.ImageDraw, color: tuple[int, int, int, int]) 
         draw.ellipse((px - 3, py - 3, px + 3, py + 3), fill=color)
 
 
-def _draw_role_badge(draw: ImageDraw.ImageDraw, role: Literal['reference', 'dark']) -> None:
-    bg = _BLUE if role == 'reference' else _DARK_BADGE
-    draw.rounded_rectangle((5, 5, 59, 59), radius=14, fill=bg)
+def _draw_role_badge(
+    draw: ImageDraw.ImageDraw,
+    role: Literal['reference', 'dark'],
+    *,
+    selected: bool = False,
+) -> None:
     if role == 'reference':
-        _draw_vector_r(draw, _WHITE)
+        if selected:
+            draw.rounded_rectangle((5, 5, 59, 59), radius=14, fill=_WHITE)
+            _draw_vector_r(draw, _BLUE)
+        else:
+            draw.rounded_rectangle((5, 5, 59, 59), radius=14, fill=_BLUE)
+            _draw_vector_r(draw, _WHITE)
+    elif selected:
+        draw.rounded_rectangle((5, 5, 59, 59), radius=14, fill=_DARK_BADGE_SEL,
+                               outline=_WHITE, width=5)
+        _draw_vector_d(draw, _WHITE)
     else:
+        draw.rounded_rectangle((5, 5, 59, 59), radius=14, fill=_DARK_BADGE)
         _draw_vector_d(draw, _WHITE)
 
 
@@ -258,7 +294,7 @@ def render_header_strip_png(metrics: BadgeStripMetrics) -> bytes:
     )
 
 
-@lru_cache(maxsize=128)
+@lru_cache(maxsize=256)
 def _render_row_strip_png_cached(
     slot_w: int,
     slot_h: int,
@@ -266,34 +302,50 @@ def _render_row_strip_png_cached(
     margin_x: int,
     state: BadgeState,
 ) -> bytes:
-    vis_img, vis_draw = _new_slot_canvas()
+    sel = state.selected
+    dot_color = _DOT_OFF_SEL if sel else _DOT_OFF
+    tiles: list[Image.Image] = []
+
+    canvas, draw = _new_slot_canvas()
     if state.visible:
-        _draw_eye(vis_draw, _INK_MUTED, line_width=5)
+        _draw_eye(draw, _EYE_VISIBLE_SEL if sel else _INK_MUTED, line_width=5)
     else:
-        _draw_eye(vis_draw, _DOT_OFF, slashed=True, line_width=5)
+        _draw_eye(
+            draw,
+            _EYE_HIDDEN_SEL if sel else _EYE_HIDDEN,
+            slashed=True,
+            slash_color=_HIDDEN_COLOR_SEL if sel else _HIDDEN_COLOR,
+            line_width=5,
+        )
+    tiles.append(_downsample(canvas, slot_w, slot_h))
 
-    lock_img, lock_draw = _new_slot_canvas()
+    canvas, draw = _new_slot_canvas()
     if state.locked:
-        _draw_padlock(lock_draw, _AMBER, filled=True)
+        _draw_padlock(
+            draw, _AMBER_SEL if sel else _AMBER, filled=True,
+            keyhole_color=_DARK_BADGE if sel else _WHITE,
+        )
     else:
-        _draw_dot(lock_draw, _DOT_OFF, radius=6.5)
+        _draw_dot(draw, dot_color, radius=6.5)
+    tiles.append(_downsample(canvas, slot_w, slot_h))
 
-    unsaved_img, unsaved_draw = _new_slot_canvas()
+    canvas, draw = _new_slot_canvas()
     if state.unsaved:
-        _draw_dot(unsaved_draw, _UNSAVED_COLOR, radius=16.0)
+        if sel:
+            _draw_dot(draw, _UNSAVED_COLOR_SEL, radius=16.0, outline=_WHITE, width=4)
+        else:
+            _draw_dot(draw, _UNSAVED_COLOR, radius=16.0)
     else:
-        _draw_dot(unsaved_draw, _DOT_OFF, radius=6.5)
+        _draw_dot(draw, dot_color, radius=6.5)
+    tiles.append(_downsample(canvas, slot_w, slot_h))
 
-    role_img, role_draw = _new_slot_canvas()
+    canvas, draw = _new_slot_canvas()
     if state.role in ('reference', 'dark'):
-        _draw_role_badge(role_draw, state.role)
+        _draw_role_badge(draw, state.role, selected=sel)
     else:
-        _draw_dot(role_draw, _DOT_OFF, radius=6.5)
+        _draw_dot(draw, dot_color, radius=6.5)
+    tiles.append(_downsample(canvas, slot_w, slot_h))
 
-    tiles = [
-        _downsample(canvas, slot_w, slot_h)
-        for canvas in (vis_img, lock_img, unsaved_img, role_img)
-    ]
     return _compose_strip_png(tiles, slot_w, slot_h, slot_gap, margin_x)
 
 
