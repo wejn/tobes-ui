@@ -254,6 +254,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         self._iid_to_badge_state: dict[str, BadgeState] = {}
         self._badge_metrics = compute_badge_metrics(1.0)
         self._badge_cache: BadgeImageCache | None = None
+        self._context_menu: tk.Menu | None = None
 
         super().__init__(
             parent,
@@ -560,37 +561,227 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         if cb is not None:
             cb(*args, **kwargs)
 
+    def _destroy_context_menu(self) -> None:
+        menu = getattr(self, '_context_menu', None)
+        if menu is not None:
+            try:
+                menu.destroy()
+            except tk.TclError:
+                pass
+            self._context_menu = None
+
+    @staticmethod
+    def _popup_menu(menu: tk.Menu, event) -> None:
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def _active_role_flags(self) -> tuple[bool, bool]:
+        cb = self._callbacks
+        if cb is None:
+            return (False, False)
+        has_ref = bool(
+            cb.is_reference is not None
+            and any(cb.is_reference(uid) for uid in self._uid_to_iid)
+        )
+        has_dark = bool(
+            cb.is_dark is not None
+            and any(cb.is_dark(uid) for uid in self._uid_to_iid)
+        )
+        return (has_ref, has_dark)
+
+    def _clear_both_roles(self) -> None:
+        cb = self._callbacks
+        if cb is None:
+            return
+        self._invoke(cb.on_reference_change, None, mode='unset')
+        if cb.on_dark_change is not None:
+            self._invoke(cb.on_dark_change, None, mode='unset')
+
+    def _build_single_row_menu(
+        self, menu: tk.Menu, uid: int, item: CapturedSpectrum | None
+    ) -> None:
+        cb = self._callbacks
+        uids = [uid]
+        is_vis = bool(item.visible) if item is not None else True
+        is_locked = bool(item.locked) if item is not None else False
+        is_ref = bool(cb.is_reference(uid)) if cb.is_reference is not None else False
+        is_dark = bool(cb.is_dark(uid)) if cb.is_dark is not None else False
+
+        menu.add_command(label='Select as active', command=lambda: self._invoke(cb.on_select, uids))
+        menu.add_separator()
+        menu.add_command(
+            label='Hide in overlays' if is_vis else 'Show in overlays',
+            command=lambda: self._invoke(cb.on_visibility_change, uids, mode='toggle'),
+        )
+        menu.add_command(
+            label='Unlock' if is_locked else 'Lock',
+            command=lambda: self._invoke(cb.on_locked_change, uids, mode='toggle'),
+        )
+        menu.add_command(
+            label='Clear Reference' if is_ref else 'Set as Reference (R)',
+            command=lambda: self._invoke(cb.on_reference_change, uids, mode='toggle'),
+        )
+        if self._has_dark_support():
+            menu.add_command(
+                label='Clear Dark' if is_dark else 'Set as Dark (D)',
+                command=lambda: self._invoke(cb.on_dark_change, uids, mode='toggle'),
+            )
+        menu.add_separator()
+        menu.add_command(label='Save…', command=lambda: self._invoke(cb.on_save, uids))
+        menu.add_command(label='Rename…', command=lambda: self._invoke(cb.on_rename, uids))
+        menu.add_command(label='Remove', command=lambda: self._invoke(cb.on_delete, uids))
+
+    def _build_multi_row_menu(self, menu: tk.Menu, uids: list[int]) -> None:
+        cb, n = self._callbacks, len(uids)
+        entries = (
+            (f'Show selected ({n})', cb.on_visibility_change, {'mode': 'set'}),
+            (f'Hide selected ({n})', cb.on_visibility_change, {'mode': 'unset'}),
+            (f'Lock selected ({n})', cb.on_locked_change, {'mode': 'set'}),
+            (f'Unlock selected ({n})', cb.on_locked_change, {'mode': 'unset'}),
+        )
+        for label, action, kw in entries:
+            menu.add_command(label=label, command=lambda a=action, k=kw: self._invoke(a, uids, **k))
+        menu.add_separator()
+        menu.add_command(
+            label=f'Save selected ({n})', command=lambda: self._invoke(cb.on_save, uids)
+        )
+        menu.add_command(
+            label=f'Remove selected ({n})', command=lambda: self._invoke(cb.on_delete, uids)
+        )
+
+    def _build_role_clear_menu(self, menu: tk.Menu) -> None:
+        cb = self._callbacks
+        menu.add_command(
+            label='Clear Reference',
+            command=lambda: self._invoke(cb.on_reference_change, None, mode='unset'),
+        )
+        menu.add_command(
+            label='Clear Dark',
+            command=lambda: self._invoke(cb.on_dark_change, None, mode='unset'),
+        )
+        menu.add_command(label='Clear Both', command=self._clear_both_roles)
+
+    def _build_bulk_menu(self, menu: tk.Menu) -> None:
+        cb = self._callbacks
+        uids = list(self._uid_to_iid.keys())
+        has_ref, has_dark = self._active_role_flags()
+        entries = (
+            ('Show all in overlays', cb.on_visibility_change, {'mode': 'set'}),
+            ('Hide all in overlays', cb.on_visibility_change, {'mode': 'unset'}),
+            ('Lock all', cb.on_locked_change, {'mode': 'set'}),
+            ('Unlock all', cb.on_locked_change, {'mode': 'unset'}),
+            ('Save all unsaved', cb.on_save, {}),
+        )
+        for label, action, kw in entries:
+            menu.add_command(label=label, command=lambda a=action, k=kw: self._invoke(a, uids, **k))
+        if has_ref:
+            menu.add_command(
+                label='Clear Reference',
+                command=lambda: self._invoke(cb.on_reference_change, None, mode='unset'),
+            )
+        if self._has_dark_support() and has_dark:
+            menu.add_command(
+                label='Clear Dark',
+                command=lambda: self._invoke(cb.on_dark_change, None, mode='unset'),
+            )
+        menu.add_separator()
+        menu.add_command(label='Load spectra…', command=lambda: self._invoke(cb.on_add_files))
+
+    def build_context_menu(
+        self, region: str, col_key: str | None, iid: str | None
+    ) -> tk.Menu | None:
+        """Build a context menu for the target region, or ``None`` for direct actions."""
+        if self._callbacks is None:
+            return None
+
+        if region in ('tree', 'cell') and iid in self._iid_to_uid:
+            current_sel = tuple(self.selection())
+            if iid not in current_sel:
+                self.selection_set((iid,))
+                selected_iids = (iid,)
+            else:
+                selected_iids = current_sel
+            uids = [self._iid_to_uid[sel] for sel in selected_iids if sel in self._iid_to_uid]
+            menu = tk.Menu(self, tearoff=False)
+            if len(uids) == 1:
+                self._build_single_row_menu(menu, uids[0], self._item_for_iid(selected_iids[0]))
+            else:
+                self._build_multi_row_menu(menu, uids)
+            return menu
+
+        if region == 'heading' and col_key == 'role':
+            has_ref, has_dark = self._active_role_flags()
+            if has_ref and has_dark and self._callbacks.on_dark_change is not None:
+                menu = tk.Menu(self, tearoff=False)
+                self._build_role_clear_menu(menu)
+                return menu
+            return None
+
+        if region == 'nothing' or (region == 'heading' and col_key == 'name'):
+            menu = tk.Menu(self, tearoff=False)
+            self._build_bulk_menu(menu)
+            return menu
+
+        return None
+
+    def _open_context_menu(self, event, region: str, col_key: str | None, iid: str | None) -> bool:
+        menu = self.build_context_menu(region, col_key, iid)
+        if menu is None:
+            return False
+        self._destroy_context_menu()
+        self._context_menu = menu
+        self._popup_menu(menu, event)
+        return True
+
+    def _handle_heading_click(self, event, col_key: str | None) -> None:
+        if event.num not in (1, 2, 3):
+            return
+        cb = self._callbacks
+        uids = list(self._uid_to_iid.keys())  # all
+        num_to_mode = {1: 'set', 2: 'toggle', 3: 'unset'}
+        match col_key:
+            case 'visible':
+                self._invoke(cb.on_visibility_change, uids, mode=num_to_mode[event.num])
+            case 'locked':
+                self._invoke(cb.on_locked_change, uids, mode=num_to_mode[event.num])
+            case 'unsaved':
+                self._invoke(cb.on_save, uids)
+            case 'role':
+                if event.num == 3:
+                    if not self._open_context_menu(event, 'heading', col_key, None):
+                        self._clear_both_roles()
+            case 'name':
+                if event.num == 3:
+                    self._open_context_menu(event, 'heading', col_key, None)
+            case _:
+                LOGGER.debug('action %s has no click-%d handler', col_key, event.num)
+
     def _on_click(self, event):
-        """Handler for clicking headings and badge strip slots on the history."""
+        """Handler for clicking headings, badge strip slots, and context menus."""
         if self._callbacks is None:
             return
         region = self.identify_region(event.x, event.y)
         cb = self._callbacks
         if region == 'heading':
-            if event.num not in (1, 2, 3):
-                return
             col_key = self._resolve_target_key(event.x, self.identify_column(event.x), region, None)
-            uids = list(self._uid_to_iid.keys())  # all
-            num_to_mode = {1: 'set', 2: 'toggle', 3: 'unset'}
-            match col_key:
-                case 'visible':
-                    self._invoke(cb.on_visibility_change, uids, mode=num_to_mode[event.num])
-                case 'locked':
-                    self._invoke(cb.on_locked_change, uids, mode=num_to_mode[event.num])
-                case 'unsaved':
-                    self._invoke(cb.on_save, uids)
-                case 'role':
-                    if event.num == 3:
-                        self._invoke(cb.on_reference_change, None, mode='unset')
-                        if cb.on_dark_change is not None:
-                            self._invoke(cb.on_dark_change, None, mode='unset')
-                case _:
-                    LOGGER.debug('action %s has no click-%d handler', col_key, event.num)
-        elif region == 'tree' and event.num == 2 and cb.on_dark_change is not None:
+            self._handle_heading_click(event, col_key)
+        elif region in ('tree', 'cell'):
             iid = self.identify_row(event.y)
-            col_key = self._resolve_target_key(event.x, self.identify_column(event.x), region, iid)
-            if col_key == 'role' and iid in self._iid_to_uid:
-                self._invoke(cb.on_dark_change, [self._iid_to_uid[iid]], mode='toggle')
+            if event.num == 3:
+                col_key = self._resolve_target_key(
+                    event.x, self.identify_column(event.x), region, iid
+                )
+                self._open_context_menu(event, region, col_key, iid)
+            elif region == 'tree' and event.num == 2 and cb.on_dark_change is not None:
+                col_key = self._resolve_target_key(
+                    event.x, self.identify_column(event.x), region, iid
+                )
+                if col_key == 'role' and iid in self._iid_to_uid:
+                    self._invoke(cb.on_dark_change, [self._iid_to_uid[iid]], mode='toggle')
+        elif region == 'nothing' and event.num == 3:
+            self._open_context_menu(event, region, None, None)
 
     def _dispatch_row_double_click(self, event, region: str) -> None:
         cb = self._callbacks

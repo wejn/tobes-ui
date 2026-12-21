@@ -437,3 +437,222 @@ def test_history_treeview_badge_column_scales_at_200_percent_dpi_and_refresh(tk_
         assert refreshed == [True]
     finally:
         tk_root.tk.call('tk', 'scaling', orig_scaling)
+
+
+def _menu_labels_and_invoke(menu: tk.Menu) -> tuple[list[str], dict[str, int]]:
+    end = menu.index('end')
+    if end is None:
+        return ([], {})
+    labels = []
+    index_by_label = {}
+    for idx in range(end + 1):
+        if menu.type(idx) == 'separator':
+            continue
+        label = str(menu.entrycget(idx, 'label'))
+        labels.append(label)
+        index_by_label[label] = idx
+    return (labels, index_by_label)
+
+
+def _make_context_menu_fixture(tk_root):
+    calls = []
+    item_a = CapturedSpectrum(
+        spectrum=make_spectrum({500: 100.0}, name='Alpha'),
+        visible=True,
+        locked=False,
+        dirty=True,
+    )
+    item_b = CapturedSpectrum(
+        spectrum=make_spectrum({500: 200.0}, name='Beta'),
+        visible=False,
+        locked=True,
+        dirty=False,
+    )
+    items = {item_a.uid: item_a, item_b.uid: item_b}
+    ref_uids: set[int] = set()
+    dark_uids: set[int] = set()
+
+    callbacks = HistoryCallbacks(
+        on_select=lambda uids: calls.append(('select', uids)),
+        on_visibility_change=lambda uids, mode='toggle': calls.append(('vis', uids, mode)),
+        on_locked_change=lambda uids, mode='toggle': calls.append(('lock', uids, mode)),
+        on_reference_change=lambda uids, mode='toggle': calls.append(('ref', uids, mode)),
+        on_dark_change=lambda uids, mode='toggle': calls.append(('dark', uids, mode)),
+        on_save=lambda uids: calls.append(('save', uids)),
+        on_rename=lambda uids: calls.append(('rename', uids)),
+        on_delete=lambda uids: calls.append(('delete', uids)),
+        on_add_files=lambda: calls.append(('add_files',)),
+        get_item=items.get,
+        is_reference=lambda uid: uid in ref_uids,
+        is_dark=lambda uid: uid in dark_uids,
+    )
+    tv = HistoryTreeview(tk_root, callbacks=callbacks)
+    tv.add_item(item_a)
+    tv.add_item(item_b)
+    return tv, item_a, item_b, ref_uids, dark_uids, calls
+
+
+def test_history_treeview_single_and_multi_row_context_menu(tk_root):
+    tv, item_a, item_b, ref_uids, dark_uids, calls = _make_context_menu_fixture(tk_root)
+    iid_a = tv._uid_to_iid[item_a.uid]
+    iid_b = tv._uid_to_iid[item_b.uid]
+    ref_uids.add(item_a.uid)
+    dark_uids.add(item_b.uid)
+
+    # Right-clicking unselected row selects it and builds single-row menu for item_a
+    tv.selection_set((iid_b,))
+    menu_a = tv.build_context_menu('tree', 'visible', iid_a)
+    assert menu_a is not None
+    assert list(tv.selection()) == [iid_a]
+    labels_a, idx_a = _menu_labels_and_invoke(menu_a)
+    assert labels_a == [
+        'Select as active',
+        'Hide in overlays',
+        'Lock',
+        'Clear Reference',
+        'Set as Dark (D)',
+        'Save…',
+        'Rename…',
+        'Remove',
+    ]
+    for label in labels_a:
+        menu_a.invoke(idx_a[label])
+    assert calls == [
+        ('select', [item_a.uid]),
+        ('vis', [item_a.uid], 'toggle'),
+        ('lock', [item_a.uid], 'toggle'),
+        ('ref', [item_a.uid], 'toggle'),
+        ('dark', [item_a.uid], 'toggle'),
+        ('save', [item_a.uid]),
+        ('rename', [item_a.uid]),
+        ('delete', [item_a.uid]),
+    ]
+    menu_a.destroy()
+
+    # Hidden, locked, dark item shows inverted labels
+    calls.clear()
+    menu_b = tv.build_context_menu('cell', 'name', iid_b)
+    assert menu_b is not None
+    assert list(tv.selection()) == [iid_b]
+    labels_b, _idx_b = _menu_labels_and_invoke(menu_b)
+    assert 'Show in overlays' in labels_b
+    assert 'Unlock' in labels_b
+    assert 'Set as Reference (R)' in labels_b
+    assert 'Clear Dark' in labels_b
+    menu_b.destroy()
+
+    # Multi-selection row menu preserves selection and invokes callbacks for all selected UIDs
+    tv.selection_set((iid_a, iid_b))
+    multi = tv.build_context_menu('tree', 'name', iid_a)
+    assert multi is not None
+    assert set(tv.selection()) == {iid_a, iid_b}
+    multi_labels, multi_idx = _menu_labels_and_invoke(multi)
+    assert multi_labels == [
+        'Show selected (2)',
+        'Hide selected (2)',
+        'Lock selected (2)',
+        'Unlock selected (2)',
+        'Save selected (2)',
+        'Remove selected (2)',
+    ]
+    for label in multi_labels:
+        multi.invoke(multi_idx[label])
+    both = [item_a.uid, item_b.uid]
+    assert calls == [
+        ('vis', both, 'set'),
+        ('vis', both, 'unset'),
+        ('lock', both, 'set'),
+        ('lock', both, 'unset'),
+        ('save', both),
+        ('delete', both),
+    ]
+    multi.destroy()
+
+
+def test_history_treeview_heading_and_empty_area_context_menus(tk_root):
+    tv, item_a, item_b, ref_uids, dark_uids, calls = _make_context_menu_fixture(tk_root)
+    popped = []
+    tv._popup_menu = lambda menu, event: popped.append((menu, event))
+    both = [item_a.uid, item_b.uid]
+
+    # Direct right-clicks on visible/locked/unsaved headings dispatch without creating a menu
+    tv.identify_region = lambda _x, _y: 'heading'
+    tv.identify_column = lambda _x: '#0'
+    for slot in ('visible', 'locked', 'unsaved'):
+        assert tv.build_context_menu('heading', slot, None) is None
+        tv._on_click(SimpleNamespace(x=tv._metrics.slot_center_x(slot), y=5, num=3,
+                                     x_root=10, y_root=10))
+    assert calls == [
+        ('vis', both, 'unset'),
+        ('lock', both, 'unset'),
+        ('save', both),
+    ]
+    assert not popped
+
+    # Role heading: direct clear when only Reference (or only Dark) is active
+    role_x = tv._metrics.slot_center_x('role')
+    calls.clear()
+    ref_uids.add(item_a.uid)
+    assert tv.build_context_menu('heading', 'role', None) is None
+    tv._on_click(SimpleNamespace(x=role_x, y=5, num=3, x_root=10, y_root=10))
+    assert calls == [('ref', None, 'unset'), ('dark', None, 'unset')]
+    assert not popped
+
+    calls.clear()
+    ref_uids.clear()
+    dark_uids.add(item_b.uid)
+    assert tv.build_context_menu('heading', 'role', None) is None
+    tv._on_click(SimpleNamespace(x=role_x, y=5, num=3, x_root=10, y_root=10))
+    assert calls == [('ref', None, 'unset'), ('dark', None, 'unset')]
+    assert not popped
+
+    # Role heading: disambiguation menu when BOTH Reference and Dark are active
+    calls.clear()
+    ref_uids.add(item_a.uid)
+    tv._on_click(SimpleNamespace(x=role_x, y=5, num=3, x_root=10, y_root=10))
+    assert len(popped) == 1
+    role_menu = popped.pop()[0]
+    role_labels, role_idx = _menu_labels_and_invoke(role_menu)
+    assert role_labels == ['Clear Reference', 'Clear Dark', 'Clear Both']
+    for label in role_labels:
+        role_menu.invoke(role_idx[label])
+    assert calls == [
+        ('ref', None, 'unset'),
+        ('dark', None, 'unset'),
+        ('ref', None, 'unset'),
+        ('dark', None, 'unset'),
+    ]
+
+    # Bulk menu on Name heading and empty 'nothing' region
+    for region, col_id, col_key in (('heading', '#1', 'name'), ('nothing', '#0', None)):
+        calls.clear()
+        tv.identify_region = lambda _x, _y, r=region: r
+        tv.identify_column = lambda _x, c=col_id: c
+        tv._on_click(SimpleNamespace(x=10, y=5, num=3, x_root=10, y_root=10))
+        assert len(popped) == 1
+        bulk_menu = popped.pop()[0]
+        assert col_key in ('name', None)
+        bulk_labels, bulk_idx = _menu_labels_and_invoke(bulk_menu)
+        assert bulk_labels == [
+            'Show all in overlays',
+            'Hide all in overlays',
+            'Lock all',
+            'Unlock all',
+            'Save all unsaved',
+            'Clear Reference',
+            'Clear Dark',
+            'Load spectra…',
+        ]
+        for label in bulk_labels:
+            bulk_menu.invoke(bulk_idx[label])
+        assert calls == [
+            ('vis', both, 'set'),
+            ('vis', both, 'unset'),
+            ('lock', both, 'set'),
+            ('lock', both, 'unset'),
+            ('save', both),
+            ('ref', None, 'unset'),
+            ('dark', None, 'unset'),
+            ('add_files',),
+        ]
+    tv._destroy_context_menu()
