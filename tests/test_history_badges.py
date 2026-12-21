@@ -19,18 +19,6 @@ from tobes_ui.history_badges import (
 # pylint: disable=missing-function-docstring
 
 
-@pytest.fixture(name='tk_root')
-def _tk_root_fixture():
-    try:
-        root = tk.Tk()
-        root.withdraw()
-    except tk.TclError as exc:
-        pytest.skip(f'Cannot open Tk display: {exc}')
-        return
-    yield root
-    root.destroy()
-
-
 def test_badge_metrics_scale_monotonically_and_stay_compact():
     m1 = compute_badge_metrics(1.0)
     m144 = compute_badge_metrics(1.44)
@@ -97,23 +85,32 @@ def test_all_badge_states_and_header_render_distinct_rgba_pngs():
     assert header_png not in seen_pngs
 
 
-def test_badge_image_cache_creates_and_reuses_photoimages(tk_root):
-    metrics = compute_badge_metrics(1.5)
-    cache = BadgeImageCache(tk_root, metrics)
+def test_badge_image_cache_creates_and_reuses_photoimages():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Cannot open Tk display: {exc}')
+        return
+    try:
+        root.withdraw()
+        metrics = compute_badge_metrics(1.5)
+        cache = BadgeImageCache(root, metrics)
 
-    h1 = cache.header_photo()
-    h2 = cache.header_photo()
-    assert h1 is h2
-    assert h1.width() == metrics.strip_width
-    assert h1.height() == metrics.strip_height
+        h1 = cache.header_photo()
+        h2 = cache.header_photo()
+        assert h1 is h2
+        assert h1.width() == metrics.strip_width
+        assert h1.height() == metrics.strip_height
 
-    s_ref = BadgeState(visible=True, locked=True, unsaved=True, role='reference')
-    s_dark = BadgeState(visible=False, locked=False, unsaved=False, role='dark')
-    r1 = cache.row_photo(s_ref)
-    r2 = cache.row_photo(s_ref)
-    d1 = cache.row_photo(s_dark)
+        s_ref = BadgeState(visible=True, locked=True, unsaved=True, role='reference')
+        s_dark = BadgeState(visible=False, locked=False, unsaved=False, role='dark')
+        r1 = cache.row_photo(s_ref)
+        r2 = cache.row_photo(s_ref)
+        d1 = cache.row_photo(s_dark)
 
-    assert r1 is r2
-    assert r1 is not d1
-    assert r1.width() == metrics.strip_width
-    assert r1.height() == metrics.strip_height
+        assert r1 is r2
+        assert r1 is not d1
+        assert r1.width() == metrics.strip_width
+        assert r1.height() == metrics.strip_height
+    finally:
+        root.destroy()

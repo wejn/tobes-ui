@@ -12,20 +12,34 @@ from tkinter import font as tkfont, ttk
 
 from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.common_gui import ui_dpi_scale
+from tobes_ui.history_badges import (
+    BadgeImageCache,
+    BadgeState,
+    BadgeStripMetrics,
+    FLAG_SLOTS,
+    SpectrumRole,
+    compute_badge_metrics,
+)
 from tobes_ui.logger import LOGGER
 from tobes_ui.tooltip import DynamicToolTip
 from tobes_ui.types import split_typed_name
 from tobes_ui.ui_elements import ActionSpec, ShortcutRegistry, format_shortcuts
 
-_HISTORY_LEGEND = "Columns: V=Visible  L=Locked  D=Dirty  R=Reference"
+_HISTORY_LEGEND = "Icons: Eye=Visible  Lock=Locked  Dot=Unsaved (U)  Badge=Ref (R)"
+_HISTORY_LEGEND_WITH_DARK = (
+    "Icons: Eye=Visible  Lock=Locked  Dot=Unsaved (U)  Badge=Role (R/D)"
+)
 _SHORTCUTS_PER_ROW = 3
+_SHIFT_MASK = 0x0001
+_TREEVIEW_STYLE = 'History.Treeview'
 
 _HISTORY_SHORTCUT_DEFS = (
     ('history_select', 'Select', '_on_select', ('<Return>',), True),
     ('history_vis_toggle', 'Vis', '_on_vis_toggle', ('<v>', '<V>'), True),
     ('history_lock_toggle', 'Lock', '_on_lock_toggle', ('<l>', '<L>'), True),
     ('history_ref_toggle', 'Ref', '_on_ref_toggle', ('<r>', '<R>'), True),
-    ('history_save', 'Save', '_on_save', ('<d>', '<D>'), True),
+    ('history_dark_toggle', 'Dark', '_on_dark_toggle', ('<d>', '<D>'), False),
+    ('history_save', 'Save', '_on_save', ('<s>', '<S>'), True),
     ('history_rename', 'Rename', '_on_rename', ('<n>', '<N>'), True),
     ('history_delete', 'Remove', '_on_delete', ('<Delete>', '<KeyPress-Delete>'), True),
     ('history_select_all', 'Select all', '_on_select_all', ('<Control-a>',), True),
@@ -33,11 +47,11 @@ _HISTORY_SHORTCUT_DEFS = (
 )
 
 
-def _build_history_shortcuts_text() -> str:
+def _build_history_shortcuts_text(*, include_dark: bool = False) -> str:
     entries = [
         f'{"/".join(format_shortcuts(shortcuts))}={label}'
-        for _name, label, _method, shortcuts, show in _HISTORY_SHORTCUT_DEFS
-        if show
+        for name, label, _method, shortcuts, show in _HISTORY_SHORTCUT_DEFS
+        if show or (include_dark and name == 'history_dark_toggle')
     ]
     entries.append('Ctrl+O=Load')
     rows = [
@@ -62,34 +76,44 @@ def _display_file_name(file_name: str | None) -> str | None:
 
 
 _HISTORY_SHORTCUTS = _build_history_shortcuts_text()
+_HISTORY_SHORTCUTS_WITH_DARK = _build_history_shortcuts_text(include_dark=True)
 
 _HEADING_TOOLTIPS = {
     'visible': (
-        "V (Visible): · shown in overlays, ✗ hidden\n"
+        "Visible: eye shown in overlays, slashed eye hidden\n"
         "Heading click: Left=show all, Middle=toggle all, Right=hide all"
     ),
     'locked': (
-        "L (Locked): ✓ kept on eviction, · evictable\n"
+        "Locked: amber padlock kept on eviction, dot evictable\n"
         "Heading click: Left=lock all, Middle=toggle all, Right=unlock all"
     ),
-    'dirty': (
-        "D (Dirty): ! unsaved changes, · saved\n"
-        "Heading click: save all dirty spectra"
+    'unsaved': (
+        "Unsaved (U): red dot unsaved changes, dot saved\n"
+        "Heading click: save all unsaved spectra"
     ),
-    'reference': (
-        "R (Reference): R active reference, · regular\n"
+    'role': (
+        "Role (R): R active reference, dot regular\n"
         "Heading click: Right-click=clear reference"
     ),
     'name': "Name: spectrum title (bold=current, green=live, gray=hidden)",
 }
 
+_ROLE_HEADING_TOOLTIP_WITH_DARK = (
+    "Role (R/D): R active reference, D active dark, dot regular\n"
+    "Heading click: Right-click=clear reference/dark"
+)
+
 _CELL_COL_HINTS = {
-    'visible': "Double-click V: toggle overlay visibility",
-    'locked': "Double-click L: toggle lock (protects from history eviction)",
-    'dirty': "Double-click D: save spectrum as JSON",
-    'reference': "Double-click R: set/clear reference spectrum",
+    'visible': "Double-click eye: toggle overlay visibility",
+    'locked': "Double-click lock: toggle lock (protects from history eviction)",
+    'unsaved': "Double-click U dot: save spectrum as JSON",
+    'role': "Double-click R: set/clear reference spectrum",
     'name': "Double-click Name: select as active spectrum",
 }
+
+_ROLE_CELL_HINT_WITH_DARK = (
+    "Double-click R/D: toggle reference (Shift/Middle-click: toggle dark)"
+)
 
 
 def _resolve_font(font_spec: str, fallback: tkfont.Font) -> tkfont.Font:
@@ -102,6 +126,32 @@ def _resolve_font(font_spec: str, fallback: tkfont.Font) -> tkfont.Font:
             return tkfont.Font(font=font_spec)
         except tk.TclError:
             return fallback
+
+
+def _strip_tree_indicator(layout: list) -> list:
+    """Recursively remove ``Treeitem.indicator`` from a Treeview.Item layout."""
+    out = []
+    for elem, opts in layout:
+        if elem == 'Treeitem.indicator':
+            continue
+        new_opts = dict(opts)
+        if 'children' in new_opts:
+            new_opts['children'] = _strip_tree_indicator(new_opts['children'])
+        out.append((elem, new_opts))
+    return out
+
+
+def _heading_image_left(layout: list) -> list:
+    """Place ``Treeheading.image`` on the left to align with ``#0`` row icons."""
+    out = []
+    for elem, opts in layout:
+        new_opts = dict(opts)
+        if elem == 'Treeheading.image':
+            new_opts['side'] = 'left'
+        if 'children' in new_opts:
+            new_opts['children'] = _heading_image_left(new_opts['children'])
+        out.append((elem, new_opts))
+    return out
 
 
 @dataclass(frozen=True)
@@ -147,12 +197,14 @@ class HistoryCallbacks:  # pylint: disable=too-many-instance-attributes
     on_visibility_change: Callable[..., None] | None = None
     on_locked_change: Callable[..., None] | None = None
     on_reference_change: Callable[..., None] | None = None
+    on_dark_change: Callable[..., None] | None = None
     on_save: Callable[[list[int]], None] | None = None
     on_rename: Callable[[list[int]], None] | None = None
     on_delete: Callable[[list[int]], None] | None = None
     on_add_files: Callable[[], None] | None = None
     get_item: Callable[[int], CapturedSpectrum | None] | None = None
     is_reference: Callable[[int], bool] | None = None
+    is_dark: Callable[[int], bool] | None = None
 
 
 def with_selection(func):
@@ -170,25 +222,16 @@ def with_selection(func):
     return wrapper
 
 
-class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
-    """Implements Treeview for SpectrumHistory"""
+class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-many-instance-attributes
+    """Implements Treeview for SpectrumHistory with a ``#0`` badge icon strip."""
+
+    FLAG_SLOTS = FLAG_SLOTS
 
     HISTORY_COLUMNS = {
-        'visible': HistoryColumn(text='V', anchor='center', width=24, stretch=False,
-                                 reader=lambda e: '·' if e.visible else '✗',
-                                 sample_values=('·', '✗')),
-        'locked': HistoryColumn(text='L', anchor='center', width=24, stretch=False,
-                                reader=lambda e: '✓' if e.locked else '·',
-                                sample_values=('✓', '·')),
-        'dirty': HistoryColumn(text='D', anchor='center', width=24, stretch=False,
-                               reader=lambda e: '!' if e.dirty else '·',
-                               sample_values=('!', '·')),
-        'reference': HistoryColumn(text='R', anchor='center', width=24, stretch=False,
-                                   reader=lambda _e: '·',
-                                   sample_values=('R', '·')),
         'name': HistoryColumn(
             text='Name', anchor='w', width=120, stretch=True,
-            reader=lambda e: 'Last acquisition' if e.live else str(e.spectrum.graph_title())),
+            reader=lambda e: 'Last acquisition' if e.live else str(e.spectrum.graph_title()),
+        ),
     }
 
     CURRENT_TAG = 'current'
@@ -208,12 +251,16 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
         self._current_iid = None  # currently active iid in the treeview
         self._uid_to_iid = {}  # unique id to insertion index
         self._iid_to_uid = {}  # insertion index to unique id
+        self._iid_to_badge_state: dict[str, BadgeState] = {}
+        self._badge_metrics = compute_badge_metrics(1.0)
+        self._badge_cache: BadgeImageCache | None = None
 
         super().__init__(
-                parent,
-                columns=list(self.HISTORY_COLUMNS.keys()),
-                show="headings",
-                **kwargs
+            parent,
+            style=_TREEVIEW_STYLE,
+            columns=list(self.HISTORY_COLUMNS.keys()),
+            show="tree headings",
+            **kwargs,
         )
 
         self._configure_columns_and_tags()
@@ -227,11 +274,55 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
 
         self._tooltip = DynamicToolTip(self, self._tooltip_for_event)
 
+    @property
+    def _metrics(self) -> BadgeStripMetrics:
+        return getattr(self, '_badge_metrics', None) or compute_badge_metrics(1.0)
+
+    def _apply_badge_style(
+        self,
+        style: ttk.Style,
+        eff_scale: float,
+        metrics: BadgeStripMetrics,
+        linespace: int,
+    ) -> None:
+        """Configure the custom ``History.Treeview`` layout, indent, and rowheight."""
+        try:
+            style.layout(
+                f'{_TREEVIEW_STYLE}.Item',
+                _strip_tree_indicator(style.layout('Treeview.Item')),
+            )
+            style.layout(
+                f'{_TREEVIEW_STYLE}.Heading',
+                _heading_image_left(style.layout('Treeview.Heading')),
+            )
+        except tk.TclError:
+            pass
+
+        rowheight = max(
+            int(round(20 * eff_scale)),
+            linespace + int(round(4 * eff_scale)),
+            metrics.strip_height + int(round(4 * eff_scale)),
+        )
+        style.configure(_TREEVIEW_STYLE, indent=0, rowheight=rowheight)
+
+    def _refresh_row_images(self, cache: BadgeImageCache) -> None:
+        """Re-apply row badge strip images from ``cache`` before swapping caches."""
+        for iid in self.get_children():
+            item = self._item_for_iid(iid)
+            if item is not None:
+                state = self._badge_state_for(item)
+            else:
+                state = self._iid_to_badge_state.get(iid, BadgeState())
+            self._iid_to_badge_state[iid] = state
+            self.item(iid, image=cache.row_photo(state))
+
     def _configure_columns_and_tags(self) -> None:
-        """Configure tightly sized flag columns, name stretching, and row tags."""
+        """Configure the ``#0`` badge strip, stretched name column, and row tags."""
         style = ttk.Style(self)
-        default_font_name = style.lookup('Treeview', 'font') or 'TkDefaultFont'
-        default_font = _resolve_font(default_font_name, tkfont.nametofont('TkDefaultFont'))
+        default_font = _resolve_font(
+            style.lookup('Treeview', 'font') or 'TkDefaultFont',
+            tkfont.nametofont('TkDefaultFont'),
+        )
         bold_font = default_font.copy()
         bold_font.configure(weight='bold')
         heading_font = _resolve_font(
@@ -240,10 +331,24 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
         )
         measure_fonts = (default_font, bold_font, heading_font)
         self._name_measure_fonts = (bold_font, heading_font)
-        scale = ui_dpi_scale(self)
+        eff_scale = max(1.0, float(ui_dpi_scale(self)))
+        metrics = compute_badge_metrics(eff_scale)
+
+        linespace = max(default_font.metrics('linespace'), bold_font.metrics('linespace'))
+        self._apply_badge_style(style, eff_scale, metrics, linespace)
+
+        new_cache = BadgeImageCache(self, metrics)
+        self.heading('#0', text='', image=new_cache.header_photo(), anchor='w')
+        self.column(
+            '#0',
+            width=metrics.column_width,
+            minwidth=metrics.column_width,
+            anchor='w',
+            stretch=False,
+        )
 
         for col, config in self.HISTORY_COLUMNS.items():
-            width, minwidth = _compute_column_width(config, measure_fonts, scale=scale)
+            width, minwidth = _compute_column_width(config, measure_fonts, scale=eff_scale)
             self.heading(col, text=config.text)
             self.column(
                 col,
@@ -253,12 +358,17 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
                 stretch=config.stretch,
             )
 
+        # Re-apply row images before replacing self._badge_cache so Tk never drops live photos.
+        self._refresh_row_images(new_cache)
+        self._badge_metrics = metrics
+        self._badge_cache = new_cache
+
         self.tag_configure(self.CURRENT_TAG, font=bold_font, background='lightgray')
         self.tag_configure(self.NOT_VISIBLE_TAG, foreground='lightgray')
         self.tag_configure(self.LIVE_TAG, foreground='green')
 
     def refresh_columns(self) -> None:
-        """Recompute column widths, minwidths, and row tag fonts (e.g. after DPI change)."""
+        """Recompute badge strip, column widths, row height, and fonts (e.g. after DPI change)."""
         self._configure_columns_and_tags()
 
     def _register_shortcuts(self, shortcut_registry: ShortcutRegistry | None) -> None:
@@ -278,7 +388,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
     def natural_width(self) -> int:
         """Return total width needed to show all columns and full entry names."""
         scale = ui_dpi_scale(self)
-        fixed_w = sum(
+        fixed_w = int(self.column('#0', 'width')) + sum(
             int(self.column(col, 'width'))
             for col, cfg in self.HISTORY_COLUMNS.items()
             if not cfg.stretch
@@ -312,6 +422,22 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
             return keys[idx]
         return None
 
+    def _resolve_target_key(
+        self, x: int, col_id: str, region: str, iid: str | None
+    ) -> str | None:
+        """Resolve a pointer X position and Treeview column id to a slot or column key."""
+        if col_id == '#0':
+            col_x0 = 0
+            if region in ('tree', 'cell') and iid:
+                try:
+                    box = self.bbox(iid, '#0')
+                except (tk.TclError, AttributeError):
+                    box = ''
+                if box:
+                    col_x0 = int(box[0])
+            return self._metrics.slot_at_x(x - col_x0)
+        return self._column_key_from_id(col_id)
+
     def _item_for_iid(self, iid: str | None) -> CapturedSpectrum | None:
         if not iid or self._callbacks is None or self._callbacks.get_item is None:
             return None
@@ -320,20 +446,59 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
             return None
         return self._callbacks.get_item(uid)
 
+    def _has_dark_support(self) -> bool:
+        cb = self._callbacks
+        return cb is not None and (cb.on_dark_change is not None or cb.is_dark is not None)
+
     def _is_reference(self, item: CapturedSpectrum) -> bool:
         cb = self._callbacks.is_reference if self._callbacks is not None else None
         return bool(cb(item.uid)) if cb is not None else False
+
+    def _is_dark(self, item: CapturedSpectrum) -> bool:
+        cb = self._callbacks.is_dark if self._callbacks is not None else None
+        return bool(cb(item.uid)) if cb is not None else False
+
+    def _role_for(self, item: CapturedSpectrum) -> SpectrumRole:
+        if self._is_reference(item):
+            return 'reference'
+        if self._is_dark(item):
+            return 'dark'
+        return None
+
+    def _badge_state_for(self, item: CapturedSpectrum) -> BadgeState:
+        return BadgeState(
+            visible=bool(item.visible),
+            locked=bool(item.locked),
+            unsaved=bool(item.dirty),
+            role=self._role_for(item),
+        )
+
+    def _legend_text(self) -> str:
+        return _HISTORY_LEGEND_WITH_DARK if self._has_dark_support() else _HISTORY_LEGEND
+
+    def _shortcuts_text(self) -> str:
+        return _HISTORY_SHORTCUTS_WITH_DARK if self._has_dark_support() else _HISTORY_SHORTCUTS
 
     def tooltip_text_for(
         self, region: str, col_key: str | None, iid: str | None
     ) -> str:
         """Build context-aware tooltip text for the hovered Treeview region."""
-        if region == 'heading':
-            col_desc = _HEADING_TOOLTIPS.get(col_key or '', _HISTORY_LEGEND)
-            return f'{col_desc}\n{_HISTORY_SHORTCUTS}'
+        legend = self._legend_text()
+        shortcuts = self._shortcuts_text()
+        has_dark = self._has_dark_support()
 
-        if region == 'cell':
-            col_hint = _CELL_COL_HINTS.get(col_key or '', 'Double-click: toggle/select item')
+        if region == 'heading':
+            if col_key == 'role' and has_dark:
+                col_desc = _ROLE_HEADING_TOOLTIP_WITH_DARK
+            else:
+                col_desc = _HEADING_TOOLTIPS.get(col_key or '', legend)
+            return f'{col_desc}\n{shortcuts}'
+
+        if region in ('tree', 'cell'):
+            if col_key == 'role' and has_dark:
+                col_hint = _ROLE_CELL_HINT_WITH_DARK
+            else:
+                col_hint = _CELL_COL_HINTS.get(col_key or '', 'Double-click: toggle/select item')
             item = self._item_for_iid(iid)
             if item is not None:
                 title = (
@@ -353,8 +518,9 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
                 flags.append('visible' if item.visible else 'hidden')
                 flags.append('locked' if item.locked else 'unlocked')
                 flags.append('unsaved' if item.dirty else 'saved')
-                if self._is_reference(item):
-                    flags.append('reference')
+                role = self._role_for(item)
+                if role is not None:
+                    flags.append(role)
                 lines = [title]
                 file_basename = _display_file_name(item.file_name)
                 if file_basename is not None:
@@ -362,22 +528,22 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
                 lines.extend([
                     f"Flags: {', '.join(flags)}",
                     col_hint,
-                    _HISTORY_SHORTCUTS,
+                    shortcuts,
                 ])
                 return '\n'.join(lines)
-            return f'{col_hint}\n{_HISTORY_LEGEND}\n{_HISTORY_SHORTCUTS}'
+            return f'{col_hint}\n{legend}\n{shortcuts}'
 
         return (
             "History list\n"
-            f"{_HISTORY_LEGEND}\n"
+            f"{legend}\n"
             "Double-click empty area (or press Ctrl+O) to load spectra\n"
-            f"{_HISTORY_SHORTCUTS}"
+            f"{shortcuts}"
         )
 
     def _tooltip_for_event(self, event) -> str:
         region = self.identify_region(event.x, event.y)
-        col_key = self._column_key_from_id(self.identify_column(event.x))
-        iid = self.identify_row(event.y) if region == 'cell' else None
+        iid = self.identify_row(event.y) if region in ('tree', 'cell') else None
+        col_key = self._resolve_target_key(event.x, self.identify_column(event.x), region, iid)
         return self.tooltip_text_for(region, col_key, iid)
 
     def _on_select_all(self, _event):
@@ -395,62 +561,74 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
             cb(*args, **kwargs)
 
     def _on_click(self, event):
-        """Handler for clicking points on the history."""
+        """Handler for clicking headings and badge strip slots on the history."""
         if self._callbacks is None:
             return
         region = self.identify_region(event.x, event.y)
-        if region != 'heading':
-            return
-        if event.num not in [1, 2, 3]:
-            return
-
-        col_id = self.identify_column(event.x)
-        col_key = list(self.HISTORY_COLUMNS.keys())[int(col_id[1:]) - 1]
-        uids = list(self._uid_to_iid.keys())  # all
-        num_to_mode = {1: 'set', 2: 'toggle', 3: 'unset'}
         cb = self._callbacks
-        match col_key:
-            case 'visible':
-                self._invoke(cb.on_visibility_change, uids, mode=num_to_mode[event.num])
-            case 'locked':
-                self._invoke(cb.on_locked_change, uids, mode=num_to_mode[event.num])
-            case 'dirty':
-                self._invoke(cb.on_save, uids)
-            case 'reference':
-                if event.num == 3:
-                    self._invoke(cb.on_reference_change, None, mode='unset')
-            case _:
-                LOGGER.debug('action %s has no click-%d handler', col_key, event.num)
-
-    def _on_double_click(self, event):
-        """Handler for dblclicking points on the history."""
-        if self._callbacks is None:
-            return
-
-        cb = self._callbacks
-        region = self.identify_region(event.x, event.y)
-        if region == 'nothing':
-            self._invoke(cb.on_add_files)
-        elif region == 'heading':
-            self._on_click(event)
-        elif region == 'cell':
-            iid = self.identify_row(event.y)
-            col_id = self.identify_column(event.x)
-            col_key = list(self.HISTORY_COLUMNS.keys())[int(col_id[1:]) - 1]
-            uid = self._iid_to_uid[iid]
+        if region == 'heading':
+            if event.num not in (1, 2, 3):
+                return
+            col_key = self._resolve_target_key(event.x, self.identify_column(event.x), region, None)
+            uids = list(self._uid_to_iid.keys())  # all
+            num_to_mode = {1: 'set', 2: 'toggle', 3: 'unset'}
             match col_key:
                 case 'visible':
-                    self._invoke(cb.on_visibility_change, [uid], mode='toggle')
+                    self._invoke(cb.on_visibility_change, uids, mode=num_to_mode[event.num])
                 case 'locked':
-                    self._invoke(cb.on_locked_change, [uid], mode='toggle')
-                case 'dirty':
-                    self._invoke(cb.on_save, [uid])
-                case 'reference':
-                    self._invoke(cb.on_reference_change, [uid], mode='toggle')
-                case 'name':
-                    self._invoke(cb.on_select, [uid])
+                    self._invoke(cb.on_locked_change, uids, mode=num_to_mode[event.num])
+                case 'unsaved':
+                    self._invoke(cb.on_save, uids)
+                case 'role':
+                    if event.num == 3:
+                        self._invoke(cb.on_reference_change, None, mode='unset')
+                        if cb.on_dark_change is not None:
+                            self._invoke(cb.on_dark_change, None, mode='unset')
                 case _:
-                    LOGGER.debug('action %s has no dblclick handler', col_key)
+                    LOGGER.debug('action %s has no click-%d handler', col_key, event.num)
+        elif region == 'tree' and event.num == 2 and cb.on_dark_change is not None:
+            iid = self.identify_row(event.y)
+            col_key = self._resolve_target_key(event.x, self.identify_column(event.x), region, iid)
+            if col_key == 'role' and iid in self._iid_to_uid:
+                self._invoke(cb.on_dark_change, [self._iid_to_uid[iid]], mode='toggle')
+
+    def _dispatch_row_double_click(self, event, region: str) -> None:
+        cb = self._callbacks
+        iid = self.identify_row(event.y)
+        if cb is None or iid not in self._iid_to_uid:
+            return
+        col_key = self._resolve_target_key(event.x, self.identify_column(event.x), region, iid)
+        uid = self._iid_to_uid[iid]
+        match col_key:
+            case 'visible':
+                self._invoke(cb.on_visibility_change, [uid], mode='toggle')
+            case 'locked':
+                self._invoke(cb.on_locked_change, [uid], mode='toggle')
+            case 'unsaved':
+                self._invoke(cb.on_save, [uid])
+            case 'role':
+                shift_held = bool(getattr(event, 'state', 0) & _SHIFT_MASK)
+                if shift_held and cb.on_dark_change is not None:
+                    self._invoke(cb.on_dark_change, [uid], mode='toggle')
+                else:
+                    self._invoke(cb.on_reference_change, [uid], mode='toggle')
+            case 'name':
+                self._invoke(cb.on_select, [uid])
+            case _:
+                LOGGER.debug('action %s has no dblclick handler', col_key)
+
+    def _on_double_click(self, event):
+        """Handler for double-clicking points on the history."""
+        if self._callbacks is None:
+            return
+
+        region = self.identify_region(event.x, event.y)
+        if region == 'nothing':
+            self._invoke(self._callbacks.on_add_files)
+        elif region == 'heading':
+            self._on_click(event)
+        elif region in ('tree', 'cell'):
+            self._dispatch_row_double_click(event, region)
 
     @with_selection
     def _on_vis_toggle(self, _event):
@@ -469,6 +647,12 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
         """Handler for toggling reference on from the treeview (history)"""
         uids = [self._iid_to_uid[iid] for iid in self.selection()]
         self._invoke(self._callbacks.on_reference_change, uids, mode='toggle')
+
+    @with_selection
+    def _on_dark_toggle(self, _event):
+        """Handler for toggling dark spectrum role from the treeview (history)"""
+        uids = [self._iid_to_uid[iid] for iid in self.selection()]
+        self._invoke(self._callbacks.on_dark_change, uids, mode='toggle')
 
     @with_selection
     def _on_save(self, _event):
@@ -496,12 +680,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
 
     def _values_for(self, item):
         """Give treeview values for given item"""
-        return [
-            ('R' if self._is_reference(item) else '·')
-            if col == 'reference'
-            else config.reader(item)
-            for col, config in self.HISTORY_COLUMNS.items()
-        ]
+        return [config.reader(item) for config in self.HISTORY_COLUMNS.values()]
 
     def _tags_for(self, item, is_current=False):
         """Give treeview tags for given item"""
@@ -520,24 +699,38 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
     def __iter__(self):
         return iter([self._iid_to_uid[c] for c in self.get_children()])
 
-    def add_item(self, item : CapturedSpectrum, select=False,
-                 position : int | Literal['end'] = 'end'):
+    def add_item(
+        self,
+        item: CapturedSpectrum,
+        select=False,
+        position: int | Literal['end'] = 'end',
+    ):
         """Add item into the treeview at given position, optionally selecting it"""
         if item.uid in self._uid_to_iid:
             LOGGER.debug('item %s already on the list, bail', item.uid)
             return
 
-        iid = self.insert('', position,
-                          values=self._values_for(item),
-                          tags=self._tags_for(item))
+        state = self._badge_state_for(item)
+        cache = getattr(self, '_badge_cache', None)
+        img_kwargs = {'image': cache.row_photo(state)} if cache is not None else {}
+        iid = self.insert(
+            '',
+            position,
+            values=self._values_for(item),
+            tags=self._tags_for(item),
+            **img_kwargs,
+        )
         LOGGER.debug("item: %s -> %s", item.uid, iid)
         self._uid_to_iid[item.uid] = iid
         self._iid_to_uid[iid] = item.uid
+        states = getattr(self, '_iid_to_badge_state', None)
+        if states is not None:
+            states[iid] = state
 
         if select:
             self.select_item(item)
 
-    def delete_item(self, item : CapturedSpectrum):
+    def delete_item(self, item: CapturedSpectrum):
         """Delete item from the treeview, including deselecting the index (if active).
 
         Returns True if item was active.
@@ -549,22 +742,34 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
         self.delete(iid)
         self._uid_to_iid.pop(item.uid, None)
         self._iid_to_uid.pop(iid, None)
+        states = getattr(self, '_iid_to_badge_state', None)
+        if states is not None:
+            states.pop(iid, None)
         if self._current_iid == iid:
             self._current_iid = None
             return True
         return False
 
-    def update_item(self, item : CapturedSpectrum):
+    def update_item(self, item: CapturedSpectrum):
         """Update item in the treeview"""
         iid = self._uid_to_iid.get(item.uid, None)
         if iid is None:
             LOGGER.debug('item %d not on list', item.uid)
             return
-        self.item(iid,
-                  values=self._values_for(item),
-                  tags=self._tags_for(item, is_current=self._current_iid == iid))
+        state = self._badge_state_for(item)
+        cache = getattr(self, '_badge_cache', None)
+        img_kwargs = {'image': cache.row_photo(state)} if cache is not None else {}
+        states = getattr(self, '_iid_to_badge_state', None)
+        if states is not None:
+            states[iid] = state
+        self.item(
+            iid,
+            values=self._values_for(item),
+            tags=self._tags_for(item, is_current=self._current_iid == iid),
+            **img_kwargs,
+        )
 
-    def select_item(self, item : CapturedSpectrum | None):
+    def select_item(self, item: CapturedSpectrum | None):
         """Select given item as current, or None"""
         # First deselect
         if self._current_iid is not None:

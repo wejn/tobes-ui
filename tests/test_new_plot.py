@@ -511,30 +511,37 @@ def test_history_treeview_name_heading_click_does_not_call_action_select():
     tv._iid_to_uid = {'I001': 101, 'I002': 102}
     tv.identify_region = lambda _x, _y: 'heading'
 
-    # Column #5 is 'name': clicking header must NOT call action_select with all UIDs
-    tv.identify_column = lambda _x: '#5'
-    tv._on_click(SimpleNamespace(x=10, y=5, num=1))
-    assert not calls
+    from tobes_ui.history_badges import compute_badge_metrics  # pylint: disable=import-outside-toplevel
 
-    # Column #4 is 'reference': left-click is no-op, right-click unsets reference
-    tv.identify_column = lambda _x: '#4'
-    tv._on_click(SimpleNamespace(x=10, y=5, num=1))
-    assert not calls
-    tv._on_click(SimpleNamespace(x=10, y=5, num=3))
-    assert calls == [('ref', None, 'unset')]
+    metrics = compute_badge_metrics(1.0)
+    tv._badge_metrics = metrics
 
-    # Column #1 is 'visible': clicking header calls action_visibility_change with all UIDs
-    calls.clear()
+    # Column #1 is 'name': clicking header must NOT call action_select with all UIDs
     tv.identify_column = lambda _x: '#1'
     tv._on_click(SimpleNamespace(x=10, y=5, num=1))
+    assert not calls
+
+    # '#0' role slot: left-click is no-op, right-click unsets reference
+    role_x = metrics.slot_center_x('role')
+    tv.identify_column = lambda _x: '#0'
+    tv._on_click(SimpleNamespace(x=role_x, y=5, num=1))
+    assert not calls
+    tv._on_click(SimpleNamespace(x=role_x, y=5, num=3))
+    assert calls == [('ref', None, 'unset')]
+
+    # '#0' visible slot: clicking header calls action_visibility_change with all UIDs
+    calls.clear()
+    vis_x = metrics.slot_center_x('visible')
+    tv._on_click(SimpleNamespace(x=vis_x, y=5, num=1))
     assert calls == [('vis', [101, 102], 'set')]
 
-    # Double-clicking a 'reference' cell toggles reference for that row's UID
+    # Double-clicking a 'role' badge cell (region='tree') toggles reference for that row's UID
     calls.clear()
-    tv.identify_region = lambda _x, _y: 'cell'
+    tv.identify_region = lambda _x, _y: 'tree'
     tv.identify_row = lambda _y: 'I001'
-    tv.identify_column = lambda _x: '#4'
-    tv._on_double_click(SimpleNamespace(x=10, y=5, num=1))
+    tv.identify_column = lambda _x: '#0'
+    tv.bbox = lambda _iid, _col='#0': (0, 20, metrics.column_width, 20)
+    tv._on_double_click(SimpleNamespace(x=role_x, y=25, num=1, state=0))
     assert calls == [('ref', [101], 'toggle')]
 
     # <r>/<R> binding toggles reference for selected rows
@@ -732,9 +739,8 @@ def test_plot_gui_redraw_passes_live_and_history_reference_to_locus():
 
     tv_stub = HistoryTreeview.__new__(HistoryTreeview)
     tv_stub._callbacks = gui._make_history_callbacks()
-    ref_idx = list(HistoryTreeview.HISTORY_COLUMNS).index('reference')
-    assert tv_stub._values_for(h2)[ref_idx] == 'R'
-    assert tv_stub._values_for(h1)[ref_idx] == '·'
+    assert tv_stub._badge_state_for(h2).role == 'reference'
+    assert tv_stub._badge_state_for(h1).role is None
 
 
 def test_history_treeview_dirty_heading_click_and_save_abort_on_cancel(tmp_path):
@@ -747,17 +753,14 @@ def test_history_treeview_dirty_heading_click_and_save_abort_on_cancel(tmp_path)
         dialog_calls.append(kwargs)
         return next(responses)
 
-    canvas = make_canvas()
-    graph = GraphLine(canvas)
-    ht_stub = _HistoryTableStub()
     status_label = _LabelStub()
     gui = make_headless_plot_gui(
-        graph=graph,
+        graph=GraphLine(make_canvas()),
         graph_type=GraphType.LINE,
         history_size=5,
         auto_capture=False,
         io=SpectrumIO(file_template=str(tmp_path / '{name}'), ask_save_path=_ask_save),
-        history=HistoryWidgets(table=ht_stub),
+        history=HistoryWidgets(table=_HistoryTableStub()),
         status_bar=StatusBarWidgets(status_label=status_label),
     )
     for idx in range(1, 4):
@@ -768,21 +771,24 @@ def test_history_treeview_dirty_heading_click_and_save_abort_on_cancel(tmp_path)
     assert len(entries) == 3
     assert all(item.dirty for item in entries)
 
+    from tobes_ui.history_badges import compute_badge_metrics  # pylint: disable=import-outside-toplevel
+
     tv = HistoryTreeview.__new__(HistoryTreeview)
     tv._callbacks = gui._make_history_callbacks()
+    tv._badge_metrics = compute_badge_metrics(1.0)
     tv._uid_to_iid = {item.uid: f'I{i:03d}' for i, item in enumerate(entries, start=1)}
     tv._iid_to_uid = {iid: uid for uid, iid in tv._uid_to_iid.items()}
     tv.identify_region = lambda _x, _y: 'heading'
-    tv.identify_column = lambda _x: '#3'  # 'dirty'
+    tv.identify_column = lambda _x: '#0'  # badge strip
 
-    # Case 1: clicking 'D' column heading and cancelling first modal dialog aborts immediately
+    # Case 1: clicking 'unsaved' heading slot and cancelling first modal dialog aborts immediately
     responses = iter([''])
-    tv._on_click(SimpleNamespace(x=10, y=5, num=1))
+    tv._on_click(SimpleNamespace(x=tv._badge_metrics.slot_center_x('unsaved'), y=5, num=1))
     assert len(dialog_calls) == 1
     assert all(item.dirty for item in entries)
     assert status_label.text == 'Multi-save 0/3 (aborted): no filename=1, skipped=2'
 
-    # Case 2: <d> multi-save saves 1st item, cancels 2nd, never prompts for 3rd
+    # Case 2: <s> multi-save saves 1st item, cancels 2nd, never prompts for 3rd
     dialog_calls.clear()
     first_path = tmp_path / 'first.json'
     responses = iter([str(first_path), ''])
