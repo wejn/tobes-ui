@@ -946,3 +946,36 @@ def test_plot_gui_switches_icon_size_live_without_clipping_history():
     finally:
         set_icon_size('normal')
         gui.close()
+
+
+def test_wrap_frame_effective_width_uses_master_width_before_map(monkeypatch):
+    frame, _bindings, _config_calls, width_box = _make_headless_wrap_frame(
+        monkeypatch, padx=5, pady=5
+    )
+    sizes = [(100, 30), (120, 30)]
+
+    # Self unmapped, master mapped -> uses master width
+    width_box['width'] = 1
+    frame.master = SimpleNamespace(winfo_width=lambda: 640)
+    assert frame._effective_width(None, sizes) == 640
+
+    # Self unmapped, master unmapped -> falls back to single-row width
+    frame.master = SimpleNamespace(winfo_width=lambda: 1)
+    assert frame._effective_width(None, sizes) == 100 + 120 + 5 * 3
+
+    # Self unmapped, master raises TclError -> falls back cleanly
+    def _boom():
+        raise tk.TclError('destroyed')
+
+    frame.master = SimpleNamespace(winfo_width=_boom)
+    assert frame._effective_width(None, sizes) == 100 + 120 + 5 * 3
+
+    # Self unmapped, master absent -> falls back cleanly
+    frame.master = None
+    assert frame._effective_width(None, sizes) == 100 + 120 + 5 * 3
+
+    # Explicit width and mapped self take precedence over master
+    frame.master = SimpleNamespace(winfo_width=lambda: 640)
+    width_box['width'] = 420
+    assert frame._effective_width(None, sizes) == 420
+    assert frame._effective_width(300, sizes) == 300

@@ -390,10 +390,12 @@ class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-pub
                 self.plot_area.graph_options_frame
             )
 
-    def mount_graph_options(
-        self, specs, initial_options, on_change, lim_fetchers
+    def mount_graph_options(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self, specs, initial_options, on_change, lim_fetchers, *, replace=None
     ) -> _FakeGraphOptionsPanel:
         """Return headless graph options panel stub without building Tk widgets."""
+        if replace is not None:
+            replace.destroy()
         return _FakeGraphOptionsPanel(specs, initial_options, on_change, lim_fetchers)
 
     def set_zoom_disabled(self, disabled: bool) -> None:

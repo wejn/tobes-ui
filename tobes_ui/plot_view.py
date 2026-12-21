@@ -1,6 +1,7 @@
 """Typed Tk view layer for PlotGUI layout, widget access, and UI presentation."""
 
 from collections.abc import Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import tkinter as tk
 from tkinter import ttk
@@ -795,19 +796,58 @@ class PlotView:  # pylint: disable=too-many-public-methods
             self.plot_area.graph_options_frame
         )
 
-    def mount_graph_options(
-        self, specs, initial_options, on_change, lim_fetchers
+    @contextmanager
+    def _suppress_canvas_draw_idle(self):
+        """Cancel stale idle draws and suppress draw_idle during atomic layout swaps."""
+        canvas = self.plot_area.plot_canvas
+        if canvas is None:
+            yield
+            return
+        idle_id = getattr(canvas, '_idle_draw_id', None)
+        if idle_id is not None and hasattr(canvas, 'get_tk_widget'):
+            try:
+                canvas.get_tk_widget().after_cancel(idle_id)
+            except (AttributeError, tk.TclError):
+                pass
+            try:
+                canvas._idle_draw_id = None  # pylint: disable=protected-access
+            except (AttributeError, TypeError):
+                pass
+        had_instance_attr = 'draw_idle' in getattr(canvas, '__dict__', {})
+        orig_draw_idle = getattr(canvas, 'draw_idle', None)
+        if not callable(orig_draw_idle):
+            yield
+            return
+        canvas.draw_idle = lambda: None
+        try:
+            yield
+        finally:
+            if had_instance_attr:
+                canvas.draw_idle = orig_draw_idle
+            else:
+                try:
+                    delattr(canvas, 'draw_idle')
+                except AttributeError:
+                    pass
+
+    def mount_graph_options(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self, specs, initial_options, on_change, lim_fetchers, *, replace=None
     ) -> GraphOptionsPanel:
-        """Mount a GraphOptionsPanel inside the graph-options inner container."""
-        panel = GraphOptionsPanel(
-            parent=self.plot_area.graph_options_inner_frame,
-            specs=specs,
-            initial_options=initial_options,
-            on_change=on_change,
-            lim_fetchers=lim_fetchers,
-            on_height_change=self.update_graph_options_height,
-        )
-        self.update_graph_options_height()
+        """Mount a GraphOptionsPanel atomically, replacing ``replace`` without extra redraws."""
+        with self._suppress_canvas_draw_idle():
+            panel = GraphOptionsPanel(
+                parent=self.plot_area.graph_options_inner_frame,
+                specs=specs,
+                initial_options=initial_options,
+                on_change=on_change,
+                lim_fetchers=lim_fetchers,
+                on_height_change=self.update_graph_options_height,
+                defer_mount=True,
+            )
+            if replace is not None:
+                replace.destroy()
+            panel.mount()
+            self.update_graph_options_height()
         return panel
 
     def set_zoom_disabled(self, disabled: bool) -> None:

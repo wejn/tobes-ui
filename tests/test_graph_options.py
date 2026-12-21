@@ -1229,3 +1229,85 @@ def test_plot_gui_persists_and_reloads_graph_options(tmp_path, monkeypatch):
         assert gui3._graph._options['display']['raw_data'] is True  # pylint: disable=protected-access
     finally:
         gui3.close()
+
+
+def test_graph_type_switch_with_options_open_draws_once_without_blink():  # pylint: disable=too-many-locals
+    import tkinter as tk  # pylint: disable=import-outside-toplevel
+
+    try:
+        root = tk.Tk()
+        root.geometry('900x650+0+0')
+        root.overrideredirect(True)
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+
+    def _flush():
+        for _ in range(3):
+            root.update_idletasks()
+            root.update()
+
+    sp = make_spectrum({wl: 1.0 + 10.0 * (wl == 550) for wl in range(380, 781, 5)})
+    gui = PlotGUI(
+        root,
+        None,
+        initial_data={'a': sp},
+        graph_type=GraphType.LINE,
+        graph_options_store=GraphOptionsStore(),
+    )
+    try:
+        gui.action_show_graph_options_panel(True)
+        _flush()
+        canvas = gui._view.plot_area.plot_canvas  # pylint: disable=protected-access
+        tk_widget = canvas.get_tk_widget()
+        orig_draw = canvas.draw
+
+        gui.action_show_graph_options_panel(False)
+        _flush()
+        closed_height = tk_widget.winfo_height()
+
+        gui.action_show_graph_options_panel(True)
+        _flush()
+
+        draws: list[tuple[int, int, tuple[int, int]]] = []
+        observed_heights: list[int] = []
+
+        def _spy_draw(*args, **kwargs):
+            draws.append((
+                tk_widget.winfo_width(),
+                tk_widget.winfo_height(),
+                canvas.get_width_height(physical=True),
+            ))
+            return orig_draw(*args, **kwargs)
+
+        canvas.draw = _spy_draw
+        tk_widget.bind('<Configure>', lambda e: observed_heights.append(e.height), add='+')
+
+        non_empty_prev = True
+        for gt in (
+            GraphType.CRI,
+            GraphType.LINE,
+            GraphType.SPECTRUM,
+            GraphType.CIE1931,
+            GraphType.TM30,
+            GraphType.CES,
+            GraphType.OVERLAY,
+            GraphType.LINE,
+        ):
+            draws.clear()
+            observed_heights.clear()
+            gui.action_set_graph_type(gt)
+            _flush()
+
+            assert len(draws) == 1, f'{gt.name}: expected 1 draw, got {draws}'
+            assert draws[0][2] == draws[0][:2], f'{gt.name}: physical mismatch {draws[0]}'
+            has_opts = bool(gui._graph.OPTION_PANELS)  # pylint: disable=protected-access
+            if non_empty_prev and has_opts:
+                assert all(
+                    eh < closed_height - 40 for eh in observed_heights
+                ), f'{gt.name}: transient collapse toward {closed_height}: {observed_heights}'
+            non_empty_prev = has_opts
+
+        # Class-level draw_idle is restored cleanly (no bound method left on instance dict)
+        assert 'draw_idle' not in canvas.__dict__
+    finally:
+        gui.close()

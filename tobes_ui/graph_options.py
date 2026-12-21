@@ -429,7 +429,7 @@ class GraphOptionsStore:
         return True
 
 
-class GraphOptionsPanel:  # pylint: disable=too-few-public-methods
+class GraphOptionsPanel:
     """Composition wrapper rendering wrapping option control panels from specs."""
 
     def __init__(  # pylint: disable=too-many-arguments
@@ -442,6 +442,7 @@ class GraphOptionsPanel:  # pylint: disable=too-few-public-methods
         lim_fetchers: Mapping[str, Callable[[], Any]] | None = None,
         empty_text: str = "No options for this graph.",
         on_height_change: Callable[[int], None] | None = None,
+        defer_mount: bool = False,
     ) -> None:
         self._on_change = on_change
         self._controls: dict[str, Any] = {}
@@ -449,7 +450,6 @@ class GraphOptionsPanel:  # pylint: disable=too-few-public-methods
         fetchers = lim_fetchers or {}
         if not specs:
             self._frame: Any = tk.Frame(parent)
-            self._frame.grid(row=0, column=0, sticky='nsew')
             self._frame.grid_columnconfigure(0, weight=1)
             self._frame.grid_rowconfigure(0, weight=1)
             ttk.Label(self._frame, text=empty_text).grid(
@@ -459,7 +459,6 @@ class GraphOptionsPanel:  # pylint: disable=too-few-public-methods
             self._frame = WrapFrame(
                 parent, padx=5, pady=5, on_height_change=on_height_change
             )
-            self._frame.grid(row=0, column=0, sticky='nsew')
             for spec in specs:
                 ctrl_kwargs = dict(spec.kwargs)
                 if spec.lim_fetcher is not None and spec.lim_fetcher in fetchers:
@@ -475,7 +474,18 @@ class GraphOptionsPanel:  # pylint: disable=too-few-public-methods
                     **ctrl_kwargs,
                 )
                 self._controls[spec.key] = control
+            if getattr(self._frame, 'tk', None) is not None:
+                try:
+                    self._frame.update_idletasks()
+                except tk.TclError:
+                    pass
             self._frame.add_many(self._controls.values())
+        if not defer_mount:
+            self.mount()
+
+    def mount(self) -> None:
+        """Grid the constructed options panel into its parent container."""
+        self._frame.grid(row=0, column=0, sticky='nsew')
 
     def _make_handler(self, key: str) -> Callable[[dict[str, Any]], None]:
         def _handle(value: dict[str, Any]) -> None:

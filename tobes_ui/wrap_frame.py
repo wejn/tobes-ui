@@ -111,6 +111,14 @@ class WrapFrame(tk.Frame):
         current_width = int(self.winfo_width())
         if current_width > 1:
             return current_width
+        master = getattr(self, 'master', None)
+        if master is not None and callable(getattr(master, 'winfo_width', None)):
+            try:
+                master_width = int(master.winfo_width())
+            except (tk.TclError, ValueError, TypeError):
+                master_width = 0
+            if master_width > 1:
+                return master_width
         if not sizes:
             return 0
         # Before Tk maps the frame, lay out on a single row so initial reqheight

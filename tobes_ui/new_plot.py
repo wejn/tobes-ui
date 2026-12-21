@@ -964,16 +964,15 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
 
         self._cancel_pending_motion()
 
-        # Clean up old
+        # Clean up old graph while keeping old options mounted for atomic swap
+        graph_cls = graph_class_for_type(value)
         if self._graph is not None:
             self._graph.destroy()
             self._graph = None
-        if self._graph_options is not None:
-            self._graph_options.destroy()
-            self._graph_options = None
+        old_options = self._graph_options
+        self._graph_options = None
 
         # Set up new populated graph in one pass
-        graph_cls = graph_class_for_type(value)
         initial_opts = self._graph_options_store.options_for(value, graph_cls.OPTION_PANELS)
         current_item, spectrum, additional_items, reference = self._prepare_graph_inputs()
         with Timer("Graph init (type switch)"):
@@ -991,6 +990,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             initial_options=initial_opts,
             on_change=self._on_graph_option_change,
             lim_fetchers=self._graph_lim_fetchers,
+            replace=old_options,
         )
         self._graph_type = value
         self._view.set_active_graph_type(value)
