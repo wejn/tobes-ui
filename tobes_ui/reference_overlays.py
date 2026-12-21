@@ -23,7 +23,7 @@ class SpectralGuideBand:  # pylint: disable=too-many-instance-attributes
     start: float
     stop: float
     color: str
-    hatch: str
+    fill_alpha: float
 
 
 SPECTRUM_COLOR_BANDS: tuple[tuple[str, float, float, str], ...] = (
@@ -38,26 +38,17 @@ SPECTRUM_COLOR_BANDS: tuple[tuple[str, float, float, str], ...] = (
     ('far_red', 750.0, 780.0, '#b30000'),
 )
 
+NON_VISIBLE_BAND_COLOR = '#000000'
+
 SPECTRUM_NON_VISIBLE_BANDS: tuple[SpectralGuideBand, ...] = (
     # ISO 20473 UV bands (UVC 100..280, UVB 280..315, UVA 315..380 nm)
-    SpectralGuideBand('uvc', 'UVC', 100.0, 280.0, '#342352', '///'),
-    SpectralGuideBand('uvb', 'UVB', 280.0, 315.0, '#4f3878', '\\\\\\'),
-    SpectralGuideBand('uva', 'UVA', 315.0, 380.0, '#6b4c9a', '///'),
+    SpectralGuideBand('uvc', 'UVC', 100.0, 280.0, '#342352', 0.15),
+    SpectralGuideBand('uvb', 'UVB', 280.0, 315.0, '#4f3878', 0.10),
+    SpectralGuideBand('uva', 'UVA', 315.0, 380.0, '#6b4c9a', 0.05),
     # ISO 20473 IR-A / IR-B + optical MWIR (780..1400, 1400..3000, 3000..8000 nm)
-    SpectralGuideBand('nir', 'NIR', 780.0, 1400.0, '#8c3b3b', '\\\\\\'),
-    SpectralGuideBand('swir', 'SWIR', 1400.0, 3000.0, '#6e382e', '///'),
-    SpectralGuideBand('mwir', 'MWIR', 3000.0, 8000.0, '#4f3028', '\\\\\\'),
-)
-
-SPECTRUM_NON_VISIBLE_EDGES: tuple[tuple[float, str], ...] = (
-    (100.0, '#5a4280'),
-    (280.0, '#5a4280'),
-    (315.0, '#5a4280'),
-    (380.0, '#5a4280'),
-    (780.0, '#7a3a33'),
-    (1400.0, '#7a3a33'),
-    (3000.0, '#7a3a33'),
-    (8000.0, '#7a3a33'),
+    SpectralGuideBand('nir', 'NIR', 780.0, 1400.0, '#8c3b3b', 0.05),
+    SpectralGuideBand('swir', 'SWIR', 1400.0, 3000.0, '#6e382e', 0.10),
+    SpectralGuideBand('mwir', 'MWIR', 3000.0, 8000.0, '#4f3028', 0.15),
 )
 
 PHOTOSENSITIVITY_STYLES: dict[str, tuple[str, str]] = {
@@ -75,10 +66,6 @@ DEFAULT_BLACKBODY_XLIM: tuple[float, float] = (380.0, 780.0)
 _PLANCK_C2 = 0.014388  # ITS-90 radiation constant c2 (m * K), matching colour.planck_law
 
 BAND_ALPHA = 0.1
-NON_VISIBLE_BAND_ALPHA = 0.09
-NON_VISIBLE_HATCH_ALPHA = 0.03
-BAND_EDGE_ALPHA = 0.35
-BAND_EDGE_LINEWIDTH = 0.8
 BAND_LABEL_ALPHA = 0.75
 BAND_LABEL_Y = 0.985
 MIN_LABEL_AXIS_FRAC = 0.035
@@ -207,9 +194,8 @@ class ReferenceOverlayLayer:
             (band.start, 0.0),
             band.stop - band.start,
             1.0,
-            facecolor=to_rgba(band.color, NON_VISIBLE_BAND_ALPHA),
-            edgecolor=to_rgba(band.color, NON_VISIBLE_HATCH_ALPHA),
-            hatch=band.hatch,
+            facecolor=to_rgba(NON_VISIBLE_BAND_COLOR, band.fill_alpha),
+            edgecolor='none',
             linewidth=0.0,
             zorder=-0.45,
             transform=self._axis.get_xaxis_transform(),
@@ -218,22 +204,6 @@ class ReferenceOverlayLayer:
         )
         self._axis.add_patch(rect)
         return rect
-
-    def _create_band_edge(self, wavelength: float, color: str) -> Line2D:
-        line = Line2D(
-            [wavelength, wavelength],
-            [0.0, 1.0],
-            color=color,
-            linestyle=':',
-            linewidth=BAND_EDGE_LINEWIDTH,
-            alpha=BAND_EDGE_ALPHA,
-            zorder=-0.4,
-            transform=self._axis.get_xaxis_transform(),
-            clip_on=True,
-            label='_nolegend_',
-        )
-        self._axis.add_line(line)
-        return line
 
     def _create_band_label(self, band: SpectralGuideBand) -> Text:
         text = self._axis.text(
@@ -286,8 +256,6 @@ class ReferenceOverlayLayer:
             return self._create_band(*payload[1:])
         if kind == 'guide_band':
             return self._create_guide_band(payload[1])
-        if kind == 'band_edge':
-            return self._create_band_edge(*payload[1:])
         if kind == 'band_label':
             return self._create_band_label(payload[1])
         if kind == 'blackbody':
@@ -383,9 +351,6 @@ class ReferenceOverlayLayer:
             entries.append((key, key, key, ('guide_band', band)))
             label_key = ('band_label', band.key)
             entries.append((label_key, label_key, label_key, ('band_label', band)))
-        for wl, edge_color in SPECTRUM_NON_VISIBLE_EDGES:
-            edge_key = ('band_edge', wl)
-            entries.append((edge_key, edge_key, edge_key, ('band_edge', wl, edge_color)))
         return entries
 
     @classmethod

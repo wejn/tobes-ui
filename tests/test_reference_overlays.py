@@ -16,7 +16,6 @@ from tobes_ui.reference_overlays import (
     ReferenceOverlayLayer,
     SPECTRUM_COLOR_BANDS,
     SPECTRUM_NON_VISIBLE_BANDS,
-    SPECTRUM_NON_VISIBLE_EDGES,
     blackbody_curve,
     blackbody_normalized_at,
     photosensitivity_curve,
@@ -45,11 +44,10 @@ def test_reference_overlay_layer_artist_reuse_and_no_leaks():
     )
     assert changed is True
     n_patches = len(SPECTRUM_COLOR_BANDS) + len(SPECTRUM_NON_VISIBLE_BANDS)
-    n_edges = len(SPECTRUM_NON_VISIBLE_EDGES)
     n_labels = len(SPECTRUM_NON_VISIBLE_BANDS)
-    assert len(layer) == n_patches + n_edges + n_labels + len(PHOTOSENSITIVITY_STYLES)
+    assert len(layer) == n_patches + n_labels + len(PHOTOSENSITIVITY_STYLES)
     assert len(ax.patches) == n_patches
-    assert len(ax.lines) == n_edges + len(PHOTOSENSITIVITY_STYLES)
+    assert len(ax.lines) == len(PHOTOSENSITIVITY_STYLES)
     assert len(ax.texts) == n_labels
 
     band_artist = layer.get(('band', 'blue')).artist
@@ -77,7 +75,7 @@ def test_reference_overlay_layer_artist_reuse_and_no_leaks():
     assert layer.get(('curve', 'photopic')) is None
     assert layer.get(('band', 'blue')).artist is band_artist
     assert layer.get(('curve', 'scotopic')).artist is scotopic_artist
-    assert len(ax.lines) == n_edges + 2
+    assert len(ax.lines) == 2
 
     # Unknown photosensitivity curve name raises ValueError
     with pytest.raises(ValueError, match='Unknown photosensitivity curve'):
@@ -145,18 +143,17 @@ def test_xy_graph_overlays_default_empty_toggle_and_preserve_limits_and_zoom():
         graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})
         agg.draw()
         n_patches = len(SPECTRUM_COLOR_BANDS) + len(SPECTRUM_NON_VISIBLE_BANDS)
-        n_edges = len(SPECTRUM_NON_VISIBLE_EDGES)
         n_labels = len(SPECTRUM_NON_VISIBLE_BANDS)
         assert graph._overlay_layer.get(('band', 'green')).artist is saved_band
         assert graph._overlay_layer.get(('curve', 'melanopic')).artist is saved_melanopic
         assert len(canvas.axis.patches) == n_patches
-        assert len(canvas.axis.lines) == 1 + n_edges + len(PHOTOSENSITIVITY_STYLES)
+        assert len(canvas.axis.lines) == 1 + len(PHOTOSENSITIVITY_STYLES)
         assert len(canvas.axis.texts) == n_labels
 
         # Clearing spectrum leaves overlay artists managed cleanly without leaking
         graph.update(None, [])
         assert len(canvas.axis.patches) == n_patches
-        assert len(canvas.axis.lines) == 1 + n_edges + len(PHOTOSENSITIVITY_STYLES)
+        assert len(canvas.axis.lines) == 1 + len(PHOTOSENSITIVITY_STYLES)
         assert len(canvas.axis.texts) == n_labels
 
         # Destroy cleans up everything
@@ -193,10 +190,10 @@ def test_graph_spectrum_shows_uv_ir_bands_only_and_shares_band_setting():
         assert ('band', 'blue') not in keys
         assert ('band', 'green') not in keys
         assert len(canvas.axis.patches) == 1 + len(SPECTRUM_NON_VISIBLE_BANDS)
-        assert len(canvas.axis.lines) == 2 + len(SPECTRUM_NON_VISIBLE_EDGES)
+        assert len(canvas.axis.lines) == 2
         assert len(canvas.axis.texts) == len(SPECTRUM_NON_VISIBLE_BANDS)
         for key in keys:
-            if key[0] in ('band', 'band_edge'):
+            if key[0] == 'band':
                 assert graph._overlay_layer.get(key).artist.get_zorder() < graph._im.get_zorder()
         agg.draw()
         graph.destroy()
@@ -257,7 +254,6 @@ def test_graph_overlay_legend_excludes_overlays_and_destroy_cleans_up():
     expected_total = (
         len(SPECTRUM_COLOR_BANDS)
         + 2 * len(SPECTRUM_NON_VISIBLE_BANDS)
-        + len(SPECTRUM_NON_VISIBLE_EDGES)
         + len(PHOTOSENSITIVITY_STYLES)
     )
     assert len(graph._overlay_layer) == expected_total
@@ -416,7 +412,7 @@ def test_xy_graphs_blackbody_overlay_tracks_xlim_log_y_and_excludes_legend():
     ovl.destroy()
 
 
-def test_non_visible_spectral_bands_hatching_uv_ir_only_and_dynamic_labels():
+def test_non_visible_spectral_bands_grey_shades_colored_labels():
     canvas = make_canvas()
     ax = canvas.axis
     layer = ReferenceOverlayLayer(ax)
@@ -429,30 +425,34 @@ def test_non_visible_spectral_bands_hatching_uv_ir_only_and_dynamic_labels():
     assert far_red.get_facecolor()[:3] == pytest.approx((0xb3 / 255.0, 0.0, 0.0), abs=1e-3)
     assert layer.clear() is True
 
-    # UV/IR-only mode omits visible bands while adding hatched UV/IR guides, edges, and labels
+    # UV/IR-only mode renders unhatched grey shades with colored labels and no edge lines
     ax.set_xlim(200.0, 1000.0)
     assert layer.sync(spectrum_bands=True, include_visible_bands=False) is True
     assert layer.get(('band', 'blue')) is None
     assert layer.get(('band', 'green')) is None
     assert len(ax.patches) == len(SPECTRUM_NON_VISIBLE_BANDS)
-    assert len(ax.lines) == len(SPECTRUM_NON_VISIBLE_EDGES)
+    assert not ax.lines
     assert len(ax.texts) == len(SPECTRUM_NON_VISIBLE_BANDS)
 
-    expected_hatches = {
-        'uvc': '///',
-        'uvb': '\\\\\\',
-        'uva': '///',
-        'nir': '\\\\\\',
-        'swir': '///',
-        'mwir': '\\\\\\',
+    expected_alphas = {
+        'uvc': 0.15,
+        'uvb': 0.10,
+        'uva': 0.05,
+        'nir': 0.05,
+        'swir': 0.10,
+        'mwir': 0.15,
     }
-    for key, hatch in expected_hatches.items():
-        assert layer.get(('band', key)).artist.get_hatch() == hatch
+    for band in SPECTRUM_NON_VISIBLE_BANDS:
+        patch = layer.get(('band', band.key)).artist
+        assert patch.get_hatch() is None
+        assert patch.get_facecolor() == pytest.approx((0.0, 0.0, 0.0, expected_alphas[band.key]))
+        assert patch.get_edgecolor()[3] == pytest.approx(0.0)
+        assert patch.get_zorder() < 0
+        label = layer.get(('band_label', band.key)).artist
+        assert label.get_color() == band.color
     uva = layer.get(('band', 'uva')).artist
     assert uva.get_x() == pytest.approx(315.0)
     assert uva.get_width() == pytest.approx(65.0)
-    assert layer.get(('band_edge', 380.0)) is not None
-    assert layer.get(('band_edge', 400.0)) is None
 
     assert layer.get(('band_label', 'uvc')).artist.get_visible() is True
     assert layer.get(('band_label', 'uvc')).artist.get_position()[0] == pytest.approx(240.0)
@@ -481,6 +481,31 @@ def test_non_visible_spectral_bands_hatching_uv_ir_only_and_dynamic_labels():
     assert layer.clear() is True
     assert layer._xlim_cid is None
     assert not ax.patches and not ax.lines and not ax.texts
+
+
+def test_grid_visible_over_darkest_non_visible_band():
+    import numpy as np  # pylint: disable=import-outside-toplevel
+
+    canvas = make_canvas()
+    ax = canvas.axis
+    ax.set_xlim(100.0, 1000.0)
+    ax.set_ylim(0.0, 100.0)
+    ax.grid(True, alpha=0.3)
+    layer = ReferenceOverlayLayer(ax)
+    assert layer.sync(spectrum_bands=True, include_visible_bands=False) is True
+
+    agg = FigureCanvasAgg(canvas.figure)
+    agg.draw()
+    buf = np.asarray(agg.buffer_rgba())[:, :, :3]
+    bbox = ax.get_window_extent()
+    height = float(canvas.figure.bbox.height)
+    x_uvc = int(bbox.x0 + 0.05 * bbox.width)
+    y_lo = int(height - bbox.y1 + 0.2 * bbox.height)
+    y_hi = int(height - bbox.y0 - 0.1 * bbox.height)
+    col = buf[y_lo:y_hi, x_uvc, :]
+    bg_luma = float(np.median(col.mean(axis=1)))
+    assert np.any(col.mean(axis=1) < bg_luma - 4.0)
+    layer.clear()
 
 
 def test_blackbody_normalized_at_and_overlay_match_anchor():
