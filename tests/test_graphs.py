@@ -3,6 +3,7 @@
 # pylint: disable=too-many-lines
 
 from datetime import datetime
+import math
 import warnings
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -61,10 +62,10 @@ def test_xy_graph_ylim_respects_negative_baselines_and_all_negative_spectra():
     assert graph.ylim == pytest.approx(expected_neg)
     assert canvas.axis.get_ylim() == pytest.approx(expected_neg)
 
-    # Constant negative spectrum (lo == hi < 0) stays non-singular
+    # Constant negative spectrum (lo == hi < 0) stays non-singular and symmetric
     const_neg = make_spectrum({400: -25.0, 550: -25.0, 700: -25.0})
     graph.update(const_neg)
-    assert graph.ylim == pytest.approx((-25.0 * XYGraph.Y_MARGIN, 0.0))
+    assert graph.ylim == pytest.approx((-50.0, 0.0))
     assert graph.ylim[0] < graph.ylim[1]
 
     # Negative touching zero (lo < 0, hi == 0)
@@ -337,14 +338,14 @@ def test_graph_overlay_reference_scaling_hidden_ref_guides_and_zoom_preservation
     # Simulate user zooming X axis before enabling reference scaling
     canvas.axis.set_xlim(480.0, 620.0)
 
-    # 1. Switch to ratio scaling with hidden reference (auto Y scales to Ref = 1.0)
+    # 1. Switch to ratio scaling with hidden reference (auto Y follows current, unclipped!)
     res_ratio = graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
     assert res_ratio == OptionApplyResult(redraw=True)
     assert canvas.axis.get_xlim() == pytest.approx((480.0, 620.0))  # X zoom preserved!
     assert len(graph._line_pool) == 1  # hidden reference is NOT drawn
     assert graph._line_pool.get(cur.uid).artist.get_ydata() == pytest.approx([0.5, 2.0, 2.0])
-    assert graph.ylim == pytest.approx((0.0, 1.0 * XYGraph.Y_MARGIN))
-    assert canvas.axis.get_ylim() == pytest.approx((0.0, 1.0 * XYGraph.Y_MARGIN))
+    assert graph.ylim == pytest.approx((0.0, 2.0 * XYGraph.Y_MARGIN))
+    assert canvas.axis.get_ylim() == pytest.approx((0.0, 2.0 * XYGraph.Y_MARGIN))
     assert graph._ratio_guide.get_visible() is True
     assert graph._match_guide.get_visible() is False
     assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
@@ -733,21 +734,35 @@ def test_graph_overlay_auto_ylim_uses_ref_or_current_and_global_uses_all():
     assert graph.apply_options('y_axis', {'mode': 'auto'}) == OptionApplyResult(redraw=True)
     assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
 
-    # Visible reference (c1=100) governs auto Y even when switching current between c2 and c3
+    # Visible reference (c1=100) does NOT override auto Y unless include_ref=True
     graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=c1)
-    assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+    assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
     graph.update(c3.spectrum, [c1, c2], current_item=c3, reference=c1)
-    assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+    assert graph.ylim == pytest.approx((0.0, 800.0 * XYGraph.Y_MARGIN))
 
-    # Hidden reference governs auto Y in none, match, and ratio modes; global spans plotted curves
-    graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=hidden_ref)
+    # Hidden reference (120) expands auto Y when include_ref=True and current peak is lower
+    small_cur = CapturedSpectrum(
+        spectrum=make_spectrum({400: 10.0, 550: 60.0, 700: 20.0}, name='small'),
+        visible=True,
+    )
+    graph.update(small_cur.spectrum, [c1, c3], current_item=small_cur, reference=hidden_ref)
+    assert graph.ylim == pytest.approx((0.0, 60.0 * XYGraph.Y_MARGIN))
+    graph.apply_options('y_axis', {'mode': 'auto', 'include_ref': True})
     assert graph.ylim == pytest.approx((0.0, 120.0 * XYGraph.Y_MARGIN))
+    graph.apply_options('y_axis', {'mode': 'auto', 'include_ref': False})
 
+    # Hidden reference in match & ratio modes: auto follows current (c2) unless +Ref
+    graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=hidden_ref)
     graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
     assert graph.ylim == pytest.approx((0.0, 120.0 * XYGraph.Y_MARGIN))
 
     graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
-    assert graph.ylim == pytest.approx((0.0, 1.0 * XYGraph.Y_MARGIN))
+    # c2 is an exact multiple of hidden_ref (400/120 across all λ) -> symmetric bounds
+    assert graph.ylim == pytest.approx((0.0, 2.0 * (400.0 / 120.0)))
+    # When current == ref in ratio mode, auto yields symmetric (0.0, 2.0)
+    graph.update(hidden_ref.spectrum, [c1, c2, c3], current_item=hidden_ref, reference=hidden_ref)
+    assert graph.ylim == pytest.approx((0.0, 2.0))
+    graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=hidden_ref)
     graph.apply_options('y_axis', {'mode': 'global'})
     assert graph.ylim == pytest.approx((0.0, (800.0 / 120.0) * XYGraph.Y_MARGIN))
     graph.apply_options('y_axis', {'mode': 'auto'})
@@ -771,26 +786,31 @@ def test_graph_line_log_y_auto_global_fixed_shadows_and_degenerate_spectra():
         visible=True,
     )
 
+    def _log_pad(lo: float, hi: float) -> tuple[float, float]:
+        pad = 10.0 ** (XYGraph.LOG_MARGIN_FRAC * math.log10(hi / lo))
+        return (lo / pad, hi * pad)
+
     with warnings.catch_warnings():
         warnings.simplefilter('error')
         graph = GraphLine(canvas, spectrum=spec, additional_items=[tall])
         canvas.axis.set_xlim(450.0, 650.0)
 
-        # Switching to log uses y_min_pos, masks non-positive points, and keeps X zoom
+        # Switching to log uses y_min_pos with symmetric log margin and keeps X zoom
         res = graph.apply_options(
             'y_axis', {'mode': 'auto', 'min': 0.0, 'max': 65535.0, 'scale': 'log'}
         )
         assert res == OptionApplyResult(redraw=True)
         assert canvas.axis.get_yscale() == 'log'
-        assert graph.ylim == pytest.approx((25.0, 400.0 * XYGraph.Y_MARGIN))
-        assert canvas.axis.get_ylim() == pytest.approx((25.0, 400.0 * XYGraph.Y_MARGIN))
+        expected_auto = _log_pad(25.0, 400.0)
+        assert graph.ylim == pytest.approx(expected_auto)
+        assert canvas.axis.get_ylim() == pytest.approx(expected_auto)
         assert canvas.axis.get_xlim() == pytest.approx((450.0, 650.0))
         agg.draw()
 
         # Shadows + global log range across positive bounds
         graph.apply_options('display', {'raw_data': False, 'show_shadows': True})
         graph.apply_options('y_axis', {'mode': 'global', 'scale': 'log'})
-        assert graph.ylim == pytest.approx((5.0, 800.0 * XYGraph.Y_MARGIN))
+        assert graph.ylim == pytest.approx(_log_pad(5.0, 800.0))
         agg.draw()
 
         # Fixed mode clamps non-positive min safely above zero and falls back if max <= 0
@@ -806,7 +826,7 @@ def test_graph_line_log_y_auto_global_fixed_shadows_and_degenerate_spectra():
         assert graph.ylim == pytest.approx(XYGraph.DEFAULT_LOG_YLIM)
         agg.draw()
 
-        # Auto log handles all-zero, all-negative, and constant positive spectra cleanly
+        # Auto log handles all-zero, all-negative, and constant positive spectra symmetrically
         graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})
         graph.update(make_spectrum({400: 0.0, 550: 0.0, 700: 0.0}))
         assert graph.ylim == pytest.approx(XYGraph.LOG_EMPTY_YLIM)
@@ -817,7 +837,7 @@ def test_graph_line_log_y_auto_global_fixed_shadows_and_degenerate_spectra():
         agg.draw()
 
         graph.update(make_spectrum({400: 25.0, 550: 25.0, 700: 25.0}))
-        assert graph.ylim == pytest.approx((2.5, 25.0 * XYGraph.Y_MARGIN))
+        assert graph.ylim == pytest.approx((2.5, 250.0))
         agg.draw()
 
         # Returning to linear on a dark-corrected spectrum resets yscale before negative ylim
@@ -837,6 +857,10 @@ def test_graph_line_log_y_auto_global_fixed_shadows_and_degenerate_spectra():
 
 
 def test_graph_overlay_log_y_preserves_reference_first_scaling_and_guides():
+    def _log_pad(lo: float, hi: float) -> tuple[float, float]:
+        pad = 10.0 ** (XYGraph.LOG_MARGIN_FRAC * math.log10(hi / lo))
+        return (lo / pad, hi * pad)
+
     canvas = make_canvas()
     agg = FigureCanvasAgg(canvas.figure)
     c1 = CapturedSpectrum(
@@ -856,28 +880,43 @@ def test_graph_overlay_log_y_preserves_reference_first_scaling_and_guides():
         warnings.simplefilter('error')
         graph = GraphOverlay(
             canvas,
-            options={'y_axis': {'mode': 'auto', 'scale': 'log'}},
+            options={'y_axis': {'mode': 'auto', 'scale': 'log', 'include_ref': False}},
         )
         graph.update(c1.spectrum, [c2], current_item=c1, reference=hidden_ref)
         assert canvas.axis.get_yscale() == 'log'
-        assert graph.ylim == pytest.approx((20.0, 200.0 * XYGraph.Y_MARGIN))
+        # Auto without +Ref uses current spectrum (10..100), not reference (20..200)
+        assert graph.ylim == pytest.approx(_log_pad(10.0, 100.0))
         agg.draw()
 
-        # Ratio mode: reference scales to constant 1.0 -> (0.1, 1.05), guide visible
+        # Enabling +Ref includes both current (10..100) and reference (20..200)
+        graph.apply_options(
+            'y_axis', {'mode': 'auto', 'scale': 'log', 'include_ref': True}
+        )
+        assert graph.ylim == pytest.approx(_log_pad(10.0, 200.0))
+
+        # Ratio mode without +Ref: c1/href = [0.5, 0.5, 1.0], guide visible
+        graph.apply_options(
+            'y_axis', {'mode': 'auto', 'scale': 'log', 'include_ref': False}
+        )
         graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
-        assert graph.ylim == pytest.approx((0.1, 1.0 * XYGraph.Y_MARGIN))
+        assert graph.ylim == pytest.approx(_log_pad(0.5, 1.0))
         assert graph._ratio_guide.get_visible() is True
         agg.draw()
 
+        # Ratio mode when current == ref (flat 1.0): symmetric decade bounds (0.1, 10.0)
+        graph.update(hidden_ref.spectrum, [c1, c2], current_item=hidden_ref, reference=hidden_ref)
+        assert graph.ylim == pytest.approx((0.1, 10.0))
+        graph.update(c1.spectrum, [c2], current_item=c1, reference=hidden_ref)
+
         # Global ratio mode: c2/href = [0.1, 4.0, 0.4], c1/href = [0.5, 0.5, 1.0]
         graph.apply_options('y_axis', {'mode': 'global', 'scale': 'log'})
-        assert graph.ylim == pytest.approx((0.1, 4.0 * XYGraph.Y_MARGIN))
+        assert graph.ylim == pytest.approx(_log_pad(0.1, 4.0))
         agg.draw()
 
-        # Match @ 550 nm in auto mode follows hidden_ref positive range
-        graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})
+        # Match @ 550 nm in auto mode follows c1 scaled range (20..200)
+        graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log', 'include_ref': False})
         graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
-        assert graph.ylim == pytest.approx((20.0, 200.0 * XYGraph.Y_MARGIN))
+        assert graph.ylim == pytest.approx(_log_pad(20.0, 200.0))
         assert graph._match_guide.get_visible() is True
         agg.draw()
 
@@ -889,6 +928,9 @@ def test_graph_spectrum_opts_out_of_log_y_and_store_preserves_log_setting():
     overlay_y = next(s for s in GraphOverlay.OPTION_PANELS if s.key == 'y_axis')
     assert 'scale' not in spec_y.managed_keys
     assert not spec_y.kwargs.get('show_log', False)
+    assert 'include_ref' in spec_y.managed_keys
+    assert 'include_ref' in line_y.managed_keys
+    assert 'include_ref' in overlay_y.managed_keys
     assert 'scale' in line_y.managed_keys and line_y.kwargs['show_log'] is True
     assert 'scale' in overlay_y.managed_keys and overlay_y.kwargs['show_log'] is True
 
@@ -910,22 +952,24 @@ def test_graph_spectrum_opts_out_of_log_y_and_store_preserves_log_setting():
     store.set(
         GraphType.LINE,
         line_y,
-        {'mode': 'fixed', 'min': 1.0, 'max': 1000.0, 'scale': 'log'},
+        {'mode': 'fixed', 'min': 1.0, 'max': 1000.0, 'include_ref': True, 'scale': 'log'},
     )
     assert store.get(GraphType.SPECTRUM, spec_y) == {
         'mode': 'fixed',
         'min': 1.0,
         'max': 1000.0,
+        'include_ref': True,
     }
     store.set(
         GraphType.SPECTRUM,
         spec_y,
-        {'mode': 'fixed', 'min': 0.0, 'max': 500.0},
+        {'mode': 'fixed', 'min': 0.0, 'max': 500.0, 'include_ref': False},
     )
     assert store.get(GraphType.OVERLAY, overlay_y) == {
         'mode': 'fixed',
         'min': 0.0,
         'max': 500.0,
+        'include_ref': False,
         'scale': 'log',
     }
 
@@ -1044,6 +1088,26 @@ def test_locus_graph_toggle_bb_locus_and_isotherms(locus_cls):
     )
     assert all(not a.get_visible() for a in graph2._bb_locus_artists)
     assert all(not a.get_visible() for a in graph2._isotherm_artists)
+
+
+def test_xy_graphs_auto_y_include_ref_across_line_spectrum_and_overlay():
+    cur = make_spectrum({400: 10.0, 550: 100.0, 700: 40.0}, name='cur')
+    ref = CapturedSpectrum(
+        spectrum=make_spectrum({400: 20.0, 550: 400.0, 700: 80.0}, name='ref'),
+        visible=False,
+    )
+    for graph_cls in (GraphLine, GraphSpectrum, GraphOverlay):
+        canvas = make_canvas()
+        graph = graph_cls(canvas)
+        graph.update(cur, [], reference=ref)
+        assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+
+        graph.apply_options('y_axis', {'mode': 'auto', 'include_ref': True})
+        assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
+
+        graph.apply_options('y_axis', {'mode': 'auto', 'include_ref': False})
+        assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+        graph.destroy()
 
 
 def test_graph_overlay_title_reports_exposure_times():

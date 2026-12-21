@@ -498,11 +498,11 @@ def test_xy_graph_degenerate_spectra_produce_safe_non_singular_limits():
     assert graph.xlim == (400, 700)
     assert graph.ylim == (0.0, 1.0)
 
-    # 4. single-point spd -> non-singular X range
+    # 4. single-point spd -> non-singular X range and symmetric Y range around 100.0
     single_spec = make_spectrum({550: 100.0})
     graph.update(single_spec)
     assert graph.xlim[0] < graph.xlim[1]
-    assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+    assert graph.ylim == pytest.approx((0.0, 200.0))
 
     # 5. invalid fixed min >= max -> falls back to defaults
     graph.apply_options('x_axis', {'mode': 'fixed', 'min': 700, 'max': 400})
@@ -1081,6 +1081,7 @@ def test_graph_options_store_persistence_round_trip_and_recovery(tmp_path):
         'mode': 'fixed',
         'min': 1.0,
         'max': 250.0,
+        'include_ref': False,
         'scale': 'log',
     }
     spectrum_disp = next(s for s in GraphSpectrum.OPTION_PANELS if s.key == 'display')

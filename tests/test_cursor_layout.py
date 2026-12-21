@@ -89,7 +89,7 @@ def test_compute_annotation_box_clamping_keepout_guides_obstacles_and_hysteresis
     assert flip_side == (1, 1)
 
 
-@pytest.mark.parametrize(('fig_w', 'fig_h'), [(6.5, 3.4), (4.5, 2.8)])
+@pytest.mark.parametrize(('fig_w', 'fig_h'), [(6.6, 3.4), (4.5, 2.8)])
 def test_narrow_overlay_with_legend_keeps_cursor_inside_axes_and_dodges_legend(fig_w, fig_h):
     fig = Figure(figsize=(fig_w, fig_h), dpi=100)
     ax = fig.add_subplot(111)

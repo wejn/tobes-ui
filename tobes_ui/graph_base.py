@@ -212,11 +212,13 @@ class XYGraph(Graph, ABC):
     SUPPORTS_SPECTRUM_BANDS: bool = True
     SUPPORTS_VISIBLE_BANDS: bool = True
     Y_MARGIN = 1.05  # 5% margin past Y extremes
+    LOG_MARGIN_FRAC = 0.05  # 5% symmetric margin in log10 space
     DEFAULT_XLIM = (380, 780)
     DEFAULT_YLIM = (0.0, 1020.0)
     DEFAULT_LOG_YLIM = (1.0, 1020.0)
     LOG_EMPTY_YLIM = (1e-3, 1.0)
-    LOG_MIN_FALLBACK = 1e-3
+    LOG_MIN_FALLBACK = 1e-6
+    LOG_HARD_MIN = 1e-12
     DEFAULT_YLABEL = 'Counts'
     DEFAULT_TITLE = 'Spectral Data'
 
@@ -292,6 +294,11 @@ class XYGraph(Graph, ABC):
             and self._options.get('y_axis', {}).get('scale') == 'log'
         )
 
+    @property
+    def _include_ref_y(self) -> bool:
+        """Whether Auto Y bounds should also include the selected reference spectrum."""
+        return bool(self._options.get('y_axis', {}).get('include_ref', False))
+
     def on_motion(self, event) -> bool:
         """Snap cursor to nearest visible data point on hover; return True to redraw."""
         if event is None or event.inaxes is not self._axis or event.xdata is None:
@@ -358,11 +365,12 @@ class XYGraph(Graph, ABC):
 
     def _limit_bounds(self, axis, mode, spectrum, additional_items):
         """Return SpectrumBounds list used for automatic/global limit calculation."""
-        del axis
         if mode == 'global':
             spectra = [spectrum, *(extract_spectrum(item) for item in additional_items)]
         else:
             spectra = [spectrum]
+            if axis == 'y' and self._include_ref_y and self._reference is not None:
+                spectra.append(extract_spectrum(self._reference))
         raw = self._use_raw
         return [b for s in spectra if (b := _spectrum_bounds(s, raw=raw)) is not None]
 
@@ -374,7 +382,11 @@ class XYGraph(Graph, ABC):
             if hi <= 0:
                 return default_lim
             if lo <= 0:
-                lo = max(1e-9, min(cls.LOG_MIN_FALLBACK, hi * 1e-3))
+                lo = max(cls.LOG_HARD_MIN, min(cls.LOG_MIN_FALLBACK, hi * 1e-3))
+            elif lo < cls.LOG_HARD_MIN:
+                lo = cls.LOG_HARD_MIN
+            if lo >= hi:
+                return default_lim
         return (lo, hi)
 
     def _resolve_limit(self, opt, axis, spectrum, additional_items):
@@ -419,15 +431,16 @@ class XYGraph(Graph, ABC):
                 return cls.LOG_EMPTY_YLIM
             lo = min(pos_mins)
             if lo >= hi:
-                return (lo / 10.0, hi * cls.Y_MARGIN)
-            return (lo, hi * cls.Y_MARGIN)
+                return (lo / 10.0, hi * 10.0)
+            pad = 10.0 ** (cls.LOG_MARGIN_FRAC * math.log10(hi / lo))
+            return (lo / pad, hi * pad)
 
         lo = min(b.y_min for b in bounds)
         hi = max(b.y_max for b in bounds)
         if lo >= 0:
-            return (0.0, hi * cls.Y_MARGIN) if hi > 0 else (0.0, 1.0)
+            return (0.0, 1.0) if hi <= 0 else (0.0, hi * (2.0 if lo == hi else cls.Y_MARGIN))
         if hi <= 0:
-            return (lo * cls.Y_MARGIN, 0.0)
+            return (lo * (2.0 if lo == hi else cls.Y_MARGIN), 0.0)
         return (lo * cls.Y_MARGIN, hi * cls.Y_MARGIN)
 
     def _apply_x_limit(self):

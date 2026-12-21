@@ -46,12 +46,14 @@ def build_y_axis_option_spec(*, show_log: bool = False) -> OptionSpec:
     kwargs: dict[str, object] = {
         'absolute_limits': (-1e6, 1e9),
         'spinbox_width': 7,
+        'show_include_ref': True,
     }
-    managed = {'mode', 'min', 'max'}
+    managed = {'mode', 'min', 'max', 'include_ref'}
     default: dict[str, object] = {
         'mode': AxisControl.DEFAULT_MODE,
         'min': 0.0,
         'max': 65535.0,
+        'include_ref': False,
     }
     if show_log:
         kwargs['show_log'] = True

@@ -38,12 +38,15 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         self._allow_float = kwargs.pop('allow_float', True)
         self._show_vis = kwargs.pop('show_vis', False)
         self._show_log = bool(kwargs.pop('show_log', False))
+        self._show_include_ref = bool(kwargs.pop('show_include_ref', False))
         self._min_gap = kwargs.pop('min_gap', 1e-6 if self._allow_float else 1)
         self._spinbox_width = kwargs.pop('spinbox_width', None)
         self._increment = kwargs.pop('increment', None)
         self._fixed_min_spinbox = None
         self._fixed_max_spinbox = None
         self._log_scale = None
+        self._include_ref = None
+        self._ref_cb = None
         al = (0.0, 1000000.0) if self._allow_float else (0, 1000000)
         self._absolute_limits = kwargs.pop('absolute_limits', al)
         if not callable(self._lim_fetcher):
@@ -103,6 +106,24 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         ToolTip(self._fixed_max_spinbox, "Max for the axis")
         return frame
 
+    def _build_auto_widget(self):
+        """Create the Auto radiobutton, optionally paired with the +Ref checkbutton."""
+        if not self._show_include_ref:
+            auto_radio = ttk.Radiobutton(self, text="Auto", variable=self._mode, value='auto')
+            ToolTip(auto_radio, "Use automatic range")
+            return auto_radio
+        row0 = ttk.Frame(self)
+        auto_radio = ttk.Radiobutton(row0, text="Auto", variable=self._mode, value='auto')
+        ToolTip(auto_radio, "Use automatic range")
+        self._include_ref = tk.BooleanVar(value=bool(self._data.get('include_ref', False)))
+        self._ref_cb = ttk.Checkbutton(
+            row0, text="+Ref", variable=self._include_ref, command=self._change_cb
+        )
+        ToolTip(self._ref_cb, "Also include reference spectrum in Auto range")
+        auto_radio.pack(side='left')
+        self._ref_cb.pack(side='left', padx=(6, 0))
+        return row0
+
     def _setup_gui(self):
         """Setup GUI elements for the control."""
         mode = self._data.get('mode', self.DEFAULT_MODE)
@@ -111,9 +132,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         )
 
         # --- Widgets ---
-        auto_radio = ttk.Radiobutton(self, text="Auto", variable=self._mode,
-                                    value='auto')
-        ToolTip(auto_radio, "Use automatic range")
+        row0_widget = self._build_auto_widget()
         fixed_radio = ttk.Radiobutton(self, text="Fixed:", variable=self._mode, value='fixed')
         ToolTip(fixed_radio, "Use fixed min..max")
         global_radio = ttk.Radiobutton(self, text="Global", variable=self._mode,
@@ -146,9 +165,9 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
 
         # --- Layout ---
         if self._lim_fetcher is None:
-            auto_radio.grid(row=0, column=0, sticky='w', padx=5, pady=2, columnspan=2)
+            row0_widget.grid(row=0, column=0, sticky='w', padx=5, pady=2, columnspan=2)
         else:
-            auto_radio.grid(row=0, column=0, sticky='w', padx=5, pady=2)
+            row0_widget.grid(row=0, column=0, sticky='w', padx=5, pady=2)
             to_fixed_label.grid(row=0, column=1, sticky='nsew', padx=5, pady=2)
         fixed_radio.grid(row=1, column=0, sticky='w', padx=5, pady=2)
         fixed_widgets_frame.grid(row=1, column=1, sticky='w', padx=5, pady=2)
@@ -173,6 +192,10 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
             (self._fixed_min_spinbox, self._fixed_max_spinbox),
             self._mode.get() == 'fixed',
         )
+        if self._ref_cb is not None:
+            self._ref_cb.config(
+                state=tk.NORMAL if self._mode.get() == 'auto' else tk.DISABLED
+            )
 
     def _build_data(self):
         """Read current widget values into a state dict."""
@@ -181,6 +204,9 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
             'min': self._fixed_min_spinbox.get(),
             'max': self._fixed_max_spinbox.get(),
         }
+        include_ref_var = getattr(self, '_include_ref', None)
+        if include_ref_var is not None:
+            data['include_ref'] = bool(include_ref_var.get())
         log_var = getattr(self, '_log_scale', None)
         if log_var is not None:
             data['scale'] = 'log' if log_var.get() else 'linear'

@@ -912,3 +912,31 @@ def test_ces_reference_control_init_state_and_user_change(tk_root):
         'adapt': False,
     }
     fallback_ctrl.destroy()
+
+
+def test_axis_control_include_ref_enabled_state_and_emission(tk_root):
+    events = []
+    ctrl = AxisControl(
+        tk_root,
+        show_log=True,
+        show_include_ref=True,
+        absolute_limits=(-1e6, 1e9),
+        spinbox_width=8,
+        data={'mode': 'auto', 'min': 0.0, 'max': 100.0, 'include_ref': False, 'scale': 'linear'},
+        on_change=events.append,
+    )
+    assert ctrl._ref_cb is not None
+    assert str(ctrl._ref_cb.cget('state')) == 'normal'
+    assert ctrl.controls_state['include_ref'] is False
+
+    ctrl._mode.set('fixed')
+    tk_root.update_idletasks()
+    assert str(ctrl._ref_cb.cget('state')) == 'disabled'
+
+    ctrl._mode.set('auto')
+    tk_root.update_idletasks()
+    assert str(ctrl._ref_cb.cget('state')) == 'normal'
+    ctrl._include_ref.set(True)
+    ctrl._change_cb()
+    assert events[-1]['include_ref'] is True
+    ctrl.destroy()
