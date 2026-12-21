@@ -605,6 +605,7 @@ def test_plot_gui_initial_graph_type_setting_and_cli_override(tmp_path):
 
 
 def test_app_options_dialog_line_graph_section_picker_and_validation(tk_root, monkeypatch):
+    # pylint: disable=no-member
     initial = AppSettings(
         line_color='#d95f02',
         line_style='-.',
@@ -709,6 +710,242 @@ def test_plot_gui_apply_app_settings_updates_active_graph_line(tmp_path):
         assert gui._graph._line.get_color() == '#00aa55'
         assert gui._graph._line.get_linestyle() == ':'
         assert gui._graph._line.get_alpha() == pytest.approx(0.65)
+        assert canvas.draw_idle_calls == 1
+    finally:
+        graph.destroy()
+
+
+def test_app_options_dialog_notebook_tabs_and_auto_switch_on_error(tk_root):
+    # pylint: disable=no-member
+    dlg = AppOptionsDialog(tk_root, AppSettings())
+    try:
+        nb = dlg._notebook
+        assert nb is not None
+        tabs = nb.tabs()
+        assert [nb.tab(t, 'text') for t in tabs] == [
+            'General',
+            'Files & Export',
+            'Appearance',
+        ]
+
+        # Invalid General field while on Appearance tab switches back to General
+        nb.select(dlg._appearance_tab)
+        dlg._history_size_var.set('0')
+        assert dlg.validate() is False
+        assert nb.select() == str(dlg._general_tab)
+        assert dlg._error_var.get() != ''
+
+        # Invalid Files field while on General tab switches to Files & Export
+        dlg._on_reset_defaults()
+        nb.select(dlg._general_tab)
+        dlg._export_dpi_var.set('10')
+        assert dlg.validate() is False
+        assert nb.select() == str(dlg._files_tab)
+        assert dlg._error_var.get() != ''
+
+        # Invalid Appearance field while on General tab switches to Appearance
+        dlg._on_reset_defaults()
+        nb.select(dlg._general_tab)
+        dlg._ref_line_color_var.set('not-a-color')
+        assert dlg.validate() is False
+        assert nb.select() == str(dlg._appearance_tab)
+        assert dlg._error_var.get() != ''
+
+        dlg._on_reset_defaults()
+        nb.select(dlg._general_tab)
+        dlg._grid_alpha_var.set('1.5')
+        assert dlg.validate() is False
+        assert nb.select() == str(dlg._appearance_tab)
+        assert dlg._error_var.get() != ''
+    finally:
+        if dlg.winfo_exists():
+            dlg.destroy()
+
+
+def test_app_options_dialog_unified_appearance_controls_and_palette_swatches(tk_root):
+    # pylint: disable=no-member
+    from tobes_ui.artist_pool import overlay_palette_colors  # pylint: disable=import-outside-toplevel
+
+    initial = AppSettings(
+        line_width=1.75,
+        ref_line_color='#222222',
+        ref_line_style='--',
+        ref_line_alpha=0.90,
+        ref_line_width=2.0,
+        line_shadow_width=1.25,
+        blackbody_color='#aa3300',
+        blackbody_style=':',
+        blackbody_alpha=0.55,
+        blackbody_width=1.5,
+        overlay_palette='okabe_ito',
+        overlay_inactive_style='-.',
+        overlay_inactive_alpha=0.40,
+        overlay_inactive_width=0.75,
+        guide_color='#444444',
+        guide_style='--',
+        guide_alpha=0.70,
+        grid_alpha=0.20,
+    )
+    dlg = AppOptionsDialog(tk_root, initial)
+    try:
+        assert dlg._line_width_var.get() == '1.75'
+        assert dlg._ref_line_color_var.get() == '#222222'
+        assert dlg._ref_line_style_label_var.get() == 'Dashed'
+        assert dlg._ref_line_alpha_var.get() == '0.90'
+        assert dlg._ref_line_width_var.get() == '2.00'
+        assert dlg._line_shadow_width_var.get() == '1.25'
+        assert dlg._blackbody_color_var.get() == '#aa3300'
+        assert dlg._blackbody_style_label_var.get() == 'Dotted'
+        assert dlg._blackbody_alpha_var.get() == '0.55'
+        assert dlg._blackbody_width_var.get() == '1.50'
+        assert dlg._selected_overlay_palette() == 'okabe_ito'
+        assert dlg._overlay_inactive_style_label_var.get() == 'Dash-dot'
+        assert dlg._overlay_inactive_alpha_var.get() == '0.40'
+        assert dlg._overlay_inactive_width_var.get() == '0.75'
+        assert dlg._guide_color_var.get() == '#444444'
+        assert dlg._guide_style_label_var.get() == 'Dashed'
+        assert dlg._guide_alpha_var.get() == '0.70'
+        assert dlg._grid_alpha_var.get() == '0.20'
+
+        okabe = overlay_palette_colors('okabe_ito')
+        assert [str(s.cget('background')).lower() for s in dlg._palette_swatches] == [
+            c.lower() for c in okabe[:8]
+        ]
+
+        # Switching palette updates swatch strip live
+        dlg._overlay_palette_label_var.set('High contrast (Dark2)')
+        dark2 = overlay_palette_colors('dark2')
+        assert [str(s.cget('background')).lower() for s in dlg._palette_swatches] == [
+            c.lower() for c in dark2[:8]
+        ]
+
+        # Invalid width / color / grid alpha rejected
+        for attr, bad_val in (
+            ('_line_width_var', '0.1'),
+            ('_ref_line_width_var', '9.0'),
+            ('_blackbody_color_var', 'bogus'),
+            ('_guide_color_var', '#12345'),
+            ('_overlay_inactive_width_var', 'wide'),
+            ('_grid_alpha_var', '-0.1'),
+        ):
+            dlg._on_reset_defaults()
+            getattr(dlg, attr).set(bad_val)
+            assert dlg.validate() is False
+            assert dlg._error_var.get() != ''
+
+        # Reset defaults restores defaults and tab10 swatches
+        dlg._on_reset_defaults()
+        assert dlg.build_settings() == AppSettings()
+        tab10 = overlay_palette_colors('tab10')
+        assert [str(s.cget('background')).lower() for s in dlg._palette_swatches] == [
+            c.lower() for c in tab10[:8]
+        ]
+
+        # Apply & Save persists all new appearance fields
+        dlg._line_width_var.set('2.25')
+        dlg._ref_line_color_var.set('#0055aa')
+        dlg._ref_line_style_label_var.set('Dotted')
+        dlg._ref_line_alpha_var.set('0.85')
+        dlg._ref_line_width_var.set('1.75')
+        dlg._line_shadow_width_var.set('0.75')
+        dlg._blackbody_color_var.set('#992200')
+        dlg._blackbody_style_label_var.set('Solid')
+        dlg._blackbody_alpha_var.set('0.60')
+        dlg._blackbody_width_var.set('1.50')
+        dlg._overlay_palette_label_var.set('Colorblind-safe (Okabe-Ito)')
+        dlg._overlay_inactive_style_label_var.set('Dashed')
+        dlg._overlay_inactive_alpha_var.set('0.35')
+        dlg._overlay_inactive_width_var.set('0.75')
+        dlg._guide_color_var.set('#333333')
+        dlg._guide_style_label_var.set('Dash-dot')
+        dlg._guide_alpha_var.set('0.80')
+        dlg._grid_alpha_var.set('0.00')
+        dlg._on_apply_save()
+        assert dlg.result == AppOptionsResult(
+            settings=AppSettings(
+                line_width=2.25,
+                ref_line_color='#0055aa',
+                ref_line_style=':',
+                ref_line_alpha=0.85,
+                ref_line_width=1.75,
+                line_shadow_width=0.75,
+                blackbody_color='#992200',
+                blackbody_style='-',
+                blackbody_alpha=0.60,
+                blackbody_width=1.50,
+                overlay_palette='okabe_ito',
+                overlay_inactive_style='--',
+                overlay_inactive_alpha=0.35,
+                overlay_inactive_width=0.75,
+                guide_color='#333333',
+                guide_style='-.',
+                guide_alpha=0.80,
+                grid_alpha=0.0,
+            ),
+            persist=True,
+        )
+    finally:
+        if dlg.winfo_exists():
+            dlg.destroy()
+
+
+def test_plot_gui_apply_app_settings_updates_active_graph_overlay(tmp_path):
+    from tobes_ui.artist_pool import overlay_palette_colors  # pylint: disable=import-outside-toplevel
+    from tobes_ui.graph_overlay import GraphOverlay  # pylint: disable=import-outside-toplevel
+    from tobes_ui.captured_spectrum import CapturedSpectrum  # pylint: disable=import-outside-toplevel
+
+    store = AppSettingsStore(tmp_path / 'settings.json')
+    canvas = make_canvas()
+    graph = GraphOverlay(canvas)
+    gui = make_headless_plot_gui(
+        graph=graph,
+        graph_type=GraphType.OVERLAY,
+        refresh_type=RefreshType.DISABLED,
+        settings_store=store,
+        plot_area=PlotAreaWidgets(plot_canvas=canvas),
+    )
+    try:
+        c1 = CapturedSpectrum(
+            spectrum=make_spectrum({400: 10.0, 550: 100.0, 700: 40.0}, name='c1'),
+            visible=True,
+        )
+        c2 = CapturedSpectrum(
+            spectrum=make_spectrum({400: 20.0, 550: 200.0, 700: 60.0}, name='c2'),
+            visible=True,
+        )
+        c3 = CapturedSpectrum(
+            spectrum=make_spectrum({400: 30.0, 550: 150.0, 700: 50.0}, name='c3'),
+            visible=True,
+        )
+        gui._graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=c3)
+        canvas.draw_idle_calls = 0
+
+        updated = AppSettings(
+            line_width=2.0,
+            ref_line_color='#008800',
+            ref_line_style='--',
+            ref_line_width=1.5,
+            blackbody_color='#880000',
+            overlay_palette='okabe_ito',
+            overlay_inactive_style=':',
+            overlay_inactive_alpha=0.35,
+            guide_color='#222222',
+            guide_style='--',
+            guide_alpha=0.75,
+            grid_alpha=0.0,
+        )
+        gui.apply_app_settings(updated, persist=False)
+        okabe = overlay_palette_colors('okabe_ito')
+        assert gui._graph._line_pool.get(c1.uid).artist.get_color() == okabe[0]
+        assert gui._graph._line_pool.get(c1.uid).artist.get_linewidth() == pytest.approx(2.0)
+        assert gui._graph._line_pool.get(c2.uid).artist.get_linestyle() == ':'
+        assert gui._graph._line_pool.get(c2.uid).artist.get_alpha() == pytest.approx(0.35)
+        assert gui._graph._line_pool.get(c3.uid).artist.get_color() == '#008800'
+        assert gui._graph._line_pool.get(c3.uid).artist.get_linestyle() == '--'
+        assert gui._graph._ratio_guide.get_color() == '#222222'
+        assert gui._graph._ratio_guide.get_linestyle() == '--'
+        assert gui._graph._blackbody_style[0] == '#880000'
+        assert gui._graph._grid_alpha == pytest.approx(0.0)
         assert canvas.draw_idle_calls == 1
     finally:
         graph.destroy()
