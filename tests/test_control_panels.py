@@ -27,7 +27,7 @@ from tobes_ui.types import RefreshType
 
 from tests.gui_helpers import make_headless_plot_gui
 
-# pylint: disable=missing-function-docstring,missing-class-docstring,protected-access
+# pylint: disable=missing-function-docstring,missing-class-docstring,protected-access,too-many-lines
 
 
 @pytest.fixture(name='tk_root')
@@ -660,11 +660,21 @@ def test_axis_control_show_log_emits_scale_and_preserves_non_log_default(tk_root
 
     y_ctrl._log_scale.set(True)
     y_ctrl._change_cb()
-    assert events[-1] == {'mode': 'auto', 'min': 0.0, 'max': 65535.0, 'scale': 'log'}
+    assert events[-1] == {
+        'mode': 'auto',
+        'min': 1e-6,
+        'max': 65535.0,
+        'scale': 'log',
+    }
 
     y_ctrl._log_scale.set(False)
     y_ctrl._change_cb()
-    assert events[-1] == {'mode': 'auto', 'min': 0.0, 'max': 65535.0, 'scale': 'linear'}
+    assert events[-1] == {
+        'mode': 'auto',
+        'min': 1e-6,
+        'max': 65535.0,
+        'scale': 'linear',
+    }
     y_ctrl.destroy()
 
     y_log = AxisControl(
@@ -674,6 +684,7 @@ def test_axis_control_show_log_emits_scale_and_preserves_non_log_default(tk_root
     )
     assert y_log._log_scale.get() is True
     assert y_log.controls_state['scale'] == 'log'
+    assert y_log.controls_state['min'] >= AxisControl.LOG_HARD_MIN
     y_log.destroy()
 
     xy_log = AxisControl(tk_root, show_vis=True, show_log=True)
@@ -914,7 +925,7 @@ def test_ces_reference_control_init_state_and_user_change(tk_root):
     fallback_ctrl.destroy()
 
 
-def test_axis_control_include_ref_enabled_state_and_emission(tk_root):
+def test_axis_control_include_ref_and_log_clamping(tk_root):
     events = []
     ctrl = AxisControl(
         tk_root,
@@ -929,10 +940,34 @@ def test_axis_control_include_ref_enabled_state_and_emission(tk_root):
     assert str(ctrl._ref_cb.cget('state')) == 'normal'
     assert ctrl.controls_state['include_ref'] is False
 
+    # Switching away from Auto disables +Ref checkbox
     ctrl._mode.set('fixed')
     tk_root.update_idletasks()
     assert str(ctrl._ref_cb.cget('state')) == 'disabled'
 
+    # Toggling Log clamps 0.0 -> 1e-6 visibly in the spinbox
+    ctrl._log_scale.set(True)
+    ctrl._on_log_toggle()
+    assert ctrl._fixed_min_spinbox.get() == pytest.approx(1e-6)
+    assert ctrl._fixed_min_spinbox.log_mode is True
+    assert events[-1]['min'] == pytest.approx(1e-6)
+    assert events[-1]['scale'] == 'log'
+
+    # Both <= 0 clamp safely to (1e-6, 1.0)
+    ctrl._log_scale.set(False)
+    ctrl._on_log_toggle()
+    ctrl._set_fixed_bounds(-10.0, 0.0)
+    ctrl._log_scale.set(True)
+    ctrl._on_log_toggle()
+    assert ctrl._fixed_min_spinbox.get() == pytest.approx(1e-6)
+    assert ctrl._fixed_max_spinbox.get() == pytest.approx(1.0)
+
+    # Small sub-1e-6 positive range (1e-10..1e-8) does NOT collide in log mode
+    ctrl._set_fixed_bounds(1e-10, 1e-8)
+    assert ctrl._fixed_min_spinbox.get() == pytest.approx(1e-10)
+    assert ctrl._fixed_max_spinbox.get() == pytest.approx(1e-8)
+
+    # Back to Auto re-enables +Ref and emits include_ref=True when checked
     ctrl._mode.set('auto')
     tk_root.update_idletasks()
     assert str(ctrl._ref_cb.cget('state')) == 'normal'
@@ -940,3 +975,63 @@ def test_axis_control_include_ref_enabled_state_and_emission(tk_root):
     ctrl._change_cb()
     assert events[-1]['include_ref'] is True
     ctrl.destroy()
+
+
+def test_clamped_spinbox_strip_modifiers_ctrl_keys_and_log_mode(tk_root):
+    from tobes_ui.controls.common import ClampedSpinbox  # pylint: disable=import-outside-toplevel
+
+    # Isolate top-level geometry for X11 synthetic key focus (tiling-WM safe)
+    top = tk.Toplevel(tk_root)
+    top.overrideredirect(True)
+    sb = ClampedSpinbox(
+        top,
+        min_val=-1e6,
+        max_val=1e9,
+        initial=10.0,
+        allow_float=True,
+        increment=1.0,
+        width=8,
+    )
+    sb.pack()
+    try:
+        assert sb._strip is not None
+        assert sb._step_descriptor() == '±1'
+
+        top.update()
+        sb._spinbox.focus_force()
+        top.update()
+        sb._spinbox.event_generate('<Control-comma>')
+        top.update_idletasks()
+        assert sb.effective_step() == pytest.approx(10.0)
+        assert sb._step_descriptor() == '±10'
+
+        sb._spinbox.event_generate('<Control-period>')
+        top.update_idletasks()
+        assert sb.effective_step() == pytest.approx(1.0)
+
+        # Single-step via <<Increment>> / <<Decrement>> (no double-step)
+        sb._spinbox.event_generate('<<Increment>>')
+        top.update_idletasks()
+        assert sb.get() == pytest.approx(11.0)
+        sb._spinbox.event_generate('<<Decrement>>')
+        top.update_idletasks()
+        assert sb.get() == pytest.approx(10.0)
+
+        # Reset user step clears override back to dynamic increment
+        sb._shift_step(2)
+        assert sb.effective_step() == pytest.approx(10.0)
+        sb.reset_user_step()
+        assert sb.effective_step() == pytest.approx(1.0)
+
+        # Log mode clamps non-positive values and toggles 1-2-5 <-> ×10
+        sb.set(0.0)
+        assert sb.set_log_mode(True, clamp_default=1e-6, hard_min=1e-12) is True
+        assert sb.log_mode is True
+        assert sb.get() == pytest.approx(1e-6)
+        assert sb._step_descriptor() == 'log 1-2-5'
+        sb._shift_step(1)
+        assert sb._step_descriptor() == 'log ×10'
+        sb._perform_step(-1)
+        assert sb.get() == pytest.approx(1e-7)
+    finally:
+        top.destroy()

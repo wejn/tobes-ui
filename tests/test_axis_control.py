@@ -124,3 +124,46 @@ def test_clamped_spinbox_float_validation_formatting_and_callable_increment():
 
 def test_visible_spectrum_follows_iso_20473():
     assert AxisControl.VISIBLE_SPECTRUM == (380, 780)
+
+
+def test_format_step_step_linear_and_step_log():
+    from tobes_ui.controls.common import (  # pylint: disable=import-outside-toplevel
+        format_step,
+        step_linear,
+        step_log,
+    )
+
+    assert format_step(100.0) == '±100'
+    assert format_step(1.0) == '±1'
+    assert format_step(0.5) == '±0.5'
+    assert format_step(0.01) == '±0.01'
+    assert format_step(1e-6) == '±1e-6'
+    assert format_step(0.0) == '±0'
+
+    # Linear stepping with modifiers and Decimal precision
+    assert step_linear(10.0, 1, 1.0) == pytest.approx(11.0)
+    assert step_linear(10.0, -1, 1.0) == pytest.approx(9.0)
+    assert step_linear(10.0, 1, 1.0, coarse=True) == pytest.approx(20.0)
+    assert step_linear(10.0, 1, 1.0, fine=True) == pytest.approx(10.1)
+    assert step_linear(0.1, 1, 0.1) == pytest.approx(0.2)
+    assert step_linear(0.3, -1, 0.1) == pytest.approx(0.2)
+    assert step_linear(550, 1, 10, allow_float=False, min_val=0, max_val=1000) == 560
+    assert step_linear(550, 1, 1, fine=True, allow_float=False, min_val=0, max_val=1000) == 551
+
+    # Log stepping: 1-2-5 default, decade coarse/mode, fine 0.1x, clamping
+    assert step_log(1e-6, 1) == pytest.approx(2e-6)
+    assert step_log(2e-6, 1) == pytest.approx(5e-6)
+    assert step_log(5e-6, 1) == pytest.approx(1e-5)
+    assert step_log(1e-6, -1) == pytest.approx(5e-7)
+    assert step_log(3.7, 1) == pytest.approx(5.0)
+    assert step_log(3.7, -1) == pytest.approx(2.0)
+    assert step_log(1.0, 1, coarse=True) == pytest.approx(10.0)
+    assert step_log(1.0, -1, coarse=True) == pytest.approx(0.1)
+    assert step_log(1.0, 1, mode='decade') == pytest.approx(10.0)
+    assert step_log(1.0, -1, mode='decade') == pytest.approx(0.1)
+    assert step_log(1.0, 1, fine=True) == pytest.approx(1.1)
+    assert step_log(1.0, -1, fine=True) == pytest.approx(0.9)
+    assert step_log(0.1, -1, fine=True) == pytest.approx(0.09)
+    assert step_log(1e-12, -1, min_val=1e-12) == pytest.approx(1e-12)
+    assert step_log(1e-12, -1, fine=True, min_val=1e-12) == pytest.approx(1e-12)
+    assert step_log(1e9, 1, max_val=1e9) == pytest.approx(1e9)

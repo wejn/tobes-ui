@@ -4,7 +4,7 @@ import math
 import tkinter as tk
 from tkinter import ttk
 
-from tobes_ui.controls.common import ControlPanel, ClampedSpinbox
+from tobes_ui.controls.common import ClampedSpinbox, ControlPanel, LOG_MIN_HARD_FLOOR
 from tobes_ui.tooltip import ToolTip
 
 
@@ -30,6 +30,8 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
     DEFAULT_MODE = 'auto'
     DEFAULT_SCALE = 'linear'
     VALID_SCALES = ('linear', 'log')
+    LOG_MIN_DEFAULT = 1e-6
+    LOG_HARD_MIN = LOG_MIN_HARD_FLOOR
     DEFAULT_DATA = {'mode': DEFAULT_MODE}
 
     def __init__(self, parent, **kwargs):
@@ -53,6 +55,23 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
             self._lim_fetcher = None
         super().__init__(parent, **kwargs)
 
+    def _is_log(self) -> bool:
+        """Return True when this control is currently configured for logarithmic scale."""
+        log_var = getattr(self, '_log_scale', None)
+        return log_var is not None and bool(log_var.get())
+
+    def _effective_abs_min(self) -> float:
+        """Return lower bound respecting positive-only domain in log mode."""
+        if self._is_log():
+            return max(self.LOG_HARD_MIN, float(self._absolute_limits[0]))
+        return self._absolute_limits[0]
+
+    def _effective_gap(self, ref_val: float) -> float:
+        """Return minimum separation between min and max spinboxes."""
+        if self._is_log():
+            return min(float(self._min_gap), max(1e-15, abs(float(ref_val)) * 1e-6))
+        return self._min_gap
+
     def _current_increment(self):
         """Return explicit increment or dynamic order-of-magnitude step."""
         if self._increment is not None:
@@ -68,12 +87,45 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
             if hasattr(sb, 'sync_config'):
                 sb.sync_config()
 
+    def _reset_spinbox_user_steps(self):
+        """Clear manual step overrides on both spinboxes after auto-copying bounds."""
+        for sb in (self._fixed_min_spinbox, self._fixed_max_spinbox):
+            if hasattr(sb, 'reset_user_step'):
+                sb.reset_user_step()
+
+    def _sync_log_mode(self):
+        """Sync log stepping mode and clamp non-positive values visibly in spinboxes."""
+        is_log = self._is_log()
+        if is_log:
+            orig_lo = float(self._fixed_min_spinbox.get())
+            orig_hi = float(self._fixed_max_spinbox.get())
+            lo, hi = orig_lo, orig_hi
+            abs_hi = float(self._absolute_limits[1])
+            if hi <= self.LOG_HARD_MIN:
+                hi = min(abs_hi, 1.0)
+                lo = max(self.LOG_HARD_MIN, min(self.LOG_MIN_DEFAULT, hi / 10.0))
+            elif lo <= 0:
+                lo = max(self.LOG_HARD_MIN, min(self.LOG_MIN_DEFAULT, hi / 10.0))
+            elif lo < self.LOG_HARD_MIN:
+                lo = self.LOG_HARD_MIN
+            lo = min(lo, hi - self._effective_gap(hi))
+            if lo != orig_lo or hi != orig_hi:
+                self._set_fixed_bounds(lo, hi, reset_steps=False)
+        for sb in (self._fixed_min_spinbox, self._fixed_max_spinbox):
+            if hasattr(sb, 'set_log_mode'):
+                sb.set_log_mode(
+                    is_log,
+                    clamp_default=self.LOG_MIN_DEFAULT,
+                    hard_min=self.LOG_HARD_MIN,
+                )
+        self._sync_spinboxes()
+
     def _setup_fixed_spinboxes(self):
         """Create and wire the min/max ClampedSpinbox widgets inside a frame."""
         frame = ttk.Frame(self)
         initial_min = self._data.get('min', self._absolute_limits[0])
         self._fixed_min_spinbox = ClampedSpinbox(frame,
-                                                 min_val=self._absolute_limits[0],
+                                                 min_val=self._effective_abs_min,
                                                  max_val=self._absolute_limits[1],
                                                  initial=initial_min,
                                                  allow_float=self._allow_float,
@@ -81,17 +133,19 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
                                                  on_change=self._change_cb)
         initial_max = self._data.get('max', self._absolute_limits[1])
         self._fixed_max_spinbox = ClampedSpinbox(frame,
-                                                 min_val=self._absolute_limits[0],
+                                                 min_val=self._effective_abs_min,
                                                  max_val=self._absolute_limits[1],
                                                  initial=initial_max,
                                                  allow_float=self._allow_float,
                                                  width=self._spinbox_width,
                                                  on_change=self._change_cb)
         self._fixed_min_spinbox.max_val = lambda: (
-            min(self._fixed_max_spinbox.get(), self._absolute_limits[1]) - self._min_gap
+            min(self._fixed_max_spinbox.get(), self._absolute_limits[1])
+            - self._effective_gap(self._fixed_max_spinbox.get())
         )
         self._fixed_max_spinbox.min_val = lambda: (
-            max(self._fixed_min_spinbox.get(), self._absolute_limits[0]) + self._min_gap
+            max(self._fixed_min_spinbox.get(), self._effective_abs_min())
+            + self._effective_gap(self._fixed_min_spinbox.get())
         )
         self._fixed_min_spinbox.increment = self._current_increment
         self._fixed_max_spinbox.increment = self._current_increment
@@ -100,7 +154,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         self._fixed_min_spinbox.grid(row=0, column=0, sticky="w")
         ToolTip(self._fixed_min_spinbox, "Min for the axis")
 
-        ttk.Label(frame, text="..").grid(row=0, column=1, sticky="w", padx=2)
+        ttk.Label(frame, text="..").grid(row=0, column=1, sticky="se", padx=2, pady=3)
 
         self._fixed_max_spinbox.grid(row=0, column=2, sticky="w")
         ToolTip(self._fixed_max_spinbox, "Max for the axis")
@@ -133,6 +187,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
 
         # --- Widgets ---
         row0_widget = self._build_auto_widget()
+
         fixed_radio = ttk.Radiobutton(self, text="Fixed:", variable=self._mode, value='fixed')
         ToolTip(fixed_radio, "Use fixed min..max")
         global_radio = ttk.Radiobutton(self, text="Global", variable=self._mode,
@@ -159,7 +214,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
                 value=self._data.get('scale', self.DEFAULT_SCALE) == 'log'
             )
             log_cb = ttk.Checkbutton(
-                self, text="Log", variable=self._log_scale, command=self._change_cb
+                self, text="Log", variable=self._log_scale, command=self._on_log_toggle
             )
             ToolTip(log_cb, "Use logarithmic scale")
 
@@ -169,7 +224,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         else:
             row0_widget.grid(row=0, column=0, sticky='w', padx=5, pady=2)
             to_fixed_label.grid(row=0, column=1, sticky='nsew', padx=5, pady=2)
-        fixed_radio.grid(row=1, column=0, sticky='w', padx=5, pady=2)
+        fixed_radio.grid(row=1, column=0, sticky='sw', padx=5, pady=3)
         fixed_widgets_frame.grid(row=1, column=1, sticky='w', padx=5, pady=2)
         if self._show_vis and self._show_log:
             global_radio.grid(row=2, column=0, sticky='w', padx=5, pady=2)
@@ -186,6 +241,16 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
 
         self.columnconfigure(1, weight=1)
         self._mode.trace_add('write', self._on_mode_change)
+        if self._is_log():
+            self._sync_log_mode()
+
+    def _on_log_toggle(self):
+        try:
+            self._suppress_on_change = True
+            self._sync_log_mode()
+        finally:
+            self._suppress_on_change = False
+            self._change_cb()
 
     def _update_enabled_state(self):
         self._set_widgets_enabled(
@@ -212,17 +277,22 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
             data['scale'] = 'log' if log_var.get() else 'linear'
         return data
 
-    def _set_fixed_bounds(self, lo, hi):
+    def _set_fixed_bounds(self, lo, hi, *, reset_steps: bool = True):
         """Set fixed (min, max) spinboxes in non-colliding order."""
-        abs_lo, abs_hi = self._absolute_limits
-        lo = max(abs_lo, min(abs_hi - self._min_gap, lo))
-        hi = max(lo + self._min_gap, min(abs_hi, hi))
-        if lo > self._fixed_max_spinbox.get() - self._min_gap:
+        abs_lo = self._effective_abs_min()
+        abs_hi = self._absolute_limits[1]
+        hi = max(abs_lo + self._effective_gap(abs_lo), min(abs_hi, hi))
+        gap = self._effective_gap(hi)
+        lo = max(abs_lo, min(hi - gap, lo))
+        hi = max(lo + self._effective_gap(lo), min(abs_hi, hi))
+        if lo > self._fixed_max_spinbox.get() - self._effective_gap(self._fixed_max_spinbox.get()):
             self._fixed_max_spinbox.set(hi)
             self._fixed_min_spinbox.set(lo)
         else:
             self._fixed_min_spinbox.set(lo)
             self._fixed_max_spinbox.set(hi)
+        if reset_steps:
+            self._reset_spinbox_user_steps()
         self._sync_spinboxes()
 
     def _on_to_fixed_click(self, _event):
@@ -232,7 +302,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
                 self._mode.set('fixed')
                 lim = self._lim_fetcher()
                 if lim is not None:
-                    self._set_fixed_bounds(lim[0], lim[1])
+                    self._set_fixed_bounds(lim[0], lim[1], reset_steps=True)
             finally:
                 self._suppress_on_change = False
                 self._change_cb()
@@ -241,5 +311,9 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         """Callback for when any control value changes."""
         if self._suppress_on_change:
             return
-        self._sync_spinboxes()
+        self._suppress_on_change = True
+        try:
+            self._sync_log_mode()
+        finally:
+            self._suppress_on_change = False
         super()._change_cb()
