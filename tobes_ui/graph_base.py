@@ -26,6 +26,7 @@ from .graph_options import (
     OptionSpec,
     build_display_option_spec,
     build_overlays_option_spec,
+    build_x_axis_option_spec,
     build_y_axis_option_spec,
 )
 from .reference_overlays import CURVE_TOP_FRAC, ReferenceOverlayLayer
@@ -39,6 +40,7 @@ __all__ = [
     'XYGraph',
     'build_display_option_spec',
     'build_overlays_option_spec',
+    'build_x_axis_option_spec',
     'build_y_axis_option_spec',
     'extract_spectrum',
     'format_cursor_value',
@@ -224,6 +226,7 @@ class XYGraph(Graph, ABC):
 
     ZOOMABLE = True
     SUPPORTS_LOG_Y: bool = False
+    SUPPORTS_INCLUDE_REF: bool = False
     SUPPORTS_SPECTRUM_BANDS: bool = True
     SUPPORTS_VISIBLE_BANDS: bool = True
     Y_MARGIN = 1.05  # 5% margin past Y extremes
@@ -238,21 +241,8 @@ class XYGraph(Graph, ABC):
     DEFAULT_TITLE = 'Spectral Data'
 
     OPTION_PANELS = (
-        OptionSpec(
-            key='x_axis',
-            control_cls=AxisControl,
-            title='X-Axis',
-            kwargs={
-                'show_vis': True,
-                'allow_float': False,
-                'absolute_limits': (0, 10000),
-            },
-            lim_fetcher='xlim',
-            shared=True,
-            managed_keys=frozenset({'mode', 'min', 'max'}),
-            default={'mode': AxisControl.DEFAULT_MODE, 'min': 0, 'max': 10000},
-        ),
-        build_y_axis_option_spec(show_log=False),
+        build_x_axis_option_spec(show_include_ref=False),
+        build_y_axis_option_spec(show_log=False, show_include_ref=False),
         build_display_option_spec(),
         build_overlays_option_spec(),
     )
@@ -262,14 +252,15 @@ class XYGraph(Graph, ABC):
         cls,
         *extra_specs: OptionSpec,
         show_log_y: bool = False,
+        show_include_ref: bool = False,
         show_legend_toggle: bool = False,
         show_shadows_toggle: bool = False,
         show_bands_toggle: bool = True,
     ) -> tuple[OptionSpec, ...]:
         """Return (x_axis, y_axis, display, overlays, *extra_specs) OptionSpecs."""
         return (
-            cls.OPTION_PANELS[0],
-            build_y_axis_option_spec(show_log=show_log_y),
+            build_x_axis_option_spec(show_include_ref=show_include_ref),
+            build_y_axis_option_spec(show_log=show_log_y, show_include_ref=show_include_ref),
             build_display_option_spec(
                 show_legend_toggle=show_legend_toggle,
                 show_shadows_toggle=show_shadows_toggle,
@@ -355,10 +346,12 @@ class XYGraph(Graph, ABC):
             and self._options.get('y_axis', {}).get('scale') == 'log'
         )
 
-    @property
-    def _include_ref_y(self) -> bool:
-        """Whether Auto Y bounds should also include the selected reference spectrum."""
-        return bool(self._options.get('y_axis', {}).get('include_ref', False))
+    def _include_ref(self, axis: str) -> bool:
+        """Whether Auto bounds for axis ('x' or 'y') should also include reference."""
+        return (
+            self.SUPPORTS_INCLUDE_REF
+            and bool(self._options.get(f'{axis}_axis', {}).get('include_ref', False))
+        )
 
     def on_motion(self, event) -> bool:
         """Snap cursor to nearest visible data point on hover; return True to redraw."""
@@ -422,7 +415,7 @@ class XYGraph(Graph, ABC):
             spectra = [spectrum, *(extract_spectrum(item) for item in additional_items)]
         else:
             spectra = [spectrum]
-            if axis == 'y' and self._include_ref_y and self._reference is not None:
+            if self._include_ref(axis) and self._reference is not None:
                 spectra.append(extract_spectrum(self._reference))
         raw = self._use_raw
         return [b for s in spectra if (b := _spectrum_bounds(s, raw=raw)) is not None]

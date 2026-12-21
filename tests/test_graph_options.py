@@ -13,7 +13,7 @@ from tobes_ui.controls.axis_control import AxisControl
 from tobes_ui.controls.display import DisplayControl
 from tobes_ui.graph_options import GraphOptionsPanel, GraphOptionsStore, OptionSpec
 from tobes_ui.graphs import (
-    GraphCIE1931, GraphLine, GraphSpectrum, GraphTM3018, OptionApplyResult, XYGraph,
+    GraphCIE1931, GraphLine, GraphOverlay, GraphSpectrum, GraphTM3018, OptionApplyResult, XYGraph,
 )
 from tobes_ui.new_plot import PlotGUI
 from tobes_ui.plot_view import PlotAreaWidgets
@@ -1078,17 +1078,32 @@ def test_graph_options_store_persistence_round_trip_and_recovery(tmp_path):
     reloaded = GraphOptionsStore(path=cfg_path)
     reloaded.load()
     assert reloaded.get(GraphType.LINE, shared_y) == {
-        'mode': 'fixed',
-        'min': 1.0,
-        'max': 250.0,
-        'include_ref': False,
-        'scale': 'log',
+        'mode': 'fixed', 'min': 1.0, 'max': 250.0, 'scale': 'log',
     }
+    overlay_x = next(s for s in GraphOverlay.OPTION_PANELS if s.key == 'x_axis')
+    overlay_y = next(s for s in GraphOverlay.OPTION_PANELS if s.key == 'y_axis')
+    line_x = next(s for s in GraphLine.OPTION_PANELS if s.key == 'x_axis')
+    reloaded.set(
+        GraphType.OVERLAY, overlay_x, {'mode': 'auto', 'min': 0, 'max': 10000, 'include_ref': True}
+    )
+    reloaded.set(
+        GraphType.OVERLAY,
+        overlay_y,
+        {'mode': 'fixed', 'min': 1.0, 'max': 250.0, 'include_ref': True, 'scale': 'log'},
+    )
+    reloaded.save()
+    reloaded = GraphOptionsStore(path=cfg_path)
+    reloaded.load()
+    assert (
+        reloaded.get(GraphType.OVERLAY, overlay_x)['include_ref']
+        and reloaded.get(GraphType.OVERLAY, overlay_y)['include_ref']
+        and 'include_ref' not in reloaded.get(GraphType.LINE, line_x)
+        and 'include_ref' not in reloaded.get(GraphType.LINE, shared_y)
+    )
     spectrum_disp = next(s for s in GraphSpectrum.OPTION_PANELS if s.key == 'display')
     assert reloaded.get(GraphType.SPECTRUM, spectrum_disp) == {'raw_data': True}
     assert reloaded.get(GraphType.CIE1931, per_graph_spec) == {
-        'mode': 'manual',
-        'nested': {'a': 42},
+        'mode': 'manual', 'nested': {'a': 42},
     }
     assert reloaded.get(GraphType.LINE, per_graph_spec) == {'mode': 'auto', 'nested': {'a': 1}}
 

@@ -1153,16 +1153,28 @@ def test_graph_overlay_log_y_preserves_reference_first_scaling_and_guides():
 
 def test_graph_spectrum_opts_out_of_log_y_and_store_preserves_log_setting():
     assert GraphSpectrum.SUPPORTS_LOG_Y is False
+    assert GraphSpectrum.SUPPORTS_INCLUDE_REF is False
+    assert GraphLine.SUPPORTS_INCLUDE_REF is False
+    assert GraphOverlay.SUPPORTS_INCLUDE_REF is True
+
+    spec_x = next(s for s in GraphSpectrum.OPTION_PANELS if s.key == 'x_axis')
+    line_x = next(s for s in GraphLine.OPTION_PANELS if s.key == 'x_axis')
+    overlay_x = next(s for s in GraphOverlay.OPTION_PANELS if s.key == 'x_axis')
     spec_y = next(s for s in GraphSpectrum.OPTION_PANELS if s.key == 'y_axis')
     line_y = next(s for s in GraphLine.OPTION_PANELS if s.key == 'y_axis')
     overlay_y = next(s for s in GraphOverlay.OPTION_PANELS if s.key == 'y_axis')
+
     assert 'scale' not in spec_y.managed_keys
     assert not spec_y.kwargs.get('show_log', False)
-    assert 'include_ref' in spec_y.managed_keys
-    assert 'include_ref' in line_y.managed_keys
-    assert 'include_ref' in overlay_y.managed_keys
     assert 'scale' in line_y.managed_keys and line_y.kwargs['show_log'] is True
     assert 'scale' in overlay_y.managed_keys and overlay_y.kwargs['show_log'] is True
+
+    for spec in (spec_x, line_x, spec_y, line_y):
+        assert 'include_ref' not in spec.managed_keys
+        assert not spec.kwargs.get('show_include_ref', False)
+    for spec in (overlay_x, overlay_y):
+        assert 'include_ref' in spec.managed_keys
+        assert spec.kwargs.get('show_include_ref') is True
 
     # GraphSpectrum stays strictly linear even if options carry scale='log'
     canvas = make_canvas()
@@ -1177,29 +1189,50 @@ def test_graph_spectrum_opts_out_of_log_y_and_store_preserves_log_setting():
     assert graph.ylim == pytest.approx((0.0, 250.0 * XYGraph.Y_MARGIN))
     agg.draw()
 
-    # GraphOptionsStore preserves 'scale': 'log' when switching LINE -> SPECTRUM -> OVERLAY
+    # GraphOptionsStore preserves 'scale' and 'include_ref' across graph-type switches
     store = GraphOptionsStore()
+    store.set(
+        GraphType.OVERLAY,
+        overlay_x,
+        {'mode': 'auto', 'min': 0, 'max': 10000, 'include_ref': True},
+    )
+    store.set(
+        GraphType.OVERLAY,
+        overlay_y,
+        {'mode': 'fixed', 'min': 1.0, 'max': 1000.0, 'include_ref': True, 'scale': 'log'},
+    )
+    assert store.get(GraphType.LINE, line_x) == {'mode': 'auto', 'min': 0, 'max': 10000}
+    assert store.get(GraphType.LINE, line_y) == {
+        'mode': 'fixed',
+        'min': 1.0,
+        'max': 1000.0,
+        'scale': 'log',
+    }
+    store.set(GraphType.LINE, line_x, {'mode': 'fixed', 'min': 350, 'max': 800})
     store.set(
         GraphType.LINE,
         line_y,
-        {'mode': 'fixed', 'min': 1.0, 'max': 1000.0, 'include_ref': True, 'scale': 'log'},
+        {'mode': 'fixed', 'min': 1.0, 'max': 1000.0, 'scale': 'log'},
     )
+    assert store.get(GraphType.SPECTRUM, spec_x) == {'mode': 'fixed', 'min': 350, 'max': 800}
     assert store.get(GraphType.SPECTRUM, spec_y) == {
         'mode': 'fixed',
         'min': 1.0,
         'max': 1000.0,
+    }
+    store.set(GraphType.SPECTRUM, spec_x, {'mode': 'auto', 'min': 350, 'max': 800})
+    store.set(GraphType.SPECTRUM, spec_y, {'mode': 'fixed', 'min': 0.0, 'max': 500.0})
+    assert store.get(GraphType.OVERLAY, overlay_x) == {
+        'mode': 'auto',
+        'min': 350,
+        'max': 800,
         'include_ref': True,
     }
-    store.set(
-        GraphType.SPECTRUM,
-        spec_y,
-        {'mode': 'fixed', 'min': 0.0, 'max': 500.0, 'include_ref': False},
-    )
     assert store.get(GraphType.OVERLAY, overlay_y) == {
         'mode': 'fixed',
         'min': 0.0,
         'max': 500.0,
-        'include_ref': False,
+        'include_ref': True,
         'scale': 'log',
     }
 
@@ -1321,24 +1354,90 @@ def test_locus_graph_toggle_bb_locus_and_isotherms(locus_cls):
     assert all(not a.get_visible() for a in graph2._isotherm_artists)
 
 
-def test_xy_graphs_auto_y_include_ref_across_line_spectrum_and_overlay():
-    cur = make_spectrum({400: 10.0, 550: 100.0, 700: 40.0}, name='cur')
-    ref = CapturedSpectrum(
-        spectrum=make_spectrum({400: 20.0, 550: 400.0, 700: 80.0}, name='ref'),
+def test_xy_graphs_include_ref_scoped_to_overlay_for_x_and_y():
+    cur = make_spectrum({350: 10.0, 550: 100.0, 800: 40.0}, name='cur')
+    hidden_ref = CapturedSpectrum(
+        spectrum=make_spectrum({250: 20.0, 550: 400.0, 1000: 80.0}, name='ref'),
         visible=False,
     )
-    for graph_cls in (GraphLine, GraphSpectrum, GraphOverlay):
+    visible_ref = CapturedSpectrum(
+        spectrum=make_spectrum({280: 15.0, 550: 300.0, 950: 50.0}, name='vref'),
+        visible=True,
+    )
+    unrelated_wide = CapturedSpectrum(
+        spectrum=make_spectrum({200: 5.0, 550: 900.0, 1200: 10.0}, name='wide'),
+        visible=True,
+    )
+
+    # Line and Spectrum ignore include_ref=True on both construction and apply_options
+    for graph_cls in (GraphLine, GraphSpectrum):
         canvas = make_canvas()
-        graph = graph_cls(canvas)
-        graph.update(cur, [], reference=ref)
+        graph = graph_cls(
+            canvas,
+            options={
+                'x_axis': {'mode': 'auto', 'include_ref': True},
+                'y_axis': {'mode': 'auto', 'include_ref': True},
+            },
+        )
+        graph.update(cur, [], reference=hidden_ref)
+        assert graph.xlim == (350, 800)
         assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
 
+        graph.apply_options('x_axis', {'mode': 'auto', 'include_ref': True})
         graph.apply_options('y_axis', {'mode': 'auto', 'include_ref': True})
-        assert graph.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
-
-        graph.apply_options('y_axis', {'mode': 'auto', 'include_ref': False})
+        assert graph.xlim == (350, 800)
         assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
         graph.destroy()
+
+    # Overlay honors include_ref on both X and Y for hidden and visible references
+    canvas = make_canvas()
+    overlay = GraphOverlay(canvas)
+    overlay.update(cur, [unrelated_wide], reference=hidden_ref)
+    assert overlay.xlim == (350, 800)
+    assert overlay.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+
+    assert overlay.apply_options('x_axis', {'mode': 'auto', 'include_ref': True}) == (
+        OptionApplyResult(redraw=True, xlim_changed=True, reset_zoom=True)
+    )
+    assert overlay.xlim == (250, 1000)
+    assert canvas.axis.get_xlim() == pytest.approx((250, 1000))
+    assert overlay.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+
+    assert overlay.apply_options('y_axis', {'mode': 'auto', 'include_ref': True}) == (
+        OptionApplyResult(redraw=True)
+    )
+    assert overlay.ylim == pytest.approx((0.0, 400.0 * XYGraph.Y_MARGIN))
+
+    # Visible reference also expands bounds without pulling in unrelated_wide
+    overlay.update(cur, [visible_ref, unrelated_wide], reference=visible_ref)
+    assert overlay.xlim == (280, 950)
+    assert overlay.ylim == pytest.approx((0.0, 300.0 * XYGraph.Y_MARGIN))
+
+    # Clearing reference or disabling include_ref restores current-only bounds
+    overlay.update(cur, [visible_ref, unrelated_wide], reference=None)
+    assert overlay.xlim == (350, 800)
+    assert overlay.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+
+    overlay.update(cur, [unrelated_wide], reference=hidden_ref)
+    assert overlay.apply_options('x_axis', {'mode': 'auto', 'include_ref': False}) == (
+        OptionApplyResult(redraw=True, xlim_changed=True, reset_zoom=True)
+    )
+    assert overlay.apply_options('y_axis', {'mode': 'auto', 'include_ref': False}) == (
+        OptionApplyResult(redraw=True)
+    )
+    assert overlay.xlim == (350, 800)
+    assert overlay.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
+
+    # In Match @ λ mode where a reference scales to empty, X +Ref still includes ref span
+    short_ref = CapturedSpectrum(
+        spectrum=make_spectrum({250: 10.0, 550: 0.0, 700: 10.0}, name='short_ref'),
+        visible=False,
+    )
+    overlay.update(cur, [unrelated_wide], reference=short_ref)
+    overlay.apply_options('reference_scale', {'mode': 'match', 'wavelength': 600})
+    overlay.apply_options('x_axis', {'mode': 'auto', 'include_ref': True})
+    assert overlay.xlim == (250, 800)
+    overlay.destroy()
 
 
 def test_graph_overlay_title_reports_exposure_times():

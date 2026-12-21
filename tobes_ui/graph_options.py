@@ -41,20 +41,53 @@ class OptionSpec:  # pylint: disable=too-many-instance-attributes
         return copy.deepcopy(dict(base))
 
 
-def build_y_axis_option_spec(*, show_log: bool = False) -> OptionSpec:
-    """Build a shared Y-Axis OptionSpec with optional logarithmic scale toggle."""
+def build_x_axis_option_spec(*, show_include_ref: bool = False) -> OptionSpec:
+    """Build a shared X-Axis OptionSpec with optional +Ref auto-range toggle."""
+    kwargs: dict[str, object] = {
+        'show_vis': True,
+        'allow_float': False,
+        'absolute_limits': (0, 10000),
+    }
+    managed = {'mode', 'min', 'max'}
+    default: dict[str, object] = {
+        'mode': AxisControl.DEFAULT_MODE,
+        'min': 0,
+        'max': 10000,
+    }
+    if show_include_ref:
+        kwargs['show_include_ref'] = True
+        managed.add('include_ref')
+        default['include_ref'] = False
+    return OptionSpec(
+        key='x_axis',
+        control_cls=AxisControl,
+        title='X-Axis',
+        kwargs=kwargs,
+        lim_fetcher='xlim',
+        shared=True,
+        managed_keys=frozenset(managed),
+        default=default,
+    )
+
+
+def build_y_axis_option_spec(
+    *, show_log: bool = False, show_include_ref: bool = False
+) -> OptionSpec:
+    """Build a shared Y-Axis OptionSpec with optional log scale and +Ref toggles."""
     kwargs: dict[str, object] = {
         'absolute_limits': (-1e6, 1e9),
         'spinbox_width': 7,
-        'show_include_ref': True,
     }
-    managed = {'mode', 'min', 'max', 'include_ref'}
+    managed = {'mode', 'min', 'max'}
     default: dict[str, object] = {
         'mode': AxisControl.DEFAULT_MODE,
         'min': 0.0,
         'max': 65535.0,
-        'include_ref': False,
     }
+    if show_include_ref:
+        kwargs['show_include_ref'] = True
+        managed.add('include_ref')
+        default['include_ref'] = False
     if show_log:
         kwargs['show_log'] = True
         managed.add('scale')
