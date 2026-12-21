@@ -115,12 +115,13 @@ def test_history_treeview_tooltip_text_for_all_regions_and_flags():
 
     live_tip = tv.tooltip_text_for('cell', 'visible', 'I_LIVE')
     assert 'Last acquisition (live)' in live_tip
+    assert 'File:' not in live_tip
     assert 'live, current, visible, locked, unsaved' in live_tip
     assert 'Double-click V' in live_tip
 
     hist_spec = make_spectrum({500: 100.0}, name='Ref Sample')
     added = gui._state.add_loaded(
-        'json:ref.json', hist_spec, select=False, dirty=False, locked=False
+        'json:/path/to/ref.json', hist_spec, select=False, dirty=False, locked=False
     ).added[0]
     gui._state.set_reference(added.uid, mode='set')
     gui._state.set_visibility(added.uid, mode='unset')
@@ -129,8 +130,41 @@ def test_history_treeview_tooltip_text_for_all_regions_and_flags():
 
     ref_tip = tv.tooltip_text_for('cell', 'reference', 'I_REF')
     assert 'Ref Sample' in ref_tip
+    assert 'File: ref.json' in ref_tip
+    assert '/path/to/' not in ref_tip
+    assert 'json:' not in ref_tip
     assert 'hidden, unlocked, saved, reference' in ref_tip
     assert 'Double-click R' in ref_tip
+
+
+@pytest.mark.parametrize(
+    ('file_name', 'expected', 'forbidden'),
+    [
+        ('json:/path/to/ref.json', 'File: ref.json', ('/path/to/', 'json:')),
+        (r'json=C:\Users\me\win_ref.json', 'File: win_ref.json', (r'C:\Users\me', 'json=')),
+        ('/tmp/plain.csv', 'File: plain.csv', ('/tmp/',)),
+        ('', None, ('File:',)),
+        (None, None, ('File:',)),
+    ],
+)
+def test_history_treeview_tooltip_filenames(file_name, expected, forbidden):
+    gui = make_headless_plot_gui(refresh_type=RefreshType.NONE, auto_capture=False)
+    tv = HistoryTreeview.__new__(HistoryTreeview)
+    tv._callbacks = gui._make_history_callbacks()
+    tv._uid_to_iid = {}
+    tv._iid_to_uid = {}
+    tv._current_iid = None
+
+    spec = make_spectrum({500: 100.0}, name='Sample')
+    item = gui._state.add_loaded(file_name, spec, select=False, dirty=False).added[0]
+    tv._uid_to_iid[item.uid] = 'I_ITEM'
+    tv._iid_to_uid['I_ITEM'] = item.uid
+
+    tip = tv.tooltip_text_for('cell', 'name', 'I_ITEM')
+    if expected is not None:
+        assert expected in tip
+    for token in forbidden:
+        assert token not in tip
 
 
 def test_history_treeview_natural_width_tracks_longest_name(tk_root):
@@ -236,6 +270,9 @@ def test_history_treeview_shortcut_registry_and_legend(tk_root):
         if show
     )
     assert 'Ctrl+O=Load' in _HISTORY_SHORTCUTS
+    shortcut_lines = _HISTORY_SHORTCUTS.splitlines()
+    assert len(shortcut_lines) >= 3
+    assert max(len(line) for line in shortcut_lines) < 60
 
     item, callbacks, calls = _make_recording_history_item_and_callbacks('Shortcut Probe')
     uid = item.uid

@@ -14,9 +14,11 @@ from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.common_gui import ui_dpi_scale
 from tobes_ui.logger import LOGGER
 from tobes_ui.tooltip import DynamicToolTip
+from tobes_ui.types import split_typed_name
 from tobes_ui.ui_elements import ActionSpec, ShortcutRegistry, format_shortcuts
 
 _HISTORY_LEGEND = "Columns: V=Visible  L=Locked  D=Dirty  R=Reference"
+_SHORTCUTS_PER_ROW = 3
 
 _HISTORY_SHORTCUT_DEFS = (
     ('history_select', 'Select', '_on_select', ('<Return>',), True),
@@ -38,7 +40,25 @@ def _build_history_shortcuts_text() -> str:
         if show
     ]
     entries.append('Ctrl+O=Load')
-    return 'Keys: ' + '  '.join(entries)
+    rows = [
+        '  '.join(entries[idx:idx + _SHORTCUTS_PER_ROW])
+        for idx in range(0, len(entries), _SHORTCUTS_PER_ROW)
+    ]
+    if not rows:
+        return 'Keys:'
+    return '\n'.join([f'Keys: {rows[0]}', *(f'  {row}' for row in rows[1:])])
+
+
+def _display_file_name(file_name: str | None) -> str | None:
+    """Return bare filename without loader prefix or directory path."""
+    if not file_name:
+        return None
+    _file_type, path = split_typed_name(file_name)
+    cleaned = path.rstrip('/\\')
+    if not cleaned:
+        return None
+    base = cleaned.rsplit('/', 1)[-1].rsplit('\\', 1)[-1]
+    return base or None
 
 
 _HISTORY_SHORTCUTS = _build_history_shortcuts_text()
@@ -335,7 +355,16 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors
                 flags.append('unsaved' if item.dirty else 'saved')
                 if self._is_reference(item):
                     flags.append('reference')
-                return f"{title}\nFlags: {', '.join(flags)}\n{col_hint}\n{_HISTORY_SHORTCUTS}"
+                lines = [title]
+                file_basename = _display_file_name(item.file_name)
+                if file_basename is not None:
+                    lines.append(f'File: {file_basename}')
+                lines.extend([
+                    f"Flags: {', '.join(flags)}",
+                    col_hint,
+                    _HISTORY_SHORTCUTS,
+                ])
+                return '\n'.join(lines)
             return f'{col_hint}\n{_HISTORY_LEGEND}\n{_HISTORY_SHORTCUTS}'
 
         return (
