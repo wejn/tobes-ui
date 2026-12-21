@@ -224,6 +224,27 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return None if ref_scaled.empty else ref_scaled
         return None
 
+    @staticmethod
+    def _format_exposure_ms(time_ms: float) -> str:
+        t = float(time_ms)
+        if t >= 0.1 and abs(t - round(t, 1)) <= 1e-4:
+            return f'{t:.1f} ms'
+        return f'{t:.6g} ms'
+
+    def _resolve_title(self, visible_items) -> str:
+        n_curves = len(visible_items)
+        if n_curves == 1:
+            return visible_items[0][2].graph_title()
+        raw_times = [spec.time for _k, _item, spec, _cur in visible_items]
+        if all(t is None for t in raw_times):
+            return f'{self.DEFAULT_TITLE} ({n_curves} spectra)'
+        if any(t is None for t in raw_times):
+            return f'{self.DEFAULT_TITLE} ({n_curves} spectra, mixed exposures)'
+        times = [float(t) for t in raw_times]
+        if any(not math.isfinite(t) for t in times) or (max(times) - min(times)) > 1e-4:
+            return f'{self.DEFAULT_TITLE} ({n_curves} spectra, mixed exposures)'
+        return f'{self.DEFAULT_TITLE} ({n_curves} spectra, {self._format_exposure_ms(times[0])})'
+
     def _update(self, spectrum, additional_items, *, update_x_limit: bool = True):  # pylint: disable=arguments-differ,too-many-locals
         """Update visible overlay lines, scaling guides, limits, and legend."""
         use_raw = self._use_raw
@@ -283,14 +304,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             self._match_guide.set_visible(False)
 
         self._axis.set_ylabel(self._resolve_ylabel(visible_items, ref_spec, scaling_active))
-
-        n_curves = len(self._line_pool)
-        title = (
-            visible_items[0][2].graph_title()
-            if n_curves == 1
-            else f'{self.DEFAULT_TITLE} ({n_curves} spectra)'
-        )
-        self._axis.set_title(title)
+        self._axis.set_title(self._resolve_title(visible_items))
 
         self._compute_axis_limits()
         if update_x_limit:

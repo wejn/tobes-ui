@@ -148,7 +148,7 @@ def test_graph_overlay_multi_curve_reuse_and_style_only_switch():
 
     graph.update(c1.spectrum, [c2, c3], current_item=c1)
     assert len(graph._line_pool) == 3
-    assert canvas.axis.get_title() == 'Overlay (3 spectra)'
+    assert canvas.axis.get_title() == 'Overlay (3 spectra, 10.0 ms)'
     assert graph.xlim == (400, 700)
     assert graph.ylim == pytest.approx((0.0, 100.0 * XYGraph.Y_MARGIN))
 
@@ -1044,3 +1044,39 @@ def test_locus_graph_toggle_bb_locus_and_isotherms(locus_cls):
     )
     assert all(not a.get_visible() for a in graph2._bb_locus_artists)
     assert all(not a.get_visible() for a in graph2._isotherm_artists)
+
+
+def test_graph_overlay_title_reports_exposure_times():
+    from dataclasses import replace  # pylint: disable=import-outside-toplevel
+
+    def _item(name: str, time_ms):
+        spec = replace(make_spectrum({400: 10.0, 550: 100.0}, name=name), time=time_ms)
+        return CapturedSpectrum(spectrum=spec, visible=True)
+
+    canvas = make_canvas()
+    graph = GraphOverlay(canvas)
+
+    # Single common exposure
+    s1, s2, s3 = _item('a', 30.0), _item('b', 30.0), _item('c', 30)
+    graph.update(s1.spectrum, [s2, s3], current_item=s1)
+    assert canvas.axis.get_title() == 'Overlay (3 spectra, 30.0 ms)'
+
+    # Sub-0.1 ms common exposure preserves precision instead of rounding to 0.0 ms
+    sub1, sub2 = _item('s1', 0.05), _item('s2', 0.05)
+    graph.update(sub1.spectrum, [sub2], current_item=sub1)
+    assert canvas.axis.get_title() == 'Overlay (2 spectra, 0.05 ms)'
+
+    # Mixed numeric exposures
+    m1, m2 = _item('m1', 10.0), _item('m2', 30.0)
+    graph.update(m1.spectrum, [m2], current_item=m1)
+    assert canvas.axis.get_title() == 'Overlay (2 spectra, mixed exposures)'
+
+    # Mix of known exposure and None -> mixed exposures
+    n1, n2 = _item('n1', 10.0), _item('n2', None)
+    graph.update(n1.spectrum, [n2], current_item=n1)
+    assert canvas.axis.get_title() == 'Overlay (2 spectra, mixed exposures)'
+
+    # All None -> omit exposure
+    z1, z2 = _item('z1', None), _item('z2', None)
+    graph.update(z1.spectrum, [z2], current_item=z1)
+    assert canvas.axis.get_title() == 'Overlay (2 spectra)'
