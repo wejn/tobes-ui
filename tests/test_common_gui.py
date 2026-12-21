@@ -415,7 +415,13 @@ def test_plot_gui_pre_setup_ui_configures_flat_ttk_styles(monkeypatch):
     assert layouts == [('Flat.TCheckbutton', [('Button.border', {'children': []})])]
 
 
-def test_configure_styles_aqua_uses_toolbutton_layout(monkeypatch):
+@pytest.mark.parametrize(
+    ('theme_name', 'expected_padding'),
+    [('aqua', 2), ('vista', 4), ('xpnative', 4)],
+)
+def test_configure_styles_native_themes_use_toolbutton_layout(
+    monkeypatch, theme_name, expected_padding
+):
     from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
 
     configured = []
@@ -429,7 +435,7 @@ def test_configure_styles_aqua_uses_toolbutton_layout(monkeypatch):
 
         def theme_use(self, themename=None):
             assert themename is None
-            return 'aqua'
+            return theme_name
 
         def configure(self, style_name, **kwargs):
             configured.append((style_name, kwargs))
@@ -459,9 +465,98 @@ def test_configure_styles_aqua_uses_toolbutton_layout(monkeypatch):
         ('Flat.TButton', toolbutton_layout),
         ('Flat.TCheckbutton', toolbutton_layout),
     ]
-    assert ('Flat.TButton', {'padding': 2, 'width': 0}) in configured
-    assert ('Flat.TCheckbutton', {'padding': 2, 'width': 0}) in configured
+    expected_cfg = {'padding': expected_padding, 'width': 0, 'anchor': 'center'}
+    assert ('Flat.TButton', expected_cfg) in configured
+    assert ('Flat.TCheckbutton', expected_cfg) in configured
     assert not mapped
+
+
+@pytest.mark.parametrize('theme_name', ['default', 'winnative'])
+def test_configure_styles_non_native_themes_use_relief_fallback(monkeypatch, theme_name):
+    from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
+
+    configured = []
+    mapped = []
+    layouts = []
+    button_layout = [('Button.border', {'children': []})]
+
+    class _StyleStub:
+        def __init__(self, root):
+            self.root = root
+
+        def theme_use(self, themename=None):
+            assert themename is None
+            return theme_name
+
+        def configure(self, style_name, **kwargs):
+            configured.append((style_name, kwargs))
+
+        def map(self, style_name, **kwargs):
+            mapped.append((style_name, kwargs))
+
+        def layout(self, style_name, layoutspec=None):
+            if layoutspec is None:
+                assert style_name == 'TButton'
+                return button_layout
+            layouts.append((style_name, layoutspec))
+            return None
+
+    class _FontStub:
+        def metrics(self):
+            return {'linespace': 18}
+
+    monkeypatch.setattr('tobes_ui.common_gui.tkfont.nametofont', lambda _n: _FontStub())
+    monkeypatch.setattr('tobes_ui.common_gui.ttk.Style', _StyleStub)
+    monkeypatch.setattr('tobes_ui.plot_view.ttk.Style', _StyleStub)
+
+    gui = make_headless_plot_gui()
+    PlotView(gui._root).configure_styles()
+
+    assert ('Flat.TButton', {'relief': 'flat', 'borderwidth': 0}) in configured
+    assert ('Flat.TCheckbutton', {'relief': 'flat', 'padding': 3}) in configured
+    assert mapped == [
+        ('Flat.TCheckbutton', {'relief': [('!selected', 'flat'), ('selected', 'sunken')]})
+    ]
+    assert layouts == [('Flat.TCheckbutton', button_layout)]
+
+
+def test_toggle_button_selected_state_and_toolbutton_style_live_tk():
+    from tkinter import ttk  # pylint: disable=import-outside-toplevel
+    from tobes_ui.ui_elements import ToggleButton  # pylint: disable=import-outside-toplevel
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tk display unavailable: {exc}")
+    root.withdraw()
+    try:
+        style = ttk.Style(root)
+        toolbutton_layout = style.layout('Toolbutton')
+        style.layout('Flat.TCheckbutton', toolbutton_layout)
+        style.configure('Flat.TCheckbutton', padding=4, width=0, anchor='center')
+
+        changes = []
+        btn_on = ToggleButton(root, 'history', 'Hist', default_value=True)
+        btn_off = ToggleButton(
+            root, 'history', 'Hist', on_change=changes.append, default_value=False
+        )
+
+        assert btn_on.instate(['selected']) is True
+        assert btn_off.instate(['selected']) is False
+
+        btn_off.set_state(True)
+        assert btn_off.instate(['selected']) is True
+        assert not changes
+
+        btn_off.toggle()
+        assert btn_off.instate(['selected']) is False
+        assert changes == [False]
+
+        btn_off.invoke()
+        assert btn_off.instate(['selected']) is True
+        assert changes == [False, True]
+    finally:
+        root.destroy()
 
 
 def test_wavelength_calibration_gui_initializes_before_start(monkeypatch):

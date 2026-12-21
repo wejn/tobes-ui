@@ -155,6 +155,16 @@ class PlotViewConfig:
 class PlotView:  # pylint: disable=too-many-public-methods
     """Owns all Tk widgets, geometry, and styling for the main plot window."""
 
+    # Native themes where TButton ignores relief and (on Windows vista/xpnative)
+    # lacks a selected state; Toolbutton renders native toolbar states including
+    # pressed/checked/hot. Padding matches Tk's Toolbutton defaults (4 on Windows
+    # where Toolbutton.border has NOPAD, 2 on macOS aqua).
+    _TOOLBUTTON_THEME_PADDING = {
+        'aqua': 2,
+        'vista': 4,
+        'xpnative': 4,
+    }
+
     def __init__(self, root, *, initial_title: str | None = None):
         self.root = root
         self.shortcuts = ShortcutRegistry()
@@ -171,12 +181,14 @@ class PlotView:  # pylint: disable=too-many-public-methods
         # FIXME: I hate you, ttk  # pylint: disable=fixme
         style = ttk.Style(self.root)
         theme_use = getattr(style, 'theme_use', None)
-        if callable(theme_use) and theme_use() == 'aqua':
+        theme = theme_use() if callable(theme_use) else None
+        if theme in self._TOOLBUTTON_THEME_PADDING:
             toolbutton_layout = style.layout('Toolbutton')
+            padding = self._TOOLBUTTON_THEME_PADDING[theme]
             style.layout('Flat.TButton', toolbutton_layout)
             style.layout('Flat.TCheckbutton', toolbutton_layout)
-            style.configure('Flat.TButton', padding=2, width=0)
-            style.configure('Flat.TCheckbutton', padding=2, width=0)
+            style.configure('Flat.TButton', padding=padding, width=0, anchor='center')
+            style.configure('Flat.TCheckbutton', padding=padding, width=0, anchor='center')
             return
 
         style.configure('Flat.TButton', relief="flat", borderwidth=0)
