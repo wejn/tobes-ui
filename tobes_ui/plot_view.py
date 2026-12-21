@@ -31,7 +31,7 @@ from tobes_ui.ui_elements import (
     Button,
     CollapsibleFrame,
     CollapsiblePanedWindow,
-    GraphTypeDropdown,
+    GRAPH_TYPE_SPECS,
     Separator,
     ShortcutRegistry,
     ToggleButton,
@@ -47,7 +47,7 @@ class ToolbarWidgets:
     refresh_toggle_button: ToggleButton | None = None
     auto_capture_button: ToggleButton | None = None
     snap_button: Button | None = None
-    graph_type_dropdown: GraphTypeDropdown | None = None
+    graph_type_buttons: dict[GraphType, ToggleButton] = field(default_factory=dict)
     capture_options_toggle_button: ToggleButton | None = None
     graph_options_toggle_button: ToggleButton | None = None
     buttons: dict[str, tk.Widget] = field(default_factory=dict)
@@ -227,9 +227,6 @@ class PlotView:  # pylint: disable=too-many-public-methods
             reload_icon = getattr(widget, 'reload_icon', None)
             if callable(reload_icon):
                 reload_icon()
-            reload_icons = getattr(widget, 'reload_icons', None)
-            if callable(reload_icons):
-                reload_icons()
         try:
             self.root.update_idletasks()
         except tk.TclError:
@@ -269,7 +266,11 @@ class PlotView:  # pylint: disable=too-many-public-methods
         self.toolbar.refresh_toggle_button = widgets.get('refresh_toggle_button')
         self.toolbar.auto_capture_button = widgets.get('auto_capture_button')
         self.toolbar.snap_button = widgets.get('snap_button')
-        self.toolbar.graph_type_dropdown = widgets.get('graph_type_dropdown')
+        self.toolbar.graph_type_buttons = {
+            spec.graph_key: widgets[spec.button_name]
+            for spec in GRAPH_TYPE_SPECS
+            if spec.button_name in widgets
+        }
         self.toolbar.capture_options_toggle_button = widgets.get(
             'capture_options_toggle_button'
         )
@@ -679,8 +680,12 @@ class PlotView:  # pylint: disable=too-many-public-methods
             self.capture.integration_control.integration_time = integration_time
 
     def set_active_graph_type(self, graph_type: GraphType) -> None:
-        """Select active entry in the graph type dropdown."""
-        self.toolbar.graph_type_dropdown.set_active(graph_type)
+        """Select active button among the graph type radio toggle buttons."""
+        buttons = self.toolbar.graph_type_buttons
+        if buttons and graph_type not in buttons:
+            raise ValueError(f"graph type: {graph_type} not known")
+        for gt, btn in buttons.items():
+            btn.set_state(gt == graph_type)
 
     def sync_history_delta(
         self, delta: StateChange, live_item, has_live: bool

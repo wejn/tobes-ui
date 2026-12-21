@@ -5,6 +5,7 @@
 
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 import sys
 from tkinter import messagebox, simpledialog
 from typing import Any, Literal
@@ -44,7 +45,7 @@ from tobes_ui.plot_view import (
 from tobes_ui.spectrometer import Spectrometer
 from tobes_ui.spectrum_io import SpectrumIO
 from tobes_ui.types import GraphType, RefreshType
-from tobes_ui.ui_elements import ActionSpec, GraphTypeDropdown, set_icon_size
+from tobes_ui.ui_elements import ActionSpec, GRAPH_TYPE_SPECS, set_icon_size
 from tobes_ui.ui_state import UiState, UiStateStore
 from tobes_ui.window_state import (
     WindowStateStore,
@@ -60,11 +61,11 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
 
     CURSOR_COALESCE_MS = 16
     GRAPH_TYPE_ORDER: tuple[GraphType, ...] = tuple(
-        item['graph_key'] for item in GraphTypeDropdown.GRAPHS
+        spec.graph_key for spec in GRAPH_TYPE_SPECS
     )
     APP_TITLE = "tobes-ui"
     GRAPH_TYPE_NAMES: dict[GraphType, str] = {
-        item['graph_key']: item['name'] for item in GraphTypeDropdown.GRAPHS
+        spec.graph_key: spec.name for spec in GRAPH_TYPE_SPECS
     }
 
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
@@ -156,7 +157,6 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 if graph_type is None
                 else graph_type
             )
-            self._view.set_active_graph_type(effective_graph_type)
             self.action_set_graph_type(effective_graph_type)
         else:
             if graph_type is not None:
@@ -506,6 +506,10 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 self._update_bottom_labels()
             self._update_window_title()
 
+    def _on_graph_type_button(self, graph_type: GraphType, active: bool) -> None:
+        if active:
+            self.action_set_graph_type(graph_type)
+
     def _toolbar_action_groups(self):
         """Return declarative toolbar groups (ActionSpecs and widget factories)."""
         capture_group = []
@@ -567,19 +571,22 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             ],
             capture_group,
             [
-                (
-                    'graph_type_dropdown',
-                    lambda parent: GraphTypeDropdown(
-                        parent,
-                        on_change=self.action_set_graph_type,
-                        registry=self._view.shortcuts,
-                        root=self._root,
-                    ),
-                ),
                 ActionSpec(
                     'graph_options_toggle_button', 'graph_opts', 'Graph options',
                     self.action_show_graph_options_panel, ('<F4>',), toggle=True,
                 ),
+            ],
+            [
+                ActionSpec(
+                    spec.button_name,
+                    spec.icon,
+                    spec.tooltip,
+                    partial(self._on_graph_type_button, spec.graph_key),
+                    spec.shortcuts,
+                    toggle=True,
+                    allow_deselect=False,
+                )
+                for spec in GRAPH_TYPE_SPECS
             ],
             [
                 ActionSpec(
@@ -952,6 +959,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         """Set graph type."""
         LOGGER.debug("%s", value)
         if value == self._graph_type:
+            self._view.set_active_graph_type(value)
             return
 
         self._cancel_pending_motion()
@@ -985,6 +993,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             lim_fetchers=self._graph_lim_fetchers,
         )
         self._graph_type = value
+        self._view.set_active_graph_type(value)
         self._view.set_zoom_disabled(not self._graph.zoomable)
 
         self._finalize_graph_render('type switch')

@@ -1,4 +1,4 @@
-"""Headless unit tests for ActionSpec, action widgets, dropdowns, and PlotGUI shortcuts."""
+"""Headless unit tests for ActionSpec, action widgets, graph type buttons, and PlotGUI shortcuts."""
 
 from dataclasses import FrozenInstanceError
 from importlib import resources
@@ -7,12 +7,11 @@ from tkinter import ttk
 
 import pytest
 
-from tobes_ui.icon_dropdown import IconDropdown
 from tobes_ui.types import GraphType, RefreshType
 from tobes_ui.ui_elements import (
     ActionSpec,
     Button,
-    GraphTypeDropdown,
+    GRAPH_TYPE_SPECS,
     ShortcutRegistry,
     ToggleButton,
     _load_icon,
@@ -93,74 +92,6 @@ def _patch_headless_tk_buttons(monkeypatch):
     monkeypatch.setattr(ttk.Checkbutton, 'state', _state)
     monkeypatch.setattr(ttk.Checkbutton, 'instate', _instate)
     return tooltips, commands
-
-
-def _patch_headless_icon_dropdown(monkeypatch):
-    """Patch Tk primitives used by IconDropdown.__init__ so it runs headlessly."""
-
-    class _FakeStyle:
-        def __init__(self, _widget):
-            pass
-
-        def configure(self, *_args, **_kwargs):
-            pass
-
-        def map(self, *_args, **_kwargs):
-            pass
-
-    class _FakeDropdownButton:
-        def __init__(self, parent, **kwargs):
-            self.parent = parent
-            self.kwargs = kwargs
-            self._states = set()
-            self.configured = {}
-
-        def grid(self, **_kwargs):
-            pass
-
-        def configure(self, **kwargs):
-            self.configured.update(kwargs)
-
-        def update_idletasks(self):
-            pass
-
-        def winfo_reqwidth(self):
-            return 80
-
-        def state(self, statespec=None):
-            if statespec is None:
-                return tuple(sorted(self._states))
-            for spec in statespec:
-                if spec.startswith('!'):
-                    self._states.discard(spec[1:])
-                else:
-                    self._states.add(spec)
-            return ()
-
-        def instate(self, statespec):
-            for spec in statespec:
-                if spec.startswith('!'):
-                    if spec[1:] in self._states:
-                        return False
-                elif spec not in self._states:
-                    return False
-            return True
-
-    def _fake_frame_init(self, parent, **_kwargs):
-        self.parent = parent
-
-    monkeypatch.setattr('tobes_ui.ui_elements._load_icon', lambda _name: None)
-    monkeypatch.setattr('tobes_ui.icon_dropdown.ttk.Frame.__init__', _fake_frame_init)
-    monkeypatch.setattr(
-        'tobes_ui.icon_dropdown.ttk.Frame.grid_rowconfigure', lambda *_a, **_k: None
-    )
-    monkeypatch.setattr(
-        'tobes_ui.icon_dropdown.ttk.Frame.grid_columnconfigure', lambda *_a, **_k: None
-    )
-    monkeypatch.setattr('tobes_ui.icon_dropdown.ttk.Frame.bind', lambda *_a, **_k: None)
-    monkeypatch.setattr('tobes_ui.icon_dropdown.ttk.Style', _FakeStyle)
-    monkeypatch.setattr('tobes_ui.icon_dropdown.ttk.Button', _FakeDropdownButton)
-    monkeypatch.setattr('tobes_ui.icon_dropdown.ToolTip', lambda *_a, **_k: None)
 
 
 # ---------------------------------------------------------------------------
@@ -332,93 +263,76 @@ def test_create_action_widget_toggle_button_and_disabled_guard(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 2. IconDropdown and GraphTypeDropdown direct bindings and disabled guard
+# 2. Radio ToggleButton (allow_deselect=False) and GRAPH_TYPE_SPECS metadata
 # ---------------------------------------------------------------------------
 
 
-def test_graph_type_dropdown_direct_bindings_and_disabled_guard(monkeypatch):
-    _patch_headless_icon_dropdown(monkeypatch)
+def test_toggle_button_allow_deselect_false_behaves_like_radio(monkeypatch):
+    _tooltips, commands = _patch_headless_tk_buttons(monkeypatch)
     root = _FakeRoot()
-    parent = _FakeChildFrame(root)
-    selected_types = []
+    changes = []
 
-    dropdown = GraphTypeDropdown(
-        parent,
-        on_change=selected_types.append,
+    widget = ToggleButton(
+        root,
+        'line_graph',
+        'Line graph',
+        on_change=changes.append,
+        default_value=False,
+        allow_deselect=False,
     )
 
-    expected_keys = {
-        '<Control-Key-1>',
-        '<Control-Key-2>',
-        '<Control-Key-3>',
-        '<Control-Key-4>',
-        '<Control-Key-6>',
-        '<Control-Key-7>',
-        '<Control-Key-8>',
-        '<Control-Key-9>',
-        '<F11>',
-    }
-    assert set(root.bindings) == expected_keys
+    # Disabled toggle / click is suppressed
+    widget.disabled = True
+    widget.toggle()
+    commands[widget]()
+    assert widget._var.get() is False
+    assert not changes
 
-    # Dispatching a shortcut invokes on_change with the GraphType enum value
-    root.fire('<Control-Key-4>')
-    assert selected_types == [GraphType.CRI]
-    root.fire('<Control-Key-8>')
-    assert selected_types == [GraphType.CRI, GraphType.TM30]
+    # Enabling and toggling on activates and fires callback
+    widget.disabled = False
+    widget.toggle()
+    assert widget._var.get() is True
+    assert changes == [True]
 
-    # Suppressed when dropdown is disabled
-    dropdown.disabled = True
-    root.fire('<F11>')
-    assert selected_types == [GraphType.CRI, GraphType.TM30]
-    assert dropdown.selected['graph_key'] == GraphType.TM30
+    # Second shortcut toggle() on already-selected button is a no-op
+    widget.toggle()
+    assert widget._var.get() is True
+    assert changes == [True]
 
-    # Re-enabled + shortcut works again, and set_active(suppress_callback=True) skips callback
-    dropdown.disabled = False
-    root.fire('<F11>')
-    assert selected_types == [GraphType.CRI, GraphType.TM30, GraphType.OVERLAY]
+    # Simulating user click on already-selected Checkbutton (Tk flips var False before command)
+    widget._var.set(False)
+    commands[widget]()
+    assert widget._var.get() is True
+    assert changes == [True]
 
-    dropdown.set_active(GraphType.CIE1931, suppress_callback=True)
-    assert dropdown.selected['graph_key'] == GraphType.CIE1931
-    assert selected_types == [GraphType.CRI, GraphType.TM30, GraphType.OVERLAY]
+    # Programmatic set_state(False) deselects without firing callback
+    widget.set_state(False)
+    assert widget._var.get() is False
+    assert changes == [True]
 
-    graph_keys = [entry['graph_key'] for entry in GraphTypeDropdown.GRAPHS]
+    # Clicking unselected button activates and fires callback
+    widget._var.set(True)
+    commands[widget]()
+    assert widget._var.get() is True
+    assert changes == [True, True]
+
+
+def test_graph_type_specs_ordering_and_ces_metadata():
+    graph_keys = tuple(spec.graph_key for spec in GRAPH_TYPE_SPECS)
+    assert graph_keys == tuple(GraphType)
+    assert graph_keys[-1] is GraphType.OVERLAY
+
     tm30_idx = graph_keys.index(GraphType.TM30)
-    assert graph_keys[tm30_idx + 1] is GraphType.CES
-    ces_entry = GraphTypeDropdown.GRAPHS[tm30_idx + 1]
-    assert ces_entry['name'] == 'CES'
-    assert ces_entry['tooltip'] == 'CES color chart'
-    assert ces_entry['key_shortcuts'] == []
-    dropdown.set_active(GraphType.CES, suppress_callback=True)
-    assert dropdown.selected['graph_key'] is GraphType.CES
+    ces_spec = GRAPH_TYPE_SPECS[tm30_idx + 1]
+    assert ces_spec.graph_key is GraphType.CES
+    assert ces_spec.name == 'CES'
+    assert ces_spec.tooltip == 'CES color chart'
+    assert ces_spec.shortcuts == ()
+    assert ces_spec.button_name == 'graph_type_ces'
 
-    with pytest.raises(ValueError, match='not known'):
-        dropdown.set_active('invalid_graph_type')
-
-
-def test_icon_dropdown_bind_shortcuts_disabled_guard_and_false(monkeypatch):
-    _patch_headless_icon_dropdown(monkeypatch)
-    items = [
-        {'name': 'One', 'icon': lambda: None, 'key_shortcuts': ['<Control-Key-1>']},
-        {'name': 'Two', 'icon': lambda: None, 'key_shortcuts': ['<Control-Key-2>']},
-    ]
-
-    # Default mode binds directly on toplevel and honors disabled state
-    root = _FakeRoot()
-    chosen = []
-    dropdown = IconDropdown(root, items, on_change=lambda item: chosen.append(item['name']))
-    assert set(root.bindings) == {'<Control-Key-1>', '<Control-Key-2>'}
-    root.fire('<Control-Key-2>')
-    assert chosen == ['Two']
-
-    dropdown.disabled = True
-    root.fire('<Control-Key-1>')
-    assert chosen == ['Two']
-    assert dropdown.selected['name'] == 'Two'
-
-    # bind_shortcuts=False binds nothing
-    root_unbound = _FakeRoot()
-    IconDropdown(root_unbound, items, bind_shortcuts=False)
-    assert not root_unbound.bindings
+    assert {spec.button_name for spec in GRAPH_TYPE_SPECS} == {
+        f'graph_type_{gt.name.lower()}' for gt in GraphType
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -430,7 +344,7 @@ def _make_action_probe_gui(refresh_type=RefreshType.NONE):
     return make_headless_plot_gui(refresh_type=refresh_type)
 
 
-def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
+def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():  # pylint: disable=too-many-locals
     gui = _make_action_probe_gui(refresh_type=RefreshType.NONE)
     toolbar_groups = gui._toolbar_action_groups()
     history_groups = gui._history_action_groups()
@@ -443,6 +357,7 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
     ]
     all_specs = toolbar_specs + history_specs
 
+    graph_type_names = {spec.button_name for spec in GRAPH_TYPE_SPECS}
     assert {s.name for s in toolbar_specs} == {
         'name_button',
         'plot_save_button',
@@ -454,6 +369,7 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
         'refresh_toggle_button',
         'oneshot_button',
         'graph_options_toggle_button',
+        *graph_type_names,
         'app_options_button',
         'power_button',
     }
@@ -467,23 +383,42 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
         'remove_button',
         'clear_button',
     }
-    assert len(all_specs) == 20
+    assert len(toolbar_specs) == 21
+    assert len(history_specs) == 8
+    assert len(all_specs) == 29
 
-    # Dropdown factory is present in toolbar groups
-    assert [
-        item[0] for group in toolbar_groups for item in group if isinstance(item, tuple)
-    ] == ['graph_type_dropdown']
+    # No dropdown tuple factories remain in toolbar groups
+    assert not [
+        item for group in toolbar_groups for item in group if isinstance(item, tuple)
+    ]
 
-    # Every referenced icon PNG exists on disk and every spec defines plain tooltip + shortcuts
+    # Graph options button precedes all graph type radio buttons in toolbar order
+    toolbar_order = [s.name for s in toolbar_specs]
+    opts_idx = toolbar_order.index('graph_options_toggle_button')
+    graph_indices = [toolbar_order.index(spec.button_name) for spec in GRAPH_TYPE_SPECS]
+    assert all(idx > opts_idx for idx in graph_indices)
+    assert graph_indices == list(range(graph_indices[0], graph_indices[0] + len(GRAPH_TYPE_SPECS)))
+
+    # Graph type ActionSpecs are radio-style non-deselectable toggles
+    specs_by_name = {s.name: s for s in all_specs}
+    for spec in GRAPH_TYPE_SPECS:
+        action = specs_by_name[spec.button_name]
+        assert action.toggle is True
+        assert action.allow_deselect is False
+
+    # Every referenced icon PNG exists on disk and every spec defines plain tooltip
+    # (and non-empty shortcuts except CES which intentionally has none).
     icons_dir = resources.files('tobes_ui').joinpath('icons')
     for spec in all_specs:
         assert icons_dir.joinpath(f'{spec.icon}.png').is_file(), f'Missing icon: {spec.icon}.png'
         assert spec.tooltip
         assert '\n(key' not in spec.tooltip
-        assert spec.shortcuts
+        if spec.name == 'graph_type_ces':
+            assert not spec.shortcuts
+        else:
+            assert spec.shortcuts
 
     # Verify the 8 refactored shortcuts and formatted tooltips explicitly
-    specs_by_name = {s.name: s for s in all_specs}
     expected_refactored = {
         'capture_options_toggle_button': (
             ('<Shift-F4>',),
@@ -527,10 +462,9 @@ def test_plot_gui_action_specs_completeness_icons_and_unique_safe_shortcuts():
         assert spec.shortcuts == expected_shortcuts
         assert format_shortcut_tooltip(spec.tooltip, spec.shortcuts) == expected_tooltip
 
-    # Collect every PlotGUI shortcut (20 buttons + 8 graph types + F7/F8) and assert uniqueness
+    # Collect every PlotGUI shortcut (29 buttons including graph types + F7/F8) and assert unique
     all_keys = [
         *(key for spec in all_specs for key in spec.shortcuts),
-        *(key for graph in GraphTypeDropdown.GRAPHS for key in graph['key_shortcuts']),
         '<F7>',
         '<F8>',
     ]
@@ -621,6 +555,9 @@ def test_plot_gui_action_specs_dispatch_to_expected_handlers(monkeypatch):
         gui, 'action_show_graph_options_panel', lambda v: calls.append(('graph_panel', v))
     )
     monkeypatch.setattr(gui, 'action_quit', lambda: calls.append(('quit',)))
+    monkeypatch.setattr(
+        gui, 'action_set_graph_type', lambda gt: calls.append(('graph_type', gt))
+    )
     monkeypatch.setattr(gui, 'action_show_live_capture', lambda: calls.append(('live',)))
     monkeypatch.setattr(
         gui,
@@ -652,6 +589,9 @@ def test_plot_gui_action_specs_dispatch_to_expected_handlers(monkeypatch):
     specs['refresh_toggle_button'].callback(False)
     specs['oneshot_button'].callback()
     specs['graph_options_toggle_button'].callback(True)
+    for spec in GRAPH_TYPE_SPECS:
+        specs[spec.button_name].callback(False)
+        specs[spec.button_name].callback(True)
     specs['app_options_button'].callback()
     specs['power_button'].callback()
     specs['last_spectrum_button'].callback()
@@ -675,6 +615,7 @@ def test_plot_gui_action_specs_dispatch_to_expected_handlers(monkeypatch):
         ('refresh', RefreshType.NONE),
         ('refresh', RefreshType.ONESHOT),
         ('graph_panel', True),
+        *(('graph_type', spec.graph_key) for spec in GRAPH_TYPE_SPECS),
         ('app_options',),
         ('quit',),
         ('live',),
@@ -690,7 +631,6 @@ def test_plot_gui_action_specs_dispatch_to_expected_handlers(monkeypatch):
 
 def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch):
     tooltips, _commands = _patch_headless_tk_buttons(monkeypatch)
-    _patch_headless_icon_dropdown(monkeypatch)
 
     class _FrameStub:
         def __init__(self, parent, **_kw):
@@ -716,7 +656,6 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
     monkeypatch.setattr('tobes_ui.plot_view.Separator', _SeparatorStub)
     monkeypatch.setattr(Button, 'grid', lambda *_a, **_kw: None)
     monkeypatch.setattr(ToggleButton, 'grid', lambda *_a, **_kw: None)
-    monkeypatch.setattr(GraphTypeDropdown, 'grid', lambda *_a, **_kw: None)
 
     gui = _make_action_probe_gui(refresh_type=RefreshType.NONE)
     events = []
@@ -749,6 +688,7 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
         _FrameStub(gui._root), gui._history_action_groups(), stretch_sep_last=False
     )
 
+    assert set(view.toolbar.graph_type_buttons) == set(GraphType)
     tooltip_by_widget = dict(tooltips)
     assert tooltip_by_widget[view.toolbar.refresh_toggle_button] == (
         'Keep refreshing data\n(key: Ctrl+R)'
@@ -759,6 +699,10 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
     assert tooltip_by_widget[hist_created['history_back_button']] == (
         'Go back in history\n(keys: Alt+Left (←), Ctrl+Left (←), Ctrl+PgUp, PgUp)'
     )
+    for spec in GRAPH_TYPE_SPECS:
+        btn = view.toolbar.graph_type_buttons[spec.graph_key]
+        assert tooltip_by_widget[btn] == format_shortcut_tooltip(spec.tooltip, spec.shortcuts)
+    assert tooltip_by_widget[view.toolbar.graph_type_buttons[GraphType.CES]] == 'CES color chart'
 
     # Dispatch representative bindings directly through root
     gui._root.fire('<F7>')
@@ -794,7 +738,6 @@ def test_plot_gui_icon_frame_and_button_groups_bind_directly_on_root(monkeypatch
 
 def test_setup_icon_frame_replay_mode_omits_double_separator(monkeypatch):
     _patch_headless_tk_buttons(monkeypatch)
-    _patch_headless_icon_dropdown(monkeypatch)
 
     gridded = []
     col_configs = []
@@ -825,9 +768,6 @@ def test_setup_icon_frame_replay_mode_omits_double_separator(monkeypatch):
     monkeypatch.setattr(
         ToggleButton, 'grid', lambda _s, **kw: gridded.append(('toggle', kw['column']))
     )
-    monkeypatch.setattr(
-        GraphTypeDropdown, 'grid', lambda _s, **kw: gridded.append(('dropdown', kw['column']))
-    )
 
     from tobes_ui.plot_view import PlotView  # pylint: disable=import-outside-toplevel
 
@@ -843,13 +783,14 @@ def test_setup_icon_frame_replay_mode_omits_double_separator(monkeypatch):
         ('sep', 3),
         ('toggle', 4),
         ('sep', 5),
-        ('dropdown', 6),
-        ('toggle', 7),
-        ('stretch', 8),
-        ('button', 9),
-        ('button', 10),
+        ('toggle', 6),
+        ('sep', 7),
+        *(('toggle', col) for col in range(8, 8 + len(GRAPH_TYPE_SPECS))),
+        ('stretch', 17),
+        ('button', 18),
+        ('button', 19),
     ]
-    assert col_configs == [(8, {'weight': 1})]
+    assert col_configs == [(17, {'weight': 1})]
 
 
 def test_create_button_groups_skips_empty_groups_at_all_positions(monkeypatch):
@@ -941,11 +882,6 @@ def test_load_icon_loads_all_packaged_ui_and_tool_icons():
             img = _load_icon(icon_name)
             assert isinstance(img, tk.PhotoImage)
             assert img.width() > 0 and img.height() > 0
-
-        for entry in GraphTypeDropdown.GRAPHS:
-            img = entry['icon']()
-            assert isinstance(img, tk.PhotoImage)
-            assert img.width() > 0 and img.height() > 0
     finally:
         root.destroy()
 
@@ -1004,13 +940,14 @@ def test_shortcut_bindings_return_break(monkeypatch):
     assert called == ['reg', 'fb']
 
 
-def test_graph_type_dropdown_tooltips_derived_via_format_shortcut_tooltip():
+def test_graph_type_specs_tooltips_derived_via_format_shortcut_tooltip():
     assert format_shortcuts(('<Delete>', '<KeyPress-Delete>')) == ['Del']
-    for entry, (_name, _icon, tooltip_base, shortcuts, _gt) in zip(
-        GraphTypeDropdown.GRAPHS, GraphTypeDropdown._GRAPH_DEFS
-    ):
-        assert entry['tooltip'] == format_shortcut_tooltip(tooltip_base, shortcuts)
-        assert entry['key_shortcuts'] == list(shortcuts)
+    for spec in GRAPH_TYPE_SPECS:
+        formatted = format_shortcut_tooltip(spec.tooltip, spec.shortcuts)
+        if spec.shortcuts:
+            assert '\n(key' in formatted
+        else:
+            assert formatted == spec.tooltip
 
 
 def test_plot_gui_shortcuts_fully_registered_in_view_registry():
@@ -1046,9 +983,6 @@ def test_plot_gui_shortcuts_fully_registered_in_view_registry():
         }
         expected_root.update(
             seq for spec in gui._navigation_action_specs() for seq in spec.shortcuts
-        )
-        expected_root.update(
-            seq for entry in GraphTypeDropdown.GRAPHS for seq in entry['key_shortcuts']
         )
 
         assert reg.sequences_for(root) == expected_root
@@ -1151,18 +1085,15 @@ def test_load_icon_and_reload_methods_scale_for_dpi(monkeypatch):
         assert (img_96.width(), img_96.height()) == (24, 24)
         assert (img_192.width(), img_192.height()) == (48, 48)
 
-        # Verify Button.reload_icon, ToggleButton.reload_icon, and IconDropdown.reload_icons
+        # Verify Button.reload_icon and ToggleButton.reload_icon
         btn = Button(root, 'app_opts', 'App')
         tbtn = ToggleButton(root, 'history', 'Hist')
-        dd = GraphTypeDropdown(root)
 
         monkeypatch.setattr('tobes_ui.ui_elements.icon_pixel_size', lambda _w=None: 48)
         btn.reload_icon()
         tbtn.reload_icon()
-        dd.reload_icons()
         assert (btn._image_holder.width(), btn._image_holder.height()) == (48, 48)
         assert (tbtn._image_holder.width(), tbtn._image_holder.height()) == (48, 48)
-        assert all((im.width(), im.height()) == (48, 48) for im in dd._images)
     finally:
         root.destroy()
 
@@ -1192,128 +1123,59 @@ def test_button_and_toggle_button_use_zero_width(monkeypatch):
     assert seen_kwargs[1][1]['style'] == 'Flat.TCheckbutton'
 
 
-@pytest.mark.parametrize('theme', ['default', 'aqua'])
-def test_icon_dropdown_setup_styles_theme_variants(monkeypatch, theme):
-    configured = {}
-    mapped = {}
-    layouts = {}
-    toolbutton_layout = [('Toolbutton.border', {'sticky': 'nswe', 'children': []})]
+def test_plot_gui_graph_type_radio_buttons_live_tk():
+    from tobes_ui.graph_options import (  # pylint: disable=import-outside-toplevel
+        GraphOptionsStore,
+    )
+    from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
 
-    class _StyleStub:
-        def __init__(self, _widget):
-            pass
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.withdraw()
 
-        def theme_use(self, themename=None):
-            assert themename is None
-            return theme
+    gui = PlotGUI(
+        root,
+        None,
+        refresh_type=RefreshType.NONE,
+        graph_type=GraphType.LINE,
+        graph_options_store=GraphOptionsStore(),
+    )
+    try:
+        buttons = gui._view.toolbar.graph_type_buttons
+        assert set(buttons) == set(GraphType)
 
-        def layout(self, style_name, layoutspec=None):
-            if layoutspec is None:
-                assert style_name == 'Toolbutton'
-                return toolbutton_layout
-            layouts[style_name] = layoutspec
-            return None
+        def _selected_types():
+            return [gt for gt, btn in buttons.items() if btn.instate(['selected'])]
 
-        def lookup(self, style_name, option):
-            assert style_name == '.'
-            return {
-                'background': '#f0f0f0',
-                'foreground': '#111111',
-                'selectbackground': '#3366cc',
-                'selectforeground': '#fefefe',
-            }.get(option, '')
+        # Initial graph type button is selected, all others are deselected
+        assert _selected_types() == [GraphType.LINE]
+        assert gui._graph_type is GraphType.LINE
 
-        def configure(self, style_name, **kwargs):
-            configured[style_name] = kwargs
+        # Clicking another button switches graph type and updates selection exclusively
+        buttons[GraphType.CRI].invoke()
+        assert gui._graph_type is GraphType.CRI
+        assert _selected_types() == [GraphType.CRI]
+        cri_graph = gui._graph
 
-        def map(self, style_name, **kwargs):
-            mapped[style_name] = kwargs
+        # Clicking the already-selected button keeps it selected without replacing graph
+        buttons[GraphType.CRI].invoke()
+        assert gui._graph_type is GraphType.CRI
+        assert _selected_types() == [GraphType.CRI]
+        assert gui._graph is cri_graph
 
-    monkeypatch.setattr('tobes_ui.icon_dropdown.ttk.Style', _StyleStub)
-    dropdown = object.__new__(IconDropdown)
-    dropdown.winfo_rgb = lambda _color: (0, 0, 0)
+        # F7 / F8 cycling updates the selected button
+        gui.action_switch_graph_type(prev=True)
+        assert gui._graph_type is GraphType.CES
+        assert _selected_types() == [GraphType.CES]
 
-    dropdown._setup_styles()
+        gui.action_switch_graph_type(prev=False)
+        assert gui._graph_type is GraphType.CRI
+        assert _selected_types() == [GraphType.CRI]
 
-    if theme == 'aqua':
-        assert layouts[IconDropdown.STYLE] == toolbutton_layout
-        assert configured[IconDropdown.STYLE] == {
-            'anchor': 'w',
-            'padding': (IconDropdown.AQUA_PAD_X, IconDropdown.AQUA_PAD_Y),
-            'width': 0,
-        }
-        assert layouts[IconDropdown.ROW_STYLE][0][0] == 'Row.IconDropdown.field'
-        assert configured[IconDropdown.ROW_STYLE] == {
-            'anchor': 'w',
-            'padding': (IconDropdown.PAD_X, IconDropdown.PAD_Y),
-            'width': 0,
-            'fieldbackground': '#f0f0f0',
-            'foreground': '#111111',
-        }
-        assert mapped[IconDropdown.ROW_STYLE] == {
-            'fieldbackground': [
-                ('active', 'systemSelectedContentBackgroundColor'),
-                ('pressed', 'systemSelectedContentBackgroundColor'),
-            ],
-            'foreground': [
-                ('active', 'systemAlternateSelectedControlTextColor'),
-                ('pressed', 'systemAlternateSelectedControlTextColor'),
-            ],
-        }
-    else:
-        assert not layouts
-        assert configured[IconDropdown.STYLE] == {
-            'anchor': 'w',
-            'padding': (IconDropdown.PAD_X, IconDropdown.PAD_Y),
-            'relief': 'flat',
-        }
-        assert configured[IconDropdown.ROW_STYLE] == {'relief': 'flat'}
-        assert mapped[IconDropdown.ROW_STYLE] == {
-            'relief': [('pressed', 'flat'), ('!pressed', 'flat')],
-        }
-
-
-def test_icon_dropdown_setup_styles_aqua_highlight_fallback(monkeypatch):
-    mapped = {}
-    configured = {}
-
-    class _StyleStub:
-        def __init__(self, _widget):
-            pass
-
-        def theme_use(self, themename=None):
-            assert themename is None
-            return 'aqua'
-
-        def layout(self, _style_name, layoutspec=None):
-            if layoutspec is None:
-                return [('Toolbutton.border', {'children': []})]
-            return None
-
-        def lookup(self, _style_name, option):
-            return {
-                'selectbackground': '#224488',
-                'selectforeground': '#ffffff',
-            }.get(option, '')
-
-        def configure(self, style_name, **kwargs):
-            configured[style_name] = kwargs
-
-        def map(self, style_name, **kwargs):
-            mapped[style_name] = kwargs
-
-    def _fail_rgb(_color):
-        raise tk.TclError('unknown color name')
-
-    monkeypatch.setattr('tobes_ui.icon_dropdown.ttk.Style', _StyleStub)
-    dropdown = object.__new__(IconDropdown)
-    dropdown.winfo_rgb = _fail_rgb
-
-    dropdown._setup_styles()
-
-    assert configured[IconDropdown.ROW_STYLE]['fieldbackground'] == 'systemWindowBackgroundColor'
-    assert configured[IconDropdown.ROW_STYLE]['foreground'] == 'systemLabelColor'
-    assert mapped[IconDropdown.ROW_STYLE] == {
-        'fieldbackground': [('active', '#224488'), ('pressed', '#224488')],
-        'foreground': [('active', '#ffffff'), ('pressed', '#ffffff')],
-    }
+        # Unknown graph type raises ValueError
+        with pytest.raises(ValueError, match='not known'):
+            gui._view.set_active_graph_type('invalid_graph_type')  # type: ignore[arg-type]
+    finally:
+        gui._on_close()

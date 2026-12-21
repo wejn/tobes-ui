@@ -4,7 +4,7 @@
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from functools import lru_cache, partial
+from functools import lru_cache
 from importlib import resources
 import io
 import tkinter as tk
@@ -13,8 +13,6 @@ from typing import Any
 
 from PIL import Image
 
-from tobes_ui.icon_dropdown import IconDropdown
-from tobes_ui.logger import LOGGER
 from tobes_ui.tooltip import ToolTip
 from tobes_ui.types import GraphType
 
@@ -158,9 +156,12 @@ class Button(ttk.Button):
 class ToggleButton(ttk.Checkbutton):
     """Image-labeled toggle button with tooltip and on_change callback."""
 
-    def __init__(self, parent, icon_name, tooltip, on_change=None,
-                 default_value=False):
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self, parent, icon_name, tooltip, on_change=None,
+        default_value=False, *, allow_deselect: bool = True,
+    ):
         self._icon_name = icon_name
+        self._allow_deselect = bool(allow_deselect)
         img = _load_icon(icon_name)
         if img:
             self._image_holder = img  # prevent GC
@@ -189,6 +190,12 @@ class ToggleButton(ttk.Checkbutton):
         """Toggle the button (with on_change cb) unless disabled."""
         if self.disabled:
             return
+        if not self._allow_deselect:
+            if self._var.get():
+                return
+            self._var.set(True)
+            self._command()
+            return
         self._var.set(not self._var.get())
         self._command()
 
@@ -198,6 +205,9 @@ class ToggleButton(ttk.Checkbutton):
 
     def _command(self):
         if self.disabled:
+            return
+        if not self._allow_deselect and not self._var.get():
+            self._var.set(True)
             return
         if self._on_change:
             self._on_change(self._var.get())
@@ -227,7 +237,7 @@ class ToggleButton(ttk.Checkbutton):
 
 
 @dataclass(frozen=True)
-class ActionSpec:
+class ActionSpec:  # pylint: disable=too-many-instance-attributes
     """Declarative specification for a toolbar or history action button."""
 
     name: str
@@ -237,6 +247,7 @@ class ActionSpec:
     shortcuts: tuple[str, ...] = ()
     toggle: bool = False
     default_value: bool = False
+    allow_deselect: bool = True
 
 
 _SHORTCUT_MODIFIERS = {
@@ -372,6 +383,7 @@ def create_action_widget(
             tooltip=tooltip,
             on_change=spec.callback,
             default_value=spec.default_value,
+            allow_deselect=spec.allow_deselect,
         )
         shortcut_callback = widget.toggle
     else:
@@ -421,8 +433,13 @@ class CollapsiblePanedWindow(tk.PanedWindow):  # pylint: disable=too-many-instan
 
         if max_collapsible_fraction is not None:
             self.bind('<Configure>', self._on_configure, add='+')
+            self.bind('<Map>', self._on_map, add='+')
         if getattr(self, '_w', None) is not None:
             self._attach_post_sash_binding()
+
+    def _on_map(self, _event=None) -> None:
+        if self._pending_sash_panel is not None:
+            self.after_idle(self._on_configure)
 
     def _attach_post_sash_binding(self) -> None:
         """Flush idle pane layout right after Tk's ``MarkSash`` press handler.
@@ -563,6 +580,24 @@ class CollapsiblePanedWindow(tk.PanedWindow):  # pylint: disable=too-many-instan
         except (tk.TclError, ValueError, TypeError):
             return 0
 
+    def _panes_laid_out(self, panel) -> bool:
+        """Return whether both panes have received real geometry from Tk."""
+        if self._main_panel is None:
+            return False
+        horizontal = self._is_horizontal()
+        coll_size = panel.winfo_width() if horizontal else panel.winfo_height()
+        main_size = (
+            self._main_panel.winfo_width()
+            if horizontal
+            else self._main_panel.winfo_height()
+        )
+        return coll_size > 1 and main_size > 1
+
+    def _defer_saved_sash(self, panel) -> None:
+        self._pending_sash_panel = panel
+        if self.winfo_ismapped():
+            self.after_idle(self._on_configure)
+
     def _apply_saved_sash(self, panel, bounds: tuple[int, int, int, int]) -> None:
         bd, coll_min, max_coll, main_min = bounds
         self.paneconfigure(self._main_panel, minsize=main_min)
@@ -587,6 +622,9 @@ class CollapsiblePanedWindow(tk.PanedWindow):  # pylint: disable=too-many-instan
             if self._pending_sash_panel == self._collapsible_panel:
                 bounds = self._pane_bounds(self._collapsible_panel)
                 if bounds is not None:
+                    if not self._panes_laid_out(self._collapsible_panel):
+                        self._defer_saved_sash(self._collapsible_panel)
+                        return
                     self._pending_sash_panel = None
                     self._apply_saved_sash(self._collapsible_panel, bounds)
             self._apply_fraction_constraints()
@@ -601,6 +639,9 @@ class CollapsiblePanedWindow(tk.PanedWindow):  # pylint: disable=too-many-instan
             bounds = self._pane_bounds(panel)
             if bounds is None:
                 self._pending_sash_panel = panel
+                return
+            if not self._panes_laid_out(panel):
+                self._defer_saved_sash(panel)
                 return
             self._pending_sash_panel = None
             self._apply_saved_sash(panel, bounds)
@@ -658,6 +699,9 @@ class CollapsiblePanedWindow(tk.PanedWindow):  # pylint: disable=too-many-instan
                 try:
                     bounds = self._pane_bounds(panel)
                     if bounds is not None:
+                        if not self._panes_laid_out(panel):
+                            self._defer_saved_sash(panel)
+                            return
                         self._apply_saved_sash(panel, bounds)
                         self._apply_fraction_constraints()
                     else:
@@ -867,93 +911,56 @@ class CollapsibleFrame(tk.Frame):
 # ---------------------------------------------------------------------------
 
 
-class GraphTypeDropdown(IconDropdown):
-    """Graph type dropdown."""
+@dataclass(frozen=True)
+class GraphTypeSpec:
+    """Declarative metadata for a graph type toolbar button and shortcut."""
 
-    _GRAPH_DEFS = (
-        ('Line graph', 'line_graph', 'Line graph', ('<Control-Key-1>',), GraphType.LINE),
-        ('Spectrum', 'spectrum_graph', 'Spectrum graph', ('<Control-Key-2>',), GraphType.SPECTRUM),
-        (
-            'CIE1931',
-            'cie1931_graph',
-            'CIE1931 locus graph',
-            ('<Control-Key-3>',),
-            GraphType.CIE1931,
-        ),
-        (
-            'CIE1960UCS',
-            'cie1960ucs_graph',
-            'CIE1960UCS locus graph',
-            ('<Control-Key-6>',),
-            GraphType.CIE1960UCS,
-        ),
-        (
-            'CIE1976UCS',
-            'cie1976ucs_graph',
-            'CIE1976UCS locus graph',
-            ('<Control-Key-7>',),
-            GraphType.CIE1976UCS,
-        ),
-        ('TM30', 'tm30_graph', 'TM30 graph', ('<Control-Key-8>',), GraphType.TM30),
-        ('CES', 'ces_graph', 'CES color chart', (), GraphType.CES),
-        ('CRI', 'cri_graph', 'CRI graph', ('<Control-Key-4>',), GraphType.CRI),
-        (
-            'Overlay',
-            'overlay_graph',
-            'Overlay graph',
-            ('<Control-Key-9>', '<F11>'),
-            GraphType.OVERLAY,
-        ),
-    )
+    name: str
+    icon: str
+    tooltip: str
+    shortcuts: tuple[str, ...]
+    graph_key: GraphType
 
-    GRAPHS = [
-        {
-            'name': name,
-            'icon': lambda icon_name=icon_name: _load_icon(icon_name),
-            'tooltip': format_shortcut_tooltip(tooltip_base, shortcuts),
-            'key_shortcuts': list(shortcuts),
-            'graph_key': graph_key,
-        }
-        for name, icon_name, tooltip_base, shortcuts, graph_key in _GRAPH_DEFS
-    ]
+    @property
+    def button_name(self) -> str:
+        """Return the canonical toolbar widget key for this graph type."""
+        return f'graph_type_{self.graph_key.name.lower()}'
 
-    def __init__(
-        self,
-        parent,
-        on_change: Callable[[GraphType], None] | None = None,
-        *,
-        registry: ShortcutRegistry | None = None,
-        root=None,
-    ):
-        self._graph_on_change = on_change
-        super().__init__(
-            parent=parent,
-            items=self.GRAPHS,
-            on_change=self._action,
-            bind_shortcuts=(registry is None),
-        )
-        if registry is not None:
-            target = parent.winfo_toplevel() if root is None else root
-            for index, item in enumerate(self.GRAPHS):
-                handler = partial(self._select_if_enabled, index)
-                spec = ActionSpec(
-                    name=f"graph_type_{item['graph_key'].name.lower()}",
-                    icon='',
-                    tooltip=item['tooltip'],
-                    callback=handler,
-                    shortcuts=tuple(item['key_shortcuts']),
-                )
-                registry.register(target, spec, handler=handler)
 
-    def _action(self, value):
-        if self._graph_on_change is not None:
-            self._graph_on_change(value['graph_key'])
-        else:
-            LOGGER.debug("no-op (no on_change handler)")
-
-    def set_active(self, value: GraphType, suppress_callback=True):
-        """Select given graph type as active, optionally suppressing callback."""
-        idx = next((i for i, d in enumerate(self.GRAPHS) if d['graph_key'] == value), None)
-        if idx is None:
-            raise ValueError(f"graph type: {value} not known")
-        self.select(idx, suppress_callback)
+GRAPH_TYPE_SPECS: tuple[GraphTypeSpec, ...] = (
+    GraphTypeSpec('Line graph', 'line_graph', 'Line graph', ('<Control-Key-1>',), GraphType.LINE),
+    GraphTypeSpec(
+        'Spectrum', 'spectrum_graph', 'Spectrum graph', ('<Control-Key-2>',), GraphType.SPECTRUM
+    ),
+    GraphTypeSpec(
+        'CIE1931',
+        'cie1931_graph',
+        'CIE1931 locus graph',
+        ('<Control-Key-3>',),
+        GraphType.CIE1931,
+    ),
+    GraphTypeSpec(
+        'CIE1960UCS',
+        'cie1960ucs_graph',
+        'CIE1960UCS locus graph',
+        ('<Control-Key-6>',),
+        GraphType.CIE1960UCS,
+    ),
+    GraphTypeSpec(
+        'CIE1976UCS',
+        'cie1976ucs_graph',
+        'CIE1976UCS locus graph',
+        ('<Control-Key-7>',),
+        GraphType.CIE1976UCS,
+    ),
+    GraphTypeSpec('TM30', 'tm30_graph', 'TM30 graph', ('<Control-Key-8>',), GraphType.TM30),
+    GraphTypeSpec('CES', 'ces_graph', 'CES color chart', (), GraphType.CES),
+    GraphTypeSpec('CRI', 'cri_graph', 'CRI graph', ('<Control-Key-4>',), GraphType.CRI),
+    GraphTypeSpec(
+        'Overlay',
+        'overlay_graph',
+        'Overlay graph',
+        ('<Control-Key-9>', '<F11>'),
+        GraphType.OVERLAY,
+    ),
+)

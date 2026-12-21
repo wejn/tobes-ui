@@ -12,6 +12,7 @@ from tobes_ui.plot_view import (
     CaptureWidgets,
     HistoryWidgets,
     PlotAreaWidgets,
+    PlotView,
     StatusBarWidgets,
     ToolbarWidgets,
 )
@@ -279,10 +280,8 @@ class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-pub
             ctrl.integration_time = integration_time
 
     def set_active_graph_type(self, graph_type: GraphType) -> None:
-        """Sync graph type dropdown stub when provided."""
-        dd = self.toolbar.graph_type_dropdown
-        if dd is not None:
-            dd.set_active(graph_type)
+        """Sync graph type radio button stubs when provided."""
+        PlotView.set_active_graph_type(self, graph_type)  # type: ignore[arg-type]
 
     def sync_history_delta(
         self, delta: StateChange, live_item, has_live: bool
@@ -442,7 +441,9 @@ def attach_fake_view_widgets(view) -> None:
     view.toolbar.refresh_toggle_button = SimpleNamespace(set_state=lambda _v: None)
     view.toolbar.auto_capture_button = SimpleNamespace(set_state=lambda _v: None)
     view.toolbar.snap_button = SimpleNamespace(disabled=False)
-    view.toolbar.graph_type_dropdown = SimpleNamespace(set_active=lambda _g: None)
+    view.toolbar.graph_type_buttons = {
+        gt: SimpleNamespace(set_state=lambda _v: None) for gt in GraphType
+    }
     view.history.last_spectrum_button = SimpleNamespace(disabled=False)
     view.history.table = SimpleNamespace(
         add_item=lambda *_a, **_kw: None,

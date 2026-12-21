@@ -844,25 +844,37 @@ def test_update_bottom_labels_handles_none_and_zero_spectrum_time():
     assert integration_label.text == 'n/a'
 
 
-def test_action_switch_graph_type_uses_explicit_ordered_enum_cycling(monkeypatch):
+def test_action_switch_graph_type_uses_explicit_ordered_enum_cycling(monkeypatch):  # pylint: disable=too-many-statements
     from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
 
     assert PlotGUI.GRAPH_TYPE_ORDER == tuple(GraphType)
 
-    dropdown_calls = []
+    button_states = {gt: None for gt in GraphType}
+    button_calls = []
     set_calls = []
 
-    class _DropdownStub:
-        def set_active(self, gt):
-            dropdown_calls.append(gt)
+    class _ButtonStub:
+        def __init__(self, gt):
+            self._gt = gt
+
+        def set_state(self, active):
+            button_states[self._gt] = active
+            if active:
+                button_calls.append(self._gt)
+
+    def _active_buttons():
+        return [gt for gt, active in button_states.items() if active]
 
     gui = make_headless_plot_gui(
         graph=None,
         graph_type=GraphType.LINE,
-        toolbar=ToolbarWidgets(graph_type_dropdown=_DropdownStub()),
+        toolbar=ToolbarWidgets(
+            graph_type_buttons={gt: _ButtonStub(gt) for gt in GraphType}
+        ),
     )
-    assert dropdown_calls == [GraphType.LINE]
-    dropdown_calls.clear()
+    assert _active_buttons() == [GraphType.LINE]
+    assert button_calls == [GraphType.LINE]
+    button_calls.clear()
 
     def _fake_set_graph_type(gt):
         set_calls.append(gt)
@@ -872,41 +884,45 @@ def test_action_switch_graph_type_uses_explicit_ordered_enum_cycling(monkeypatch
 
     # At start of order: prev=True is a no-op
     gui.action_switch_graph_type(prev=True)
-    assert not dropdown_calls
+    assert not button_calls
     assert not set_calls
+    assert _active_buttons() == [GraphType.LINE]
 
     # Step forward through all remaining GraphTypes in explicit order
     for _ in range(len(PlotGUI.GRAPH_TYPE_ORDER) - 1):
         gui.action_switch_graph_type(prev=False)
+        assert _active_buttons() == [gui._graph_type]
 
     expected_forward = list(PlotGUI.GRAPH_TYPE_ORDER[1:])
-    assert dropdown_calls == expected_forward
+    assert button_calls == expected_forward
     assert set_calls == expected_forward
     assert gui._graph_type == GraphType.OVERLAY
 
     # At end of order: prev=False is a no-op
-    dropdown_calls.clear()
+    button_calls.clear()
     set_calls.clear()
     gui.action_switch_graph_type(prev=False)
-    assert not dropdown_calls
+    assert not button_calls
     assert not set_calls
+    assert _active_buttons() == [GraphType.OVERLAY]
 
     # Step backward all the way to the start
     for _ in range(len(PlotGUI.GRAPH_TYPE_ORDER) - 1):
         gui.action_switch_graph_type(prev=True)
+        assert _active_buttons() == [gui._graph_type]
 
     expected_backward = list(reversed(PlotGUI.GRAPH_TYPE_ORDER[:-1]))
-    assert dropdown_calls == expected_backward
+    assert button_calls == expected_backward
     assert set_calls == expected_backward
     assert gui._graph_type == GraphType.LINE
 
     # None / unknown current graph type returns cleanly without raising
-    dropdown_calls.clear()
+    button_calls.clear()
     set_calls.clear()
     gui._graph_type = None
     gui.action_switch_graph_type(prev=True)
     gui.action_switch_graph_type(prev=False)
-    assert not dropdown_calls
+    assert not button_calls
     assert not set_calls
 
     # Non-contiguous enum values cycle cleanly by order rather than GraphType(cur +/- 1)
@@ -926,6 +942,7 @@ def test_action_switch_graph_type_uses_explicit_ordered_enum_cycling(monkeypatch
         GraphType.CIE1976UCS,
         GraphType.LINE,
     ]
+    assert _active_buttons() == [GraphType.LINE]
 
 
 def test_plot_gui_dynamic_window_title_updates_across_spectrum_rename_and_graph_type(
