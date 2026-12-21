@@ -109,6 +109,8 @@ class PlotCanvasCallbacks:
     on_scroll: Callable[[Any], None]
     on_motion: Callable[[Any], None]
     on_leave: Callable[[Any], None]
+    on_button_press: Callable[[Any], None] | None = None
+    on_button_release: Callable[[Any], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -463,6 +465,10 @@ class PlotView:  # pylint: disable=too-many-public-methods
         canvas.mpl_connect('scroll_event', canvas_callbacks.on_scroll)
         canvas.mpl_connect('motion_notify_event', canvas_callbacks.on_motion)
         canvas.mpl_connect('axes_leave_event', canvas_callbacks.on_leave)
+        if canvas_callbacks.on_button_press is not None:
+            canvas.mpl_connect('button_press_event', canvas_callbacks.on_button_press)
+        if canvas_callbacks.on_button_release is not None:
+            canvas.mpl_connect('button_release_event', canvas_callbacks.on_button_release)
 
         self.plot_area.plot_canvas = canvas
         return canvas.get_tk_widget()
@@ -780,7 +786,11 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
     def set_zoom_disabled(self, disabled: bool) -> None:
         """Enable or disable X-axis zoom control."""
-        self.plot_area.xaxis_zoom.disabled = disabled
+        zoom = self.plot_area.xaxis_zoom
+        was_panning = bool(getattr(zoom, 'is_panning', False))
+        zoom.disabled = disabled
+        if disabled and was_panning:
+            self.set_plot_cursor('')
 
     def sync_zoom_limits(self, xlim, *, reset_zoom: bool) -> None:
         """Synchronize zoom controller limits."""
@@ -790,6 +800,43 @@ class PlotView:  # pylint: disable=too-many-public-methods
         """Whether zoom controller is currently showing full X-axis range."""
         return bool(self.plot_area.xaxis_zoom.showing_all)
 
+    def set_plot_cursor(self, cursor: str) -> None:
+        """Set the Tk cursor on the plot canvas widget when available."""
+        canvas = self.plot_area.plot_canvas
+        if canvas is None or not hasattr(canvas, 'get_tk_widget'):
+            return
+        try:
+            canvas.get_tk_widget().configure(cursor=cursor)
+        except (AttributeError, tk.TclError):
+            pass
+
     def handle_plot_scroll(self, event) -> None:
         """Delegate Matplotlib canvas scroll event to X-axis zoom control."""
         self.plot_area.xaxis_zoom.scroll_handler(event)
+
+    def handle_plot_button_press(self, event) -> bool:
+        """Delegate Matplotlib button press to pan control; return True if pan started."""
+        zoom = self.plot_area.xaxis_zoom
+        if zoom is not None and zoom.button_press_handler(event):
+            self.set_plot_cursor('sb_h_double_arrow')
+            return True
+        return False
+
+    def handle_plot_pan_motion(self, event) -> bool:
+        """Delegate Matplotlib motion to active pan drag; return True if consumed."""
+        zoom = self.plot_area.xaxis_zoom
+        if zoom is None:
+            return False
+        was_panning = bool(zoom.is_panning)
+        consumed = bool(zoom.motion_handler(event))
+        if was_panning and not zoom.is_panning:
+            self.set_plot_cursor('')
+        return consumed
+
+    def handle_plot_button_release(self, event) -> bool:
+        """Delegate Matplotlib button release to pan control; return True if pan ended."""
+        zoom = self.plot_area.xaxis_zoom
+        if zoom is not None and zoom.button_release_handler(event):
+            self.set_plot_cursor('')
+            return True
+        return False

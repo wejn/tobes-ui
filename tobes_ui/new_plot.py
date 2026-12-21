@@ -333,6 +333,8 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 on_scroll=self._on_plot_scroll,
                 on_motion=self._on_plot_motion,
                 on_leave=self._on_plot_leave,
+                on_button_press=self._on_plot_button_press,
+                on_button_release=self._on_plot_button_release,
             ),
             capture_callbacks=CaptureControlCallbacks(
                 on_integration=self._apply_integration_ctrl,
@@ -641,6 +643,23 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
     def _on_plot_scroll(self, event):
         self._view.handle_plot_scroll(event)
 
+    def _on_plot_button_press(self, event):
+        if self._view.handle_plot_button_press(event):
+            self._cancel_pending_motion()
+            if (
+                self._graph is not None
+                and not self._acquisition.closed
+                and self._graph.on_leave(event)
+            ):
+                self._graph.redraw_cursor()
+
+    def _on_plot_button_release(self, event):
+        if (
+            self._view.handle_plot_button_release(event)
+            and getattr(event, 'inaxes', None) is not None
+        ):
+            self._on_plot_motion(event)
+
     def _cancel_pending_motion(self):
         """Cancel any coalesced pointer-motion callback and drop its queued event."""
         self._pending_motion_event = None
@@ -653,6 +672,8 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 LOGGER.debug("after_cancel(%s) failed", after_id, exc_info=True)
 
     def _on_plot_motion(self, event):
+        if self._view.handle_plot_pan_motion(event):
+            return
         if self._graph is None or self._acquisition.closed:
             return
         self._pending_motion_event = event

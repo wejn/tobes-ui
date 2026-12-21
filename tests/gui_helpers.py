@@ -418,6 +418,24 @@ class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-pub
         if self.plot_area.xaxis_zoom is not None:
             self.plot_area.xaxis_zoom.scroll_handler(event)
 
+    def handle_plot_button_press(self, event) -> bool:
+        """Forward button press event to optional X-axis zoom stub."""
+        zoom = self.plot_area.xaxis_zoom
+        handler = getattr(zoom, 'button_press_handler', None)
+        return bool(handler(event)) if callable(handler) else False
+
+    def handle_plot_pan_motion(self, event) -> bool:
+        """Forward pan motion event to optional X-axis zoom stub."""
+        zoom = self.plot_area.xaxis_zoom
+        handler = getattr(zoom, 'motion_handler', None)
+        return bool(handler(event)) if callable(handler) else False
+
+    def handle_plot_button_release(self, event) -> bool:
+        """Forward button release event to optional X-axis zoom stub."""
+        zoom = self.plot_area.xaxis_zoom
+        handler = getattr(zoom, 'button_release_handler', None)
+        return bool(handler(event)) if callable(handler) else False
+
 
 def attach_fake_view_widgets(view) -> None:
     """Populate lightweight non-Tk stubs on a real PlotView when build() is monkeypatched."""
@@ -436,8 +454,12 @@ def attach_fake_view_widgets(view) -> None:
     view.plot_area.xaxis_zoom = SimpleNamespace(
         disabled=False,
         showing_all=False,
+        is_panning=False,
         update_limits=lambda *_a, **_kw: None,
         scroll_handler=lambda *_a, **_kw: None,
+        button_press_handler=lambda *_a, **_kw: False,
+        motion_handler=lambda *_a, **_kw: False,
+        button_release_handler=lambda *_a, **_kw: False,
     )
     view.status_bar.status_label = SimpleNamespace(config=lambda **_kw: None)
     view.status_bar.acquisition_label = SimpleNamespace(config=lambda **_kw: None)

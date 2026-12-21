@@ -1184,3 +1184,89 @@ def test_plot_gui_startup_and_switch_render_once_without_churn(monkeypatch):
         ]
     finally:
         gui.close()
+
+
+def test_plot_gui_middle_drag_pan_suppresses_cursor_and_respects_zoomable():
+    from tobes_ui.types import RefreshType  # pylint: disable=import-outside-toplevel
+
+    class _PanZoomStub:
+        def __init__(self, axis):
+            self._axis = axis
+            self.disabled = False
+            self.showing_all = False
+            self.is_panning = False
+            self.press_calls = []
+            self.motion_calls = []
+            self.release_calls = []
+
+        def update_limits(self, **_kw):
+            pass
+
+        def scroll_handler(self, _event):
+            pass
+
+        def button_press_handler(self, event):
+            self.press_calls.append(event)
+            if self.disabled or getattr(event, 'button', None) != 2:
+                return False
+            self.is_panning = True
+            return True
+
+        def motion_handler(self, event):
+            if not self.is_panning:
+                return False
+            self.motion_calls.append(event)
+            self._axis.set_xlim(420.0, 620.0)
+            return True
+
+        def button_release_handler(self, event):
+            self.release_calls.append(event)
+            if not self.is_panning:
+                return False
+            self.is_panning = False
+            return True
+
+    canvas = make_canvas()
+    spec = make_spectrum({380: 10.0, 550: 100.0, 780: 20.0}, name='pan-test')
+    graph = GraphLine(canvas, spectrum=spec)
+    canvas.axis.set_xlim(400.0, 600.0)
+    zoom = _PanZoomStub(canvas.axis)
+    gui = make_headless_plot_gui(
+        graph=graph,
+        graph_type=GraphType.LINE,
+        refresh_type=RefreshType.DISABLED,
+        plot_area=PlotAreaWidgets(plot_canvas=canvas, xaxis_zoom=zoom),
+    )
+    try:
+        # Show hover cursor before starting middle drag
+        hover = SimpleNamespace(inaxes=canvas.axis, xdata=500.0, ydata=50.0, x=100.0)
+        assert graph.on_motion(hover) is True
+        assert graph._cursor.visible is True
+
+        # Middle press starts pan and hides active cursor
+        press = SimpleNamespace(button=2, inaxes=canvas.axis, x=100.0, xdata=500.0)
+        gui._on_plot_button_press(press)
+        assert zoom.is_panning is True
+        assert graph._cursor.visible is False
+        assert gui._motion_after_id is None
+
+        # Drag motion pans xlim and does NOT schedule cursor hover callback
+        drag = SimpleNamespace(inaxes=canvas.axis, x=80.0, xdata=480.0, buttons=frozenset({2}))
+        gui._on_plot_motion(drag)
+        assert canvas.axis.get_xlim() == pytest.approx((420.0, 620.0))
+        assert gui._motion_after_id is None
+        assert len(zoom.motion_calls) == 1
+
+        # Release ends pan and schedules hover cursor refresh at release point
+        release = SimpleNamespace(button=2, inaxes=canvas.axis, x=80.0, xdata=480.0)
+        gui._on_plot_button_release(release)
+        assert zoom.is_panning is False
+        assert gui._motion_after_id is not None
+
+        # Non-zoomable state (disabled zoom) ignores middle-mouse drag
+        zoom.disabled = True
+        gui._on_plot_button_press(press)
+        assert zoom.is_panning is False
+    finally:
+        gui._cancel_pending_motion()
+        graph.destroy()

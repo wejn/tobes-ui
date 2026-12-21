@@ -18,6 +18,9 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors,too-man
 
         self._full_xlim = self._ax.get_xlim()
         self._current_xlim = list(self._full_xlim)
+        self._pan_start_x_px: float | None = None
+        self._pan_start_xlim: tuple[float, float] | None = None
+        self._pan_bbox_width: float | None = None
 
         self._create_widgets()
         self._update_controls_state()
@@ -33,6 +36,7 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors,too-man
         if reset_zoom:
             self._full_xlim = xlim
             self._current_xlim = list(self._full_xlim)
+            self.cancel_pan()
         else:
             self._full_xlim = xlim
             self._current_xlim[0] = max(xlim[0], self._current_xlim[0])
@@ -41,6 +45,8 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors,too-man
                 self._current_xlim = list(self._full_xlim)
 
         self._clamp_limits()
+        if self.showing_all:
+            self.cancel_pan()
         self._update_controls_state()
         if redraw:
             self._update_plot()
@@ -56,7 +62,30 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors,too-man
     def disabled(self, val):
         """Setter for disabled"""
         self._disabled = val
+        if val:
+            self.cancel_pan()
         self._update_controls_state()
+
+    @property
+    def is_panning(self) -> bool:
+        """Whether a middle-mouse drag pan is currently active."""
+        return self._pan_start_x_px is not None
+
+    def cancel_pan(self) -> bool:
+        """Cancel any active middle-mouse drag pan; return True if one was active."""
+        was_panning = self.is_panning
+        self._pan_start_x_px = None
+        self._pan_start_xlim = None
+        self._pan_bbox_width = None
+        return was_panning
+
+    def _axes_width_px(self) -> float | None:
+        bbox = getattr(self._ax, 'bbox', None)
+        width = getattr(bbox, 'width', None)
+        if width is None:
+            return None
+        fwidth = float(width)
+        return fwidth if fwidth > 0.0 else None
 
     @property
     def xlim(self):
@@ -94,6 +123,7 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors,too-man
 
     def _apply_zoom(self, width_multiplier, center=None):
         """Apply zoom with given width multiplier, maintaining center point."""
+        self.cancel_pan()
         if center is None:
             center = self._center
 
@@ -200,6 +230,57 @@ class XAxisZoomControl(ttk.Frame):  # pylint: disable=too-many-ancestors,too-man
         finally:
             self._suppress_scroll = prev_suppress
 
+    def button_press_handler(self, event) -> bool:
+        """Start middle-mouse horizontal drag pan when zoomed; return True if started."""
+        if (
+            self._disabled
+            or self.showing_all
+            or getattr(event, 'button', None) != 2
+            or getattr(event, 'inaxes', None) is not self._ax
+            or getattr(event, 'x', None) is None
+        ):
+            return False
+        bbox_width = self._axes_width_px()
+        if bbox_width is None:
+            return False
+        self._pan_start_x_px = float(event.x)
+        self._pan_start_xlim = (float(self._current_xlim[0]), float(self._current_xlim[1]))
+        self._pan_bbox_width = bbox_width
+        return True
+
+    def motion_handler(self, event) -> bool:
+        """Update X limits during an active middle-mouse drag; return True if consumed."""
+        if not self.is_panning:
+            return False
+        if self._disabled or self.showing_all:
+            self.cancel_pan()
+            return False
+        buttons = getattr(event, 'buttons', None)
+        if buttons is not None and 2 not in buttons:
+            self.cancel_pan()
+            return False
+        x_px = getattr(event, 'x', None)
+        if x_px is None or self._pan_start_xlim is None or not self._pan_bbox_width:
+            return True
+        start_x0, start_x1 = self._pan_start_xlim
+        start_width = start_x1 - start_x0
+        dx_data = -(float(x_px) - self._pan_start_x_px) * (start_width / self._pan_bbox_width)
+        prev_x0, prev_x1 = self._current_xlim
+        self._current_xlim = [start_x0 + dx_data, start_x1 + dx_data]
+        self._clamp_limits()
+        if abs(self._current_xlim[0] - prev_x0) > 1e-9 or (
+            abs(self._current_xlim[1] - prev_x1) > 1e-9
+        ):
+            self._update_plot()
+            self._update_controls_state()
+        return True
+
+    def button_release_handler(self, event) -> bool:
+        """End an active middle-mouse drag pan; return True if a pan was ended."""
+        if self.is_panning and getattr(event, 'button', None) == 2:
+            return self.cancel_pan()
+        return False
+
     def scroll_handler(self, event):
         """Scroll handler to use with mpl_connect"""
         if self._disabled:
@@ -252,6 +333,9 @@ if __name__ == "__main__":
         zoom_control.grid(row=1, column=0, sticky='ew', padx=5, pady=5)
 
         canvas.mpl_connect('scroll_event', zoom_control.scroll_handler)
+        canvas.mpl_connect('button_press_event', zoom_control.button_press_handler)
+        canvas.mpl_connect('motion_notify_event', zoom_control.motion_handler)
+        canvas.mpl_connect('button_release_event', zoom_control.button_release_handler)
 
         def update_plot(min_=0, max_=200, reset_zoom=False):
             new_x = np.linspace(min_, max_, 1000)
