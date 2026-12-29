@@ -630,17 +630,32 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         hi = float(self._ylim[1])
         return hi / self.Y_MARGIN if (math.isfinite(hi) and hi > 0.0) else 0.0
 
-    def _auto_axis_bound(self, axis: str, scaled_bounds, fallback_spec):
-        """Return scaled bounds, falling back to unscaled spectrum bounds on X."""
-        if scaled_bounds is not None:
-            return scaled_bounds
-        if axis == 'x' and fallback_spec is not None:
-            return fallback_spec.bounds(raw=self._use_raw)
-        return None
+    def _x_limit_bounds(self, mode, spectrum):
+        """Return pre-transform X bounds so Y-transform masking never shrinks or sticks X."""
+        use_raw = self._use_raw
+        if mode != 'global':
+            result = []
+            if spectrum is not None and (cur_bounds := spectrum.bounds(raw=use_raw)) is not None:
+                result.append(cur_bounds)
+            if self._include_ref('x') and self._reference is not None:
+                ref_spec = extract_spectrum(self._reference)
+                if (
+                    ref_spec is not None
+                    and (ref_bounds := ref_spec.bounds(raw=use_raw)) is not None
+                ):
+                    result.append(ref_bounds)
+            if result:
+                return result
+        return [
+            b for e in self._line_pool.values()
+            if (b := e.meta['spec'].bounds(raw=use_raw)) is not None
+        ]
 
     def _limit_bounds(self, axis, mode, spectrum, additional_items):
-        """Resolve axis limits over post-scaled curves (auto uses current, optional +Ref)."""
+        """Resolve X over pre-transform curves and Y over post-transform curves."""
         del additional_items
+        if axis == 'x':
+            return self._x_limit_bounds(mode, spectrum)
         if mode != 'global':
             result = []
             cur = (
@@ -648,23 +663,13 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 if spectrum is not None
                 else None
             )
-            cur_bounds = self._auto_axis_bound(
-                axis, cur.bounds if cur is not None else None, spectrum
-            )
-            if cur_bounds is not None:
-                result.append(cur_bounds)
-            if self._include_ref(axis):
-                ref_spec = (
-                    extract_spectrum(self._reference)
-                    if self._reference is not None
-                    else None
-                )
-                ref_bounds = self._auto_axis_bound(axis, self._ref_bounds, ref_spec)
-                if ref_bounds is not None:
-                    result.append(ref_bounds)
+            if cur is not None and cur.bounds is not None:
+                result.append(cur.bounds)
+            if self._include_ref('y') and self._ref_bounds is not None:
+                result.append(self._ref_bounds)
             if result:
                 return result
-            if axis == 'y' and self._ref_bounds is not None:
+            if self._ref_bounds is not None:
                 return [self._ref_bounds]
         return [s.bounds for s in self._plotted_series.values() if s.bounds is not None]
 

@@ -799,3 +799,64 @@ def test_cursor_ratio_baseline_negative_diff_and_inactive_ylabels():
         assert canvas.axis.get_ylabel() == 'Counts (no reference)'
     finally:
         ovl.destroy()
+
+
+def test_overlay_xlim_modes_invariant_under_transform_masking():
+    # Wide sample (340..1000) with narrower ref (380..780) whose edges are zero/negative
+    wide_sig = CapturedSpectrum(
+        spectrum=make_spectrum({w: 100.0 for w in range(340, 1001, 20)}, name='Wide'),
+        visible=True,
+    )
+    narrow_ref = CapturedSpectrum(
+        spectrum=make_spectrum(
+            {w: (0.0 if w in (380, 780) else 200.0) for w in range(380, 781, 20)},
+            name='NarrowRef',
+        ),
+        visible=True,
+    )
+    # Wider hidden ref (250..1100) with masked edges to test Auto +Ref expansion
+    wide_hid_ref = CapturedSpectrum(
+        spectrum=make_spectrum(
+            {w: (0.0 if w < 400 or w > 900 else 200.0) for w in range(250, 1101, 50)},
+            name='WideHidRef',
+        ),
+        visible=False,
+    )
+    canvas = make_canvas()
+    ovl = GraphOverlay(canvas)
+    try:
+        for x_opt, ref, expected in (
+            ({'mode': 'global', 'include_ref': False}, narrow_ref, (340.0, 1000.0)),
+            ({'mode': 'auto', 'include_ref': False}, narrow_ref, (340.0, 1000.0)),
+            ({'mode': 'auto', 'include_ref': True}, wide_hid_ref, (250.0, 1100.0)),
+            ({'mode': 'vis', 'include_ref': False}, narrow_ref, (380.0, 780.0)),
+        ):
+            ovl.apply_options('x_axis', x_opt)
+            extras = [ref] if ref.visible else []
+            for mode in VALID_REFERENCE_MODES:
+                ovl.apply_options(
+                    'reference_scale', {'mode': mode, 'wavelength': 550, 'delta': 0.0}
+                )
+                ovl.update(wide_sig.spectrum, extras, current_item=wide_sig, reference=ref)
+                assert ovl.xlim == pytest.approx(expected)
+                assert canvas.axis.get_xlim() == pytest.approx(expected)
+
+        # All-masked curves (non-positive UV spectra in absorbance) keep real X span
+        uv_a = CapturedSpectrum(
+            spectrum=make_spectrum({200: -5.0, 350: -1.0}, name='UVa'), visible=True
+        )
+        uv_b = CapturedSpectrum(
+            spectrum=make_spectrum({220: -2.0, 340: -1.0}, name='UVb'), visible=True
+        )
+        ovl.apply_options('reference_scale', {'mode': 'absorbance', 'wavelength': 550, 'delta': 0})
+        for x_opt, expected in (
+            ({'mode': 'global', 'include_ref': False}, (200.0, 350.0)),
+            ({'mode': 'auto', 'include_ref': False}, (220.0, 340.0)),
+            ({'mode': 'auto', 'include_ref': True}, (200.0, 350.0)),
+        ):
+            ovl.apply_options('x_axis', x_opt)
+            ovl.update(uv_b.spectrum, [uv_a], current_item=uv_b, reference=uv_a)
+            assert ovl.xlim == pytest.approx(expected)
+            assert canvas.axis.get_xlim() == pytest.approx(expected)
+    finally:
+        ovl.destroy()
