@@ -86,7 +86,7 @@ description: >-
 ## 5. Verifying Overlay Transforms & Dark Subtraction
 1. Run and extend the synthetic matrix suite under `-W error`:
    ```bash
-   xvfb-run -a pytest -W error tests/test_reference_scaling.py tests/test_transform_matrix.py tests/test_overlay_transforms.py
+   xvfb-run -a pytest -W error tests/test_reference_scaling.py tests/test_overlay_transforms.py
    ```
 2. Cover all 7 modes (`none`, `ratio`, `absorbance`, `difference`, `match` with
    `Δλ = 0` and `Δλ > 0`, `peak`, `area`) across dark states (none, hidden+SD,
