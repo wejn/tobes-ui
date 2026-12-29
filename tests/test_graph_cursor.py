@@ -885,3 +885,42 @@ def test_graph_overlay_cursor_absorbance_and_difference_readouts():
         assert '(   ref   )' in diff_text
     finally:
         graph.destroy()
+
+
+def test_graph_overlay_cursor_inactive_absorbance_skips_transmittance_suffix():
+    canvas = make_canvas()
+    ax = canvas.axis
+    dark = CapturedSpectrum(
+        spectrum=make_spectrum({400: 50.0, 500: 50.0, 600: 50.0}, name='dark'),
+        visible=False,
+    )
+    ref_eq_dark = CapturedSpectrum(
+        spectrum=make_spectrum({400: 50.0, 500: 50.0, 600: 50.0}, name='ref'),
+        visible=True,
+    )
+    cur = CapturedSpectrum(
+        spectrum=make_spectrum({400: 650.0, 500: 650.0, 600: 650.0}, name='sample'),
+        visible=True,
+    )
+    graph = GraphOverlay(
+        canvas,
+        cur.spectrum,
+        [ref_eq_dark],
+        options={
+            'display': {'subtract_dark': True},
+            'reference_scale': {'mode': 'absorbance', 'wavelength': 550},
+        },
+        current_item=cur,
+        reference=ref_eq_dark,
+        dark=dark,
+    )
+    try:
+        assert graph._scaling_active is False
+        assert graph.on_motion(_motion(ax, 500.0)) is True
+        text = graph._cursor._annot.get_text()
+        assert '600.0000' in text
+        assert '%T' not in text
+        assert '(   n/a   )' in text
+        assert '(   ref   )' in text
+    finally:
+        graph.destroy()

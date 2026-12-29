@@ -112,6 +112,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._scale_ref_series: SpectrumSeries | None = None
         self._scale_ref_base_series: SpectrumSeries | None = None
         self._ref_bounds = None
+        self._scaling_active: bool = False
         self._legend = None
         self._legend_signature = None
         self._resize_cid = None
@@ -222,6 +223,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._scale_ref_series = None
         self._scale_ref_base_series = None
         self._ref_bounds = None
+        self._scaling_active = False
         if self._legend is not None:
             self._legend.remove()
             self._legend = None
@@ -541,6 +543,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         )
         self._ref_bounds = self._ref_series.bounds if self._ref_series is not None else None
         scaling_active = any(e.meta.get('scaling_applied') for e in self._line_pool.values())
+        self._scaling_active = scaling_active
         self._update_guides(ref_mode, scaling_active, match_wl, match_delta)
 
         self._axis.set_ylabel(self._resolve_ylabel(visible_items, scale_ref_spec, scaling_active))
@@ -750,7 +753,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                     src[1],
                     is_base=entry.key == base_key,
                     has_ref=has_ref,
-                    ref_mode=self._ref_mode,
+                    ref_mode=self._ref_mode if self._scaling_active else 'none',
                 ),
             )
             for entry in prioritized[:max_items]
@@ -809,7 +812,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         else:
             diff_source = (
                 self._difference_diff_source(prioritized, snap_wl, base_key, has_ref)
-                if self._ref_mode == 'difference'
+                if self._ref_mode == 'difference' and self._scaling_active
                 else None
             )
             text = self._format_diff_table(
