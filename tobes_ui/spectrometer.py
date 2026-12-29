@@ -94,6 +94,34 @@ class SpectrumSeries:
         return self.bounds is None
 
 
+def finalize_finite_series(
+    wls: np.ndarray, vals: np.ndarray, *, mask_nonfinite: bool = False
+) -> SpectrumSeries:
+    """Freeze (wls, vals) into a read-only SpectrumSeries with finite-only bounds."""
+    finite = np.isfinite(wls) & np.isfinite(vals)
+    if not np.any(finite):
+        empty = np.empty(0, dtype=np.float64)
+        empty.setflags(write=False)
+        return SpectrumSeries(empty, empty, None)
+
+    if mask_nonfinite:
+        vals[~finite] = np.nan
+    wls.setflags(write=False)
+    vals.setflags(write=False)
+
+    finite_wls = wls[finite]
+    finite_vals = vals[finite]
+    pos = finite_vals[finite_vals > 0]
+    bounds = SpectrumBounds(
+        x_min=float(finite_wls[0]),
+        x_max=float(finite_wls[-1]),
+        y_min=float(finite_vals.min()),
+        y_min_pos=float(pos.min()) if pos.size else None,
+        y_max=float(finite_vals.max()),
+    )
+    return SpectrumSeries(wls, vals, bounds)
+
+
 def _build_series(wavelengths, values) -> SpectrumSeries:
     """Build a read-only, sorted SpectrumSeries from raw or dict-backed iterables."""
     if wavelengths is None or values is None or len(wavelengths) == 0 or len(values) == 0:
@@ -113,26 +141,7 @@ def _build_series(wavelengths, values) -> SpectrumSeries:
     else:
         wls, vals = wls.copy(), vals.copy()
 
-    wls.setflags(write=False)
-    vals.setflags(write=False)
-
-    finite = np.isfinite(wls) & np.isfinite(vals)
-    if not np.any(finite):
-        empty = np.empty(0, dtype=np.float64)
-        empty.setflags(write=False)
-        return SpectrumSeries(empty, empty, None)
-
-    finite_wls = wls[finite]
-    finite_vals = vals[finite]
-    pos = finite_vals[finite_vals > 0]
-    bounds = SpectrumBounds(
-        x_min=float(finite_wls[0]),
-        x_max=float(finite_wls[-1]),
-        y_min=float(finite_vals.min()),
-        y_min_pos=float(pos.min()) if pos.size else None,
-        y_max=float(finite_vals.max()),
-    )
-    return SpectrumSeries(wls, vals, bounds)
+    return finalize_finite_series(wls, vals, mask_nonfinite=False)
 
 
 @dataclass(frozen=True)

@@ -6,7 +6,7 @@ from typing import Literal
 
 import numpy as np
 
-from .spectrometer import Spectrum, SpectrumBounds, SpectrumSeries
+from .spectrometer import Spectrum, SpectrumSeries, finalize_finite_series
 
 ReferenceMode = Literal[
     'none', 'ratio', 'absorbance', 'difference', 'match', 'peak', 'area'
@@ -161,28 +161,7 @@ def build_scaled_series(wavelengths: np.ndarray, values: np.ndarray) -> Spectrum
     if wls.size != vals.size:
         size = min(wls.size, vals.size)
         wls, vals = wls[:size], vals[:size]
-
-    finite = np.isfinite(wls) & np.isfinite(vals)
-    if not np.any(finite):
-        empty = np.empty(0, dtype=np.float64)
-        empty.setflags(write=False)
-        return SpectrumSeries(empty, empty, None)
-
-    vals[~finite] = np.nan
-    wls.setflags(write=False)
-    vals.setflags(write=False)
-
-    finite_wls = wls[finite]
-    finite_vals = vals[finite]
-    pos = finite_vals[finite_vals > 0]
-    bounds = SpectrumBounds(
-        x_min=float(finite_wls[0]),
-        x_max=float(finite_wls[-1]),
-        y_min=float(finite_vals.min()),
-        y_min_pos=float(pos.min()) if pos.size else None,
-        y_max=float(finite_vals.max()),
-    )
-    return SpectrumSeries(wls, vals, bounds)
+    return finalize_finite_series(wls, vals, mask_nonfinite=True)
 
 
 def subtract_dark_series(
