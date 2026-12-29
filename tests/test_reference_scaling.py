@@ -313,3 +313,118 @@ def test_scale_peak_and_area_reference_free_modes():
     ):
         out, ok = scale_series_against_reference(bad_area, None, mode='area')
         assert ok is True and out.empty
+
+
+def test_scale_ratio_with_nan_ref_and_align_empty_source():
+    from tobes_ui.reference_scaling import align_series  # pylint: disable=import-outside-toplevel
+
+    ref_nan = _series([400.0, 500.0, 600.0], [np.nan, 100.0, 200.0])
+    sig = _series([400.0, 500.0, 600.0], [50.0, 200.0, 100.0])
+    out, applied = scale_series_against_reference(sig, ref_nan, mode='ratio')
+    assert applied is True
+    assert np.isnan(out.values[0])
+    assert out.values[1] == pytest.approx(2.0)
+    assert out.values[2] == pytest.approx(0.5)
+
+    empty = _series([], [])
+    aligned = align_series(np.array([400.0, 500.0]), empty)
+    assert aligned.shape == (2,)
+    assert np.all(np.isnan(aligned))
+
+
+def test_nan_gap_handling_in_eval_window_and_area():
+    from tobes_ui.reference_scaling import (  # pylint: disable=import-outside-toplevel
+        eval_window_at_wavelength,
+    )
+
+    # Gap centered at 500 nm must not be bridged by point or small window eval
+    gapped = _series([400.0, 450.0, 500.0, 550.0, 600.0], [10.0, 20.0, np.nan, 30.0, 40.0])
+    assert eval_at_wavelength(gapped, 500.0) is None
+    assert eval_window_at_wavelength(gapped, 500.0, 0.0) is None
+    assert eval_window_at_wavelength(gapped, 500.0, 10.0) is None
+
+    # Window overlapping finite runs integrates only contiguous segments (not gap)
+    # Run 1 [440..450]: vals [18..20], mean=19, len=10
+    # Run 2 [550..560]: vals [30..32], mean=31, len=10 -> combined mean = 25
+    assert eval_window_at_wavelength(gapped, 500.0, 60.0) == pytest.approx(25.0)
+
+    # Isolated finite point inside window returns mean of in-window finite points
+    isolated = _series([400.0, 500.0, 600.0], [np.nan, 42.0, np.nan])
+    assert eval_window_at_wavelength(isolated, 500.0, 10.0) == pytest.approx(42.0)
+
+    # Area normalization integrates only contiguous finite segments (no gap bridging)
+    # Run 1 [400..450]: trapz([10,20],[400,450]) = 750
+    # Run 2 [550..600]: trapz([30,40],[550,600]) = 1750 -> total = 2500
+    area_s, area_ok = scale_series_against_reference(gapped, None, mode='area')
+    assert area_ok is True
+    assert np.isnan(area_s.values[2])
+    assert area_s.values[0] == pytest.approx(10.0 / 2500.0)
+    assert area_s.values[4] == pytest.approx(40.0 / 2500.0)
+
+    # No contiguous finite pair -> empty with applied=True
+    only_isolated, only_ok = scale_series_against_reference(isolated, None, mode='area')
+    assert only_ok is True and only_isolated.empty
+
+
+def test_scale_match_rejects_nonpositive_ref_and_negative_noise():
+    # Non-positive reference window falls back cleanly with applied=False
+    sig = _series([400.0, 550.0, 650.0], [50.0, 100.0, 200.0])
+    neg_ref = _series([400.0, 550.0, 650.0], [-5.0, -2.0, -1.0])
+    assert scale_series_against_reference(
+        sig, neg_ref, mode='match', match_wavelength=550.0
+    ) == (sig, False)
+
+    # Negative dark-subtracted noise at λ omits spectrum instead of flipping peak sign
+    ref = _series([400.0, 550.0, 650.0], [100.0, 100.0, 100.0])
+    noisy_neg = _series([400.0, 550.0, 650.0], [0.0, -0.5, 500.0])
+    out, applied = scale_series_against_reference(
+        noisy_neg, ref, mode='match', match_wavelength=550.0, match_delta=0.0
+    )
+    assert applied is True
+    assert out.empty
+
+
+def test_inf_sanitization_and_safe_subtract_no_warnings():
+    import warnings  # pylint: disable=import-outside-toplevel
+    from tobes_ui.reference_scaling import (  # pylint: disable=import-outside-toplevel
+        subtract_dark_series,
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        s_inf = build_scaled_series(
+            np.array([400.0, 500.0, 600.0]),
+            np.array([10.0, np.inf, -np.inf]),
+        )
+        assert s_inf.values[0] == pytest.approx(10.0)
+        assert np.isnan(s_inf.values[1]) and np.isnan(s_inf.values[2])
+        assert not np.any(np.isinf(s_inf.values))
+
+        # Raw SpectrumSeries with inf values (bypassing build_scaled_series)
+        raw_inf_a = SpectrumSeries(
+            wavelengths=np.array([400.0, 500.0, 600.0]),
+            values=np.array([10.0, np.inf, 20.0]),
+            bounds=None,
+        )
+        raw_inf_b = SpectrumSeries(
+            wavelengths=np.array([400.0, 500.0, 600.0]),
+            values=np.array([5.0, np.inf, 30.0]),
+            bounds=None,
+        )
+        diff = subtract_dark_series(raw_inf_a, raw_inf_b)
+        assert diff is raw_inf_a  # bounds=None marks empty
+
+        from tobes_ui.spectrometer import SpectrumBounds  # pylint: disable=import-outside-toplevel
+
+        b = SpectrumBounds(400.0, 600.0, 10.0, 10.0, np.inf)
+        raw_a = SpectrumSeries(raw_inf_a.wavelengths, raw_inf_a.values, b)
+        raw_b = SpectrumSeries(raw_inf_b.wavelengths, raw_inf_b.values, b)
+        sub = subtract_dark_series(raw_a, raw_b)
+        assert sub.values[0] == pytest.approx(5.0)
+        assert np.isnan(sub.values[1])
+        assert sub.values[2] == pytest.approx(-10.0)
+        d_out, d_ok = scale_series_against_reference(raw_a, raw_b, mode='difference')
+        assert d_ok is True
+        assert d_out.values[0] == pytest.approx(5.0)
+        assert np.isnan(d_out.values[1])
+        assert d_out.values[2] == pytest.approx(-10.0)
