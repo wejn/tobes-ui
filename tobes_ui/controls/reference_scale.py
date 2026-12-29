@@ -1,5 +1,6 @@
 """Panel with spectrum transform controls (reference scaling, normalization, match window)."""
 
+import math
 import tkinter as tk
 from tkinter import ttk
 
@@ -13,7 +14,11 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
 
     DEFAULT_MODE = 'none'
     DEFAULT_WAVELENGTH = 550
+    MIN_WAVELENGTH = 100
+    MAX_WAVELENGTH = 2000
     DEFAULT_DELTA = 0.0
+    MIN_DELTA = 0.0
+    MAX_DELTA = 100.0
     DEFAULT_DATA = {
         'mode': DEFAULT_MODE,
         'wavelength': DEFAULT_WAVELENGTH,
@@ -59,6 +64,26 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
         ),
     )
 
+    @classmethod
+    def _coerce_wavelength(cls, raw) -> int:
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return cls.DEFAULT_WAVELENGTH
+        if not math.isfinite(val):
+            return cls.DEFAULT_WAVELENGTH
+        return int(max(cls.MIN_WAVELENGTH, min(cls.MAX_WAVELENGTH, round(val))))
+
+    @classmethod
+    def _coerce_delta(cls, raw) -> float:
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return cls.DEFAULT_DELTA
+        if not math.isfinite(val):
+            return cls.DEFAULT_DELTA
+        return max(cls.MIN_DELTA, min(cls.MAX_DELTA, val))
+
     def __init__(self, parent, **kwargs):
         self._suppress_on_change = True
         self._mode = None
@@ -92,11 +117,11 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
 
         self._wavelength_spinbox = ClampedSpinbox(
             match_frame,
-            min_val=100,
-            max_val=2000,
+            min_val=self.MIN_WAVELENGTH,
+            max_val=self.MAX_WAVELENGTH,
             allow_float=False,
             width=4,
-            initial=self._data.get('wavelength', self.DEFAULT_WAVELENGTH),
+            initial=self._coerce_wavelength(self._data.get('wavelength', self.DEFAULT_WAVELENGTH)),
             on_change=self._change_cb,
         )
         self._wavelength_spinbox.grid(row=0, column=1, sticky='w', padx=(3, 0))
@@ -106,14 +131,14 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
 
         self._delta_spinbox = ClampedSpinbox(
             match_frame,
-            min_val=0.0,
-            max_val=100.0,
+            min_val=self.MIN_DELTA,
+            max_val=self.MAX_DELTA,
             allow_float=True,
             increment=0.5,
             min_step=0.05,
             max_step=50.0,
             width=4,
-            initial=self._data.get('delta', self.DEFAULT_DELTA),
+            initial=self._coerce_delta(self._data.get('delta', self.DEFAULT_DELTA)),
             on_change=self._change_cb,
         )
         self._delta_spinbox.grid(row=0, column=3, sticky='w')

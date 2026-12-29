@@ -1,0 +1,559 @@
+"""Comprehensive synthetic-data verification suite for Overlay Transform modes."""
+
+from dataclasses import replace
+import json
+import math
+from pathlib import Path
+import tkinter as tk
+from types import SimpleNamespace
+import warnings
+
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+import numpy as np
+import pytest
+
+from tests.test_graph_options import make_canvas, make_spectrum
+from tobes_ui.captured_spectrum import CapturedSpectrum
+from tobes_ui.controls.reference_scale import ReferenceScaleControl
+from tobes_ui.graph_options import GraphOptionsStore
+from tobes_ui.graph_overlay import GraphOverlay
+from tobes_ui.new_plot import PlotGUI
+from tobes_ui.reference_scaling import (
+    VALID_REFERENCE_MODES,
+    build_scaled_series,
+    eval_window_at_wavelength,
+)
+from tobes_ui.types import GraphType
+
+# pylint: disable=missing-function-docstring,protected-access
+
+
+def _motion(axis, xdata, ydata=0.0):
+    return SimpleNamespace(inaxes=axis, xdata=xdata, ydata=ydata)
+
+
+def _dark_baseline(wl: float) -> float:
+    return 15.0 + 0.02 * (wl - 380.0)
+
+
+def _ref_signal(wl: float) -> float:
+    return 800.0 * math.exp(-0.5 * ((wl - 560.0) / 100.0) ** 2) + 100.0
+
+
+def _sample_od(wl: float) -> float:
+    # Absorption peak (OD=1.5 @ 500 nm) plus gain/fluorescence feature (OD=-0.3 @ 650 nm).
+    return (
+        1.5 * math.exp(-0.5 * ((wl - 500.0) / 20.0) ** 2)
+        - 0.3 * math.exp(-0.5 * ((wl - 650.0) / 25.0) ** 2)
+    )
+
+
+def _sample_signal(wl: float) -> float:
+    return _ref_signal(wl) * (10.0 ** (-_sample_od(wl)))
+
+
+def _make_optical_trio():
+    wls = list(range(380, 781))
+    dark_item = CapturedSpectrum(
+        spectrum=make_spectrum({w: _dark_baseline(w) for w in wls}, name='Dark'),
+        visible=False,
+    )
+    ref_item = CapturedSpectrum(
+        spectrum=make_spectrum(
+            {w: _ref_signal(w) + _dark_baseline(w) for w in wls}, name='Ref'
+        ),
+        visible=True,
+    )
+    sig_item = CapturedSpectrum(
+        spectrum=make_spectrum(
+            {w: _sample_signal(w) + _dark_baseline(w) for w in wls}, name='Sample'
+        ),
+        visible=True,
+    )
+    return wls, dark_item, ref_item, sig_item
+
+
+def _make_raw_spec(spd: dict[int, float], name: str, raw_wls, raw_vals):
+    return replace(
+        make_spectrum(spd, name=name),
+        wavelengths_raw=list(raw_wls),
+        spd_raw=list(raw_vals),
+    )
+
+
+def _check_ref_dependent_modes(ovl, canvas, wls, ref_uid, sig_uid):
+    exp_sig = np.array([_sample_signal(w) for w in wls])
+    exp_ref = np.array([_ref_signal(w) for w in wls])
+    assert np.allclose(ovl._line_pool.get(sig_uid).artist.get_ydata(), exp_sig, rtol=1e-12)
+    assert ovl._ratio_guide.get_visible() is False
+    assert ovl._match_guide.get_visible() is False
+    assert ovl._match_band.get_visible() is False
+    assert canvas.axis.get_ylabel() == 'Counts'
+
+    ovl.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550, 'delta': 0})
+    assert np.allclose(
+        ovl._line_pool.get(sig_uid).artist.get_ydata(),
+        [10.0 ** (-_sample_od(w)) for w in wls],
+        rtol=1e-12,
+    )
+    assert np.allclose(ovl._line_pool.get(ref_uid).artist.get_ydata(), 1.0, rtol=1e-12)
+    assert ovl._ratio_guide.get_visible() is True
+    assert list(ovl._ratio_guide.get_ydata()) == pytest.approx([1.0, 1.0])
+    assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
+
+    ovl.apply_options('reference_scale', {'mode': 'absorbance', 'wavelength': 550, 'delta': 0})
+    y_od_ref = np.asarray(ovl._line_pool.get(ref_uid).artist.get_ydata())
+    assert np.allclose(
+        ovl._line_pool.get(sig_uid).artist.get_ydata(), [_sample_od(w) for w in wls], rtol=1e-12
+    )
+    assert np.allclose(y_od_ref, 0.0, atol=1e-12)
+    assert not np.any(np.signbit(y_od_ref))
+    assert list(ovl._ratio_guide.get_ydata()) == pytest.approx([0.0, 0.0])
+    assert canvas.axis.get_ylabel() == 'Absorbance (OD)'
+
+    # Difference -> dark cancels identically for both subtract_dark=True and False
+    ovl.apply_options('reference_scale', {'mode': 'difference', 'wavelength': 550, 'delta': 0})
+    exp_diff = exp_sig - exp_ref
+    assert np.allclose(ovl._line_pool.get(sig_uid).artist.get_ydata(), exp_diff, rtol=1e-12)
+    assert list(ovl._ratio_guide.get_ydata()) == pytest.approx([0.0, 0.0])
+    assert canvas.axis.get_ylabel() == 'Counts (I − ref)'
+    ovl.apply_options('display', {'raw_data': False, 'subtract_dark': False, 'show_legend': True})
+    assert np.allclose(ovl._line_pool.get(sig_uid).artist.get_ydata(), exp_diff, rtol=1e-12)
+
+    # Ratio changes when dark is not subtracted
+    ovl.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550, 'delta': 0})
+    y_rat = np.asarray(ovl._line_pool.get(sig_uid).artist.get_ydata())
+    raw_ratio_500 = (
+        (_sample_signal(500) + _dark_baseline(500))
+        / (_ref_signal(500) + _dark_baseline(500))
+    )
+    assert y_rat[500 - 380] == pytest.approx(raw_ratio_500, rel=1e-12)
+
+
+def _check_norm_and_match_modes(ovl, canvas, wls, ref_uid, sig_uid):
+    exp_sig = np.array([_sample_signal(w) for w in wls])
+    ovl.apply_options('display', {'raw_data': False, 'subtract_dark': True, 'show_legend': True})
+
+    ovl.apply_options('reference_scale', {'mode': 'peak', 'wavelength': 550, 'delta': 0})
+    y_pk = np.asarray(ovl._line_pool.get(sig_uid).artist.get_ydata())
+    assert np.allclose(y_pk, exp_sig / np.max(exp_sig), rtol=1e-12)
+    assert list(ovl._ratio_guide.get_ydata()) == pytest.approx([1.0, 1.0])
+    assert canvas.axis.get_ylabel() == 'Normalized intensity (peak = 1)'
+
+    ovl.apply_options('reference_scale', {'mode': 'area', 'wavelength': 550, 'delta': 0})
+    y_ar = np.asarray(ovl._line_pool.get(sig_uid).artist.get_ydata())
+    assert np.trapezoid(y_ar, wls) == pytest.approx(1.0, rel=1e-12)
+    assert ovl._ratio_guide.get_visible() is False
+    assert canvas.axis.get_ylabel() == 'Normalized intensity (area = 1, nm⁻¹)'
+
+    for delta in (0.0, 0.25, 15.0):
+        ovl.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550, 'delta': delta})
+        s_m = build_scaled_series(
+            np.asarray(wls, dtype=float),
+            np.asarray(ovl._line_pool.get(sig_uid).artist.get_ydata()),
+        )
+        s_r = build_scaled_series(
+            np.asarray(wls, dtype=float),
+            np.asarray(ovl._line_pool.get(ref_uid).artist.get_ydata()),
+        )
+        assert eval_window_at_wavelength(s_m, 550.0, delta) == pytest.approx(
+            eval_window_at_wavelength(s_r, 550.0, delta), rel=1e-12
+        )
+        assert ovl._match_guide.get_visible() is True
+        assert ovl._match_band.get_visible() is (delta > 0.0)
+
+
+def test_exact_math_guides_labels_all_modes_with_and_without_dark():
+    wls, dark_i, ref_i, sig_i = _make_optical_trio()
+    canvas = make_canvas()
+    ovl = GraphOverlay(
+        canvas, sig_i.spectrum, [ref_i], current_item=sig_i, reference=ref_i, dark=dark_i
+    )
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            _check_ref_dependent_modes(ovl, canvas, wls, ref_i.uid, sig_i.uid)
+            _check_norm_and_match_modes(ovl, canvas, wls, ref_i.uid, sig_i.uid)
+    finally:
+        ovl.destroy()
+
+
+def _make_shifted_raw_trio():
+    def dark_fn(wl: float) -> float:
+        return 20.0 + 0.05 * (wl - 360.0)
+
+    def ref_fn(wl: float) -> float:
+        return 500.0 + 0.5 * (wl - 380.0)
+
+    w_dark = np.linspace(360.0, 840.0, 97)
+    w_ref = np.linspace(380.3, 799.7, 141)
+    w_sig = np.linspace(370.1, 819.9, 181)
+    specs = (
+        ('Dark', range(360, 841), w_dark, dark_fn, False),
+        ('Ref', range(380, 801), w_ref, lambda w: ref_fn(w) + dark_fn(w), True),
+        ('Sig', range(370, 821), w_sig, lambda w: 0.25 * ref_fn(w) + dark_fn(w), True),
+    )
+    items = [
+        CapturedSpectrum(
+            spectrum=_make_raw_spec(
+                {w: fn(w) for w in r}, name, rw, [fn(w) for w in rw]
+            ),
+            visible=vis,
+        )
+        for name, r, rw, fn, vis in specs
+    ]
+    return items, ref_fn, w_ref
+
+
+def test_shifted_nonuniform_raw_grids_all_modes():
+    (dark_i, ref_i, sig_i), ref_fn, w_ref = _make_shifted_raw_trio()
+    canvas = make_canvas()
+    ovl = GraphOverlay(
+        canvas, sig_i.spectrum, [ref_i], current_item=sig_i, reference=ref_i, dark=dark_i
+    )
+    try:
+        ovl.apply_options(
+            'display', {'raw_data': True, 'subtract_dark': True, 'show_legend': True}
+        )
+        line = ovl._line_pool.get(sig_i.uid).artist
+        xs = np.asarray(line.get_xdata())
+        assert np.allclose(line.get_ydata(), [0.25 * ref_fn(w) for w in xs], rtol=1e-11)
+
+        inside = (xs >= w_ref[0]) & (xs <= w_ref[-1])
+        expected_by_mode = {
+            'ratio': np.full(int(np.sum(inside)), 0.25),
+            'absorbance': np.full(int(np.sum(inside)), math.log10(4.0)),
+            'difference': np.array([-0.75 * ref_fn(w) for w in xs[inside]]),
+        }
+        for mode, exp_in in expected_by_mode.items():
+            ovl.apply_options('reference_scale', {'mode': mode, 'wavelength': 550, 'delta': 0.0})
+            ys = np.asarray(line.get_ydata())
+            assert np.allclose(ys[inside], exp_in, rtol=1e-11)
+            assert np.all(np.isnan(ys[~inside]))
+
+        ovl.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550, 'delta': 12.5})
+        assert np.allclose(line.get_ydata(), [ref_fn(w) for w in xs], rtol=1e-11)
+        ovl.apply_options('reference_scale', {'mode': 'peak', 'wavelength': 550, 'delta': 0.0})
+        assert float(np.max(line.get_ydata())) == pytest.approx(1.0)
+        ovl.apply_options('reference_scale', {'mode': 'area', 'wavelength': 550, 'delta': 0.0})
+        assert float(np.trapezoid(line.get_ydata(), line.get_xdata())) == pytest.approx(
+            1.0, rel=1e-11
+        )
+    finally:
+        ovl.destroy()
+
+
+def _select_role_combo(ref_cfg, dark_cfg, trio, sig2):
+    dark_i, ref_i, sig_i = trio
+    cur = dark_i if dark_cfg == 'current' else (ref_i if ref_cfg == 'current' else sig_i)
+    ref = None if ref_cfg == 'none' else ref_i
+    dark = None if dark_cfg == 'none' else dark_i
+    extras = [sig2]
+    if ref_cfg == 'vis' and cur is not ref_i:
+        extras.append(ref_i)
+    if dark_cfg == 'vis' and cur is not dark_i:
+        extras.append(dark_i)
+    if cur is not sig_i:
+        extras.append(sig_i)
+    return cur, extras, ref, dark
+
+
+def test_role_axis_scale_overlay_matrix_and_blackbody_xlim_sync():
+    trio = _make_optical_trio()[1:]
+    sig2 = CapturedSpectrum(
+        spectrum=make_spectrum({w: 20.0 + (w % 13) for w in range(420, 721, 5)}, name='Neg'),
+        visible=True,
+    )
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    ovl = GraphOverlay(canvas)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            for ref_cfg in ('vis', 'hidden', 'current', 'none'):
+                for dark_cfg in ('hidden', 'vis', 'current', 'none'):
+                    cur, extras, ref, dark = _select_role_combo(ref_cfg, dark_cfg, trio, sig2)
+                    ovl.update(cur.spectrum, extras, current_item=cur, reference=ref, dark=dark)
+                    for y_scale in ('linear', 'log'):
+                        ovl.apply_options(
+                            'y_axis',
+                            {'mode': 'auto', 'min': -10.0, 'max': 10.0, 'scale': y_scale},
+                        )
+                        for mode in VALID_REFERENCE_MODES:
+                            ovl.apply_options(
+                                'reference_scale', {'mode': mode, 'wavelength': 550, 'delta': 5.0}
+                            )
+                            ovl.on_motion(_motion(canvas.axis, 500.0))
+                            ovl.on_leave()
+            agg.draw()
+            _verify_blackbody_xlim_sync(ovl, canvas)
+            agg.draw()
+    finally:
+        ovl.destroy()
+
+
+def _verify_blackbody_xlim_sync(ovl, canvas):
+    wide = CapturedSpectrum(
+        spectrum=make_spectrum({w: 100.0 for w in range(300, 901, 10)}, name='Wide'),
+        visible=True,
+    )
+    narrow_ref = CapturedSpectrum(
+        spectrum=make_spectrum({w: 50.0 for w in range(400, 701, 10)}, name='NarrowRef'),
+        visible=True,
+    )
+    ovl.update(wide.spectrum, [narrow_ref], current_item=wide, reference=narrow_ref)
+    ovl.apply_options(
+        'overlays', {'blackbody': True, 'blackbody_temp': 5500, 'spectrum_bands': True}
+    )
+    for x_opt in (
+        {'mode': 'auto', 'min': 0, 'max': 1000, 'include_ref': False},
+        {'mode': 'auto', 'min': 0, 'max': 1000, 'include_ref': True},
+        {'mode': 'global', 'min': 0, 'max': 1000, 'include_ref': False},
+        {'mode': 'vis', 'min': 0, 'max': 1000, 'include_ref': False},
+        {'mode': 'fixed', 'min': 350, 'max': 850, 'include_ref': False},
+    ):
+        ovl.apply_options('x_axis', x_opt)
+        ovl.apply_options(
+            'reference_scale', {'mode': 'ratio', 'wavelength': 550, 'delta': 0.0}
+        )
+        ax_xlim = canvas.axis.get_xlim()
+        assert ovl.xlim == pytest.approx(ax_xlim)
+        bb_x = ovl._overlay_layer.get(('curve', 'blackbody')).artist.get_xdata()
+        assert bb_x[0] <= ax_xlim[0] + 1.0
+        assert bb_x[-1] >= ax_xlim[1] - 1.0
+
+
+def test_cursor_readout_matrix_inactive_absorbance_difference_and_omitted_current():
+    _wls, dark_i, ref_i, sig_i = _make_optical_trio()
+    canvas = make_canvas()
+    ovl = GraphOverlay(
+        canvas, sig_i.spectrum, [ref_i], current_item=sig_i, reference=ref_i, dark=dark_i
+    )
+    try:
+        # 1. Difference cursor reflects subtract_dark toggle
+        ovl.apply_options('reference_scale', {'mode': 'difference', 'wavelength': 550, 'delta': 0})
+        assert ovl.on_motion(_motion(canvas.axis, 500.0)) is True
+        pct_sd = (_sample_signal(500) / _ref_signal(500) - 1.0) * 100.0
+        assert f'{pct_sd:+.1f}%' in ovl._cursor._annot.get_text()
+
+        ovl.apply_options(
+            'display', {'raw_data': False, 'subtract_dark': False, 'show_legend': True}
+        )
+        pct_nosd = (
+            (_sample_signal(500) + _dark_baseline(500))
+            / (_ref_signal(500) + _dark_baseline(500))
+            - 1.0
+        ) * 100.0
+        assert f'{pct_nosd:+.1f}%' in ovl._cursor._annot.get_text()
+
+        # 2. Inactive absorbance (non-positive ref) must NOT show %T
+        neg_ref = CapturedSpectrum(
+            spectrum=make_spectrum({400: 0.0, 500: -10.0, 600: 0.0}, name='NegRef'),
+            visible=True,
+        )
+        pos_sig = CapturedSpectrum(
+            spectrum=make_spectrum({400: 500.0, 500: 500.0, 600: 500.0}, name='PosSig'),
+            visible=True,
+        )
+        ovl.apply_options(
+            'display', {'raw_data': False, 'subtract_dark': True, 'show_legend': True}
+        )
+        ovl.update(pos_sig.spectrum, [neg_ref], current_item=pos_sig, reference=neg_ref)
+        ovl.apply_options('reference_scale', {'mode': 'absorbance', 'wavelength': 550, 'delta': 0})
+        ovl.on_motion(_motion(canvas.axis, 500.0))
+        assert '%T' not in ovl._cursor._annot.get_text()
+
+        # 3. Single visible curve when current is omitted by peak/area shows its value & dot
+        neg_cur = CapturedSpectrum(
+            spectrum=make_spectrum({400: -5.0, 500: -2.0, 600: -1.0}, name='NegCur'),
+            visible=True,
+        )
+        pos_oth = CapturedSpectrum(
+            spectrum=make_spectrum({400: 50.0, 500: 100.0, 600: 50.0}, name='PosOth'),
+            visible=True,
+        )
+        ovl.update(neg_cur.spectrum, [pos_oth], current_item=neg_cur, reference=None)
+        ovl.apply_options('reference_scale', {'mode': 'peak', 'wavelength': 550, 'delta': 0})
+        ovl.on_motion(_motion(canvas.axis, 500.0))
+        assert 'Value: 1.0000' in ovl._cursor._annot.get_text()
+        assert ovl._cursor._dot is not None and ovl._cursor._dot.get_visible() is True
+
+        # 4. NaN gap inside active ratio yields n/a without raising
+        gapped_ref = CapturedSpectrum(
+            spectrum=make_spectrum({400: 100.0, 500: 0.0, 600: 100.0}, name='GapRef'),
+            visible=True,
+        )
+        ovl.update(pos_sig.spectrum, [gapped_ref], current_item=pos_sig, reference=gapped_ref)
+        ovl.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550, 'delta': 0})
+        ovl.on_motion(_motion(canvas.axis, 500.0))
+        assert 'n/a' in ovl._cursor._annot.get_text()
+    finally:
+        ovl.destroy()
+
+
+def _make_adversarial_items() -> dict[str, CapturedSpectrum]:
+    raw_map = {
+        'empty': make_spectrum({}, name='Empty'),
+        'single': make_spectrum({550: 100.0}, name='Single'),
+        'zero': make_spectrum({400: 0.0, 550: 0.0, 700: 0.0}, name='Zero'),
+        'neg': make_spectrum({400: -10.0, 550: -20.0, 700: -5.0}, name='Neg'),
+        'cross': make_spectrum({400: -50.0, 550: 0.0, 700: 50.0}, name='Cross'),
+        'has_nan': make_spectrum({400: 100.0, 550: float('nan'), 700: 200.0}, name='NaN'),
+        'has_inf': make_spectrum({400: 100.0, 550: float('inf'), 700: 200.0}, name='Inf'),
+        'uv': make_spectrum({200: 50.0, 250: 100.0, 300: 50.0}, name='UV'),
+        'ir': make_spectrum({900: 50.0, 950: 100.0, 1000: 50.0}, name='IR'),
+        'dup_raw': _make_raw_spec(
+            {400: 10.0, 500: 20.0}, 'Dup', [500.0, 500.0], [10.0, 20.0]
+        ),
+        'osc_zero': make_spectrum({400: 100.0, 500: 0.0, 600: -100.0}, name='Osc'),
+    }
+    return {k: CapturedSpectrum(spectrum=v, visible=True) for k, v in raw_map.items()}
+
+
+def test_adversarial_spectra_and_corrupt_options():
+    adv_items = _make_adversarial_items()
+    clean_ref = CapturedSpectrum(
+        spectrum=make_spectrum({400: 100.0, 550: 200.0, 700: 100.0}, name='CleanRef'),
+        visible=True,
+    )
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    ovl = GraphOverlay(canvas)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            for cur in adv_items.values():
+                for ref in (None, clean_ref, adv_items['has_inf']):
+                    extras = [ref] if ref is not None else []
+                    for y_scale in ('linear', 'log'):
+                        ovl.apply_options(
+                            'y_axis',
+                            {'mode': 'auto', 'min': 0.0, 'max': 100.0, 'scale': y_scale},
+                        )
+                        for mode in VALID_REFERENCE_MODES:
+                            ovl.apply_options(
+                                'reference_scale',
+                                {'mode': mode, 'wavelength': 550, 'delta': 5.0},
+                            )
+                            ovl.update(cur.spectrum, extras, current_item=cur, reference=ref)
+                            ovl.on_motion(_motion(canvas.axis, 550.0))
+                            ovl.on_leave()
+                agg.draw()
+
+            for bad_opt in (
+                {'mode': 'match', 'wavelength': None, 'delta': 0.0},
+                {'mode': 'match', 'wavelength': 'abc', 'delta': 0.0},
+                {'mode': 'match', 'wavelength': float('nan'), 'delta': float('inf')},
+                {'mode': 'match', 'wavelength': 550, 'delta': -5.0},
+                {'mode': 'bogus', 'wavelength': 550, 'delta': 0.0},
+            ):
+                ovl.apply_options('reference_scale', bad_opt)
+                assert math.isfinite(ovl._match_wavelength)
+                assert math.isfinite(ovl._match_delta) and ovl._match_delta >= 0.0
+    finally:
+        ovl.destroy()
+
+
+def _make_tk_root() -> tk.Tk:
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(str(exc))
+    root.withdraw()
+    return root
+
+
+def test_reference_scale_control_coerces_and_clamps_corrupt_data():
+    root = _make_tk_root()
+    try:
+        for bad_data, expected in (
+            ({'mode': 'match', 'wavelength': None, 'delta': None}, (550, 0.0)),
+            ({'mode': 'match', 'wavelength': 'abc', 'delta': 'def'}, (550, 0.0)),
+            ({'mode': 'match', 'wavelength': float('nan'), 'delta': float('inf')}, (550, 0.0)),
+            ({'mode': 'match', 'wavelength': 50, 'delta': -10.0}, (100, 0.0)),
+            ({'mode': 'match', 'wavelength': 99999, 'delta': 999.0}, (2000, 100.0)),
+        ):
+            ctrl = ReferenceScaleControl(root, data=bad_data)
+            try:
+                state = ctrl.controls_state
+                assert state['wavelength'] == expected[0]
+                assert state['delta'] == pytest.approx(expected[1])
+            finally:
+                ctrl.destroy()
+    finally:
+        root.destroy()
+
+
+def test_live_tk_plot_gui_transform_lifecycle(tmp_path: Path):
+    _wls, dark_i, ref_i, sig_i = _make_optical_trio()
+    opts_path = tmp_path / 'graph_options.json'
+    opts_path.write_text(
+        json.dumps(
+            {
+                'shared': {'reference_scale': {'mode': 'match', 'wavelength': 525}},
+                'per_graph': {},
+            }
+        ),
+        encoding='utf-8',
+    )
+    store = GraphOptionsStore(path=opts_path)
+    store.load()
+
+    root = _make_tk_root()
+    gui = None
+    try:
+        gui = PlotGUI(
+            root,
+            spectrometer=None,
+            initial_data={'dark': dark_i.spectrum, 'ref': ref_i.spectrum, 'sig': sig_i.spectrum},
+            graph_type=GraphType.OVERLAY,
+            graph_options_store=store,
+        )
+        root.update_idletasks()
+        gui.action_show_graph_options_panel(True)
+        root.update_idletasks()
+
+        ref_ctrl = gui._graph_options._controls['reference_scale']
+        assert ref_ctrl.controls_state == {'mode': 'match', 'wavelength': 525, 'delta': 0.0}
+
+        entries = list(gui._state.history.entries())
+        gui.action_dark_change(entries[0].uid, 'set')
+        gui.action_reference_change(entries[1].uid, 'set')
+        gui.action_select(entries[2].uid)
+        root.update_idletasks()
+
+        disp_ctrl = gui._graph_options._controls['display']
+        assert str(disp_ctrl._subtract_dark_cbox.cget('state')) == 'normal'
+
+        for mode in VALID_REFERENCE_MODES:
+            ref_ctrl._mode.set(mode)
+            root.update_idletasks()
+            assert gui._graph._ref_mode == mode
+
+        ref_ctrl._mode.set('match')
+        ref_ctrl._wavelength_spinbox.set(500)
+        ref_ctrl._delta_spinbox.set(0.0)
+        ref_ctrl._delta_spinbox._perform_step(1)
+        root.update_idletasks()
+        assert ref_ctrl.controls_state == {'mode': 'match', 'wavelength': 500, 'delta': 0.5}
+        ref_ctrl._delta_spinbox.set(5.5)
+        root.update_idletasks()
+
+        gui.action_set_graph_type(GraphType.LINE)
+        root.update_idletasks()
+        gui.action_set_graph_type(GraphType.OVERLAY)
+        root.update_idletasks()
+        assert gui._graph_options._controls['reference_scale'].controls_state == {
+            'mode': 'match', 'wavelength': 500, 'delta': 5.5
+        }
+
+        gui.action_dark_change(entries[0].uid, 'unset')
+        root.update_idletasks()
+        assert str(gui._graph_options._controls['display']._subtract_dark_cbox.cget('state')) == (
+            'disabled'
+        )
+    finally:
+        if gui is not None:
+            gui.close()
+        else:
+            root.destroy()

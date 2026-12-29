@@ -197,8 +197,17 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         return mode if mode in VALID_REFERENCE_MODES else 'none'
 
     @property
+    def _effective_ref_mode(self) -> str:
+        return self._ref_mode if self._scaling_active else 'none'
+
+    @property
     def _match_wavelength(self) -> float:
-        return float(self._options.get('reference_scale', {}).get('wavelength', 550))
+        raw = self._options.get('reference_scale', {}).get('wavelength', 550)
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return 550.0
+        return val if math.isfinite(val) else 550.0
 
     @property
     def _match_delta(self) -> float:
@@ -549,10 +558,14 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._axis.set_ylabel(self._resolve_ylabel(visible_items, scale_ref_spec, scaling_active))
         self._axis.set_title(self._resolve_title(visible_items))
 
-        self._compute_axis_limits()
         if update_x_limit:
+            self._compute_axis_limits()
             self._apply_limits()
         else:
+            eff_spec, eff_items = self._last_data
+            self._ylim = self._resolve_limit(
+                self._options.get('y_axis', {}), 'y', eff_spec, eff_items
+            )
             self._apply_y_limit()
         self._sync_legend()
 
@@ -753,7 +766,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                     src[1],
                     is_base=entry.key == base_key,
                     has_ref=has_ref,
-                    ref_mode=self._ref_mode if self._scaling_active else 'none',
+                    ref_mode=self._effective_ref_mode,
                 ),
             )
             for entry in prioritized[:max_items]
@@ -796,7 +809,6 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             entry.key: self._eval_series_finite(self._plotted_series.get(entry.key), snap_wl)
             for entry in prioritized
         }
-        cur_val = values_by_key.get(current_entry.key) if current_entry is not None else None
         has_ref = self._reference is not None
         if has_ref:
             base_key = item_key(self._reference)
@@ -806,13 +818,16 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             base_val = values_by_key.get(base_key)
 
         if len(prioritized) == 1 and not has_ref:
-            val_str = format_cursor_value(cur_val) if cur_val is not None else 'n/a'
-            text = f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}\nValue: {val_str}'
+            dot_y = values_by_key.get(prioritized[0].key)
+            text = (
+                f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}\n'
+                f"Value: {format_cursor_value(dot_y) if dot_y is not None else 'n/a'}"
+            )
             monospace = False
         else:
             diff_source = (
                 self._difference_diff_source(prioritized, snap_wl, base_key, has_ref)
-                if self._ref_mode == 'difference' and self._scaling_active
+                if self._effective_ref_mode == 'difference'
                 else None
             )
             text = self._format_diff_table(
@@ -825,8 +840,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 diff_source=diff_source,
             )
             monospace = True
+            dot_y = values_by_key.get(current_entry.key) if current_entry is not None else None
 
-        return CursorReadout(x=snap_wl, y=cur_val, text=text, show_vline=True, monospace=monospace)
+        return CursorReadout(x=snap_wl, y=dot_y, text=text, show_vline=True, monospace=monospace)
 
     def _sync_legend(self):
         prioritized, _ = self._prioritized_entries()
