@@ -7,8 +7,20 @@ import numpy as np
 
 from .spectrometer import Spectrum, SpectrumBounds, SpectrumSeries
 
-ReferenceMode = Literal['none', 'ratio', 'match']
-VALID_REFERENCE_MODES: tuple[str, ...] = ('none', 'ratio', 'match')
+ReferenceMode = Literal[
+    'none', 'ratio', 'absorbance', 'difference', 'match', 'peak', 'area'
+]
+VALID_REFERENCE_MODES: tuple[str, ...] = (
+    'none', 'ratio', 'absorbance', 'difference', 'match', 'peak', 'area'
+)
+REFERENCE_FREE_MODES: frozenset[str] = frozenset({'none', 'peak', 'area'})
+
+
+def _trapezoid(ys: np.ndarray, xs: np.ndarray) -> float:
+    """Integrate ys over xs using the trapezoidal rule (NumPy 1.x/2.x compatible)."""
+    if hasattr(np, 'trapezoid'):
+        return float(np.trapezoid(ys, xs))
+    return float(np.trapz(ys, xs))  # type: ignore[attr-defined]  # pylint: disable=no-member
 
 
 def align_series(target_wls: np.ndarray, source: SpectrumSeries) -> np.ndarray:
@@ -34,6 +46,38 @@ def eval_at_wavelength(series: SpectrumSeries, wavelength: float) -> float | Non
     if wavelength < series.bounds.x_min or wavelength > series.bounds.x_max:
         return None
     return float(np.interp(wavelength, series.wavelengths, series.values))
+
+
+def eval_window_at_wavelength(
+    series: SpectrumSeries, wavelength: float, delta: float = 0.0
+) -> float | None:
+    """Evaluate the mean value of series over [wavelength - delta, wavelength + delta]."""
+    if series.empty or not np.isfinite(wavelength) or not np.isfinite(delta):
+        return None
+    eff_delta = max(0.0, float(delta))
+    if eff_delta == 0.0:
+        return eval_at_wavelength(series, float(wavelength))
+
+    finite = np.isfinite(series.wavelengths) & np.isfinite(series.values)
+    if not np.any(finite):
+        return None
+    wls = series.wavelengths[finite]
+    vals = series.values[finite]
+    lo = max(float(wavelength) - eff_delta, float(wls[0]))
+    hi = min(float(wavelength) + eff_delta, float(wls[-1]))
+    if hi < lo:
+        return None
+    if hi == lo:
+        return float(np.interp(lo, wls, vals))
+
+    interior = (wls > lo) & (wls < hi)
+    xs = np.concatenate(([lo], wls[interior], [hi]))
+    ys = np.concatenate((
+        [float(np.interp(lo, wls, vals))],
+        vals[interior],
+        [float(np.interp(hi, wls, vals))],
+    ))
+    return _trapezoid(ys, xs) / (hi - lo)
 
 
 def build_scaled_series(wavelengths: np.ndarray, values: np.ndarray) -> SpectrumSeries:
@@ -146,20 +190,82 @@ def _scale_ratio(
     return (build_scaled_series(series.wavelengths, scaled), True)
 
 
+def _scale_absorbance(
+    series: SpectrumSeries,
+    ref_series: SpectrumSeries,
+) -> tuple[SpectrumSeries, bool]:
+    """Compute absorbance OD = -log10(I / R) with positive/noise floor masking."""
+    finite_ref = ref_series.values[np.isfinite(ref_series.values)]
+    max_pos_ref = float(np.max(finite_ref)) if finite_ref.size else 0.0
+    if not np.isfinite(max_pos_ref) or max_pos_ref <= 0.0:
+        return (series, False)
+
+    ref_aligned = align_series(series.wavelengths, ref_series)
+    ref_eps = max(1e-12, 1e-6 * max_pos_ref)
+    valid = (
+        np.isfinite(ref_aligned)
+        & (ref_aligned > ref_eps)
+        & np.isfinite(series.values)
+        & (series.values > 0.0)
+    )
+    scaled = np.full(series.values.shape, np.nan, dtype=np.float64)
+    if np.any(valid):
+        valid_idx = np.flatnonzero(valid)
+        trans = series.values[valid_idx] / ref_aligned[valid_idx]
+        good = trans > 1e-6
+        if np.any(good):
+            od = -np.log10(trans[good])
+            od = np.where(od == 0.0, 0.0, od)
+            scaled[valid_idx[good]] = od
+    return (build_scaled_series(series.wavelengths, scaled), True)
+
+
+def _scale_difference(
+    series: SpectrumSeries,
+    ref_series: SpectrumSeries,
+) -> tuple[SpectrumSeries, bool]:
+    """Subtract aligned ref_series from series (I - ref)."""
+    diff = series.values - align_series(series.wavelengths, ref_series)
+    return (build_scaled_series(series.wavelengths, diff), True)
+
+
+def _scale_peak(series: SpectrumSeries) -> tuple[SpectrumSeries, bool]:
+    """Normalize series so its maximum finite value equals 1.0 (reference-free)."""
+    finite_vals = series.values[np.isfinite(series.values)]
+    peak = float(np.max(finite_vals)) if finite_vals.size else 0.0
+    if not np.isfinite(peak) or peak <= 1e-12:
+        return (build_scaled_series(np.empty(0), np.empty(0)), True)
+    return (build_scaled_series(series.wavelengths, series.values / peak), True)
+
+
+def _scale_area(series: SpectrumSeries) -> tuple[SpectrumSeries, bool]:
+    """Normalize series so its trapezoidal area over wavelength equals 1.0 (reference-free)."""
+    finite = np.isfinite(series.wavelengths) & np.isfinite(series.values)
+    wls = series.wavelengths[finite]
+    vals = series.values[finite]
+    if wls.size < 2 or float(wls[-1]) <= float(wls[0]):
+        return (build_scaled_series(np.empty(0), np.empty(0)), True)
+    area = _trapezoid(vals, wls)
+    if not np.isfinite(area) or area <= 1e-12:
+        return (build_scaled_series(np.empty(0), np.empty(0)), True)
+    return (build_scaled_series(series.wavelengths, series.values / area), True)
+
+
 def _scale_match(
     series: SpectrumSeries,
     ref_series: SpectrumSeries,
     match_wavelength: float | None,
+    match_delta: float = 0.0,
 ) -> tuple[SpectrumSeries, bool]:
-    """Scale series to match ref_series intensity at match_wavelength."""
+    """Scale series to match ref_series mean intensity over match_wavelength ± match_delta."""
     if match_wavelength is None:
         return (series, False)
 
-    ref_val = eval_at_wavelength(ref_series, float(match_wavelength))
+    ref_val = eval_window_at_wavelength(ref_series, float(match_wavelength), match_delta)
     if ref_val is None or not np.isfinite(ref_val) or abs(ref_val) <= 1e-12:
         return (series, False)
 
-    spec_val = eval_at_wavelength(series, float(match_wavelength))
+    spec_val = eval_window_at_wavelength(series, float(match_wavelength), match_delta)
     eps = max(1e-12, 1e-9 * abs(ref_val))
     if spec_val is None or not np.isfinite(spec_val) or abs(spec_val) <= eps:
         return (build_scaled_series(np.empty(0), np.empty(0)), True)
@@ -174,18 +280,28 @@ def scale_series_against_reference(
     *,
     mode: str,
     match_wavelength: float | None = None,
+    match_delta: float = 0.0,
 ) -> tuple[SpectrumSeries, bool]:
-    """Scale series against ref_series according to mode ('none', 'ratio', or 'match').
+    """Transform series according to mode (reference-free or relative to ref_series).
 
     Returns ``(resulting_series, scaling_applied)``.
     """
     if mode not in VALID_REFERENCE_MODES:
         raise ValueError(f"Invalid reference mode: {mode!r}")
 
-    if mode == 'none' or ref_series is None or ref_series.empty or series.empty:
+    if mode == 'none' or series.empty:
+        return (series, False)
+    if mode == 'peak':
+        return _scale_peak(series)
+    if mode == 'area':
+        return _scale_area(series)
+    if ref_series is None or ref_series.empty:
         return (series, False)
 
-    if mode == 'ratio':
-        return _scale_ratio(series, ref_series)
-
-    return _scale_match(series, ref_series, match_wavelength)
+    ref_handlers = {
+        'ratio': _scale_ratio,
+        'absorbance': _scale_absorbance,
+        'difference': _scale_difference,
+        'match': lambda s, r: _scale_match(s, r, match_wavelength, match_delta=match_delta),
+    }
+    return ref_handlers[mode](series, ref_series)

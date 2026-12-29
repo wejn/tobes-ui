@@ -204,3 +204,112 @@ def test_subtract_dark_series_and_spectrum_edges():
     assert spec_partial.wavelength_range == range(400, 501)
     assert spec_partial.wavelengths_raw == pytest.approx([400.0, 500.0])
     assert spec_partial.spd_raw == pytest.approx([40.0, 80.0])
+
+
+def test_eval_window_at_wavelength_and_windowed_match():
+    from tobes_ui.reference_scaling import (  # pylint: disable=import-outside-toplevel
+        eval_window_at_wavelength,
+    )
+
+    empty = _series([], [])
+    assert eval_window_at_wavelength(empty, 550.0, 5.0) is None
+
+    # delta <= 0 delegates to exact point interpolation
+    lin = _series([500.0, 550.0, 600.0], [100.0, 200.0, 300.0])
+    assert eval_window_at_wavelength(lin, 550.0, 0.0) == pytest.approx(200.0)
+    assert eval_window_at_wavelength(lin, 550.0, -2.0) == pytest.approx(200.0)
+    assert eval_window_at_wavelength(lin, float('nan'), 5.0) is None
+    assert eval_window_at_wavelength(lin, 550.0, float('nan')) is None
+    assert eval_window_at_wavelength(lin, 400.0, 10.0) is None
+
+    # Linear function mean over symmetric window equals midpoint value
+    assert eval_window_at_wavelength(lin, 550.0, 25.0) == pytest.approx(200.0)
+
+    # Constant function invariance on non-uniform raw grid
+    const_raw = _series([400.0, 401.3, 407.9, 415.0], [42.0, 42.0, 42.0, 42.0])
+    assert eval_window_at_wavelength(const_raw, 405.0, 3.0) == pytest.approx(42.0)
+
+    # Partial overlap clips to series bounds cleanly
+    assert eval_window_at_wavelength(lin, 500.0, 25.0) == pytest.approx(125.0)
+
+    # Single-point touch at boundary
+    assert eval_window_at_wavelength(lin, 490.0, 10.0) == pytest.approx(100.0)
+
+    # Windowed match damps single-pixel noise spike at lambda0
+    ref = _series([545.0, 550.0, 555.0], [100.0, 100.0, 100.0])
+    noisy = _series([545.0, 550.0, 555.0], [100.0, 500.0, 100.0])
+    # Point match scales by 100/500 = 0.2; window mean = 300 -> scales by 100/300 = 1/3
+    m_pt, ok_pt = scale_series_against_reference(
+        noisy, ref, mode='match', match_wavelength=550.0, match_delta=0.0
+    )
+    m_win, ok_win = scale_series_against_reference(
+        noisy, ref, mode='match', match_wavelength=550.0, match_delta=5.0
+    )
+    assert ok_pt is True and m_pt.values[0] == pytest.approx(20.0)
+    assert ok_win is True and m_win.values[0] == pytest.approx(100.0 / 3.0)
+
+
+def test_scale_absorbance_and_difference_modes():
+    ref = _series([400.0, 500.0, 600.0, 700.0, 800.0], [100.0, 100.0, 100.0, 0.0, 100.0])
+    sig = _series([400.0, 500.0, 600.0, 700.0, 800.0], [100.0, 10.0, 1.0, 50.0, -5.0])
+
+    # Absorbance: I==R -> 0.0 (not -0.0), 10%T -> 1.0, 1%T -> 2.0, zero/neg masked
+    od, applied = scale_series_against_reference(sig, ref, mode='absorbance')
+    assert applied is True
+    assert od.values[0] == 0.0 and not np.signbit(od.values[0])
+    assert od.values[1] == pytest.approx(1.0)
+    assert od.values[2] == pytest.approx(2.0)
+    assert np.isnan(od.values[3]) and np.isnan(od.values[4])
+
+    # Extremely low transmission (<= 1e-6) masked to NaN to avoid OD noise blow-ups
+    tiny = _series([400.0, 500.0], [200.0, 1e-7])
+    tiny_ref = _series([400.0, 500.0], [100.0, 100.0])
+    od_tiny, ok_tiny = scale_series_against_reference(tiny, tiny_ref, mode='absorbance')
+    assert ok_tiny is True
+    assert od_tiny.values[0] == pytest.approx(-np.log10(2.0))
+    assert np.isnan(od_tiny.values[1])
+
+    # Non-positive reference falls back cleanly with applied=False
+    neg_ref = _series([400.0, 500.0], [0.0, -10.0])
+    assert scale_series_against_reference(tiny, neg_ref, mode='absorbance') == (tiny, False)
+
+    # Difference: I - ref (exact and mismatched grid)
+    diff, diff_ok = scale_series_against_reference(sig, ref, mode='difference')
+    assert diff_ok is True
+    assert diff.values == pytest.approx([0.0, -90.0, -99.0, 50.0, -105.0])
+
+    narrow_ref = _series([450.0, 550.0], [100.0, 100.0])
+    diff_m, diff_m_ok = scale_series_against_reference(sig, narrow_ref, mode='difference')
+    assert diff_m_ok is True
+    assert np.isnan(diff_m.values[0]) and diff_m.values[1] == pytest.approx(-90.0)
+
+
+def test_scale_peak_and_area_reference_free_modes():
+    # Peak normalization works with ref_series=None and preserves 0
+    s = _series([400.0, 500.0, 600.0], [0.0, 50.0, 200.0])
+    pk, pk_ok = scale_series_against_reference(s, None, mode='peak')
+    assert pk_ok is True
+    assert pk.values == pytest.approx([0.0, 0.25, 1.0])
+
+    # All-zero or all-negative -> empty with applied=True
+    for bad in (
+        _series([400.0, 500.0], [0.0, 0.0]),
+        _series([400.0, 500.0], [-10.0, -5.0]),
+    ):
+        out, ok = scale_series_against_reference(bad, None, mode='peak')
+        assert ok is True and out.empty
+
+    # Area normalization integrates to 1.0 on both uniform and non-uniform grids
+    nonuni = _series([400.0, 410.0, 450.0, 500.0], [0.0, 20.0, 40.0, 0.0])
+    ar, ar_ok = scale_series_against_reference(nonuni, None, mode='area')
+    assert ar_ok is True
+    assert float(np.trapezoid(ar.values, ar.wavelengths)) == pytest.approx(1.0)
+
+    # Single-point or zero/negative area -> empty with applied=True
+    for bad_area in (
+        _series([500.0], [10.0]),
+        _series([400.0, 500.0], [0.0, 0.0]),
+        _series([400.0, 500.0], [-10.0, -2.0]),
+    ):
+        out, ok = scale_series_against_reference(bad_area, None, mode='area')
+        assert ok is True and out.empty
