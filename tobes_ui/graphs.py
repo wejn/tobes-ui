@@ -4,9 +4,7 @@
 
 from dataclasses import dataclass
 import math
-import warnings
 
-from colour.colorimetry import sd_to_XYZ
 from colour.models import UCS_to_uv, XYZ_to_UCS, XYZ_to_xy, xy_to_Luv_uv, xy_to_UCS_uv
 from colour.plotting import (
     plot_planckian_locus_in_chromaticity_diagram_CIE1931,
@@ -16,7 +14,6 @@ from colour.plotting import (
 from colour.plotting.tm3018.components import plot_colour_vector_graphic
 from colour.quality import colour_fidelity_index_ANSIIESTM3018
 from colour.temperature import uv_to_CCT
-from colour.utilities import ColourRuntimeWarning
 from matplotlib.path import Path
 from matplotlib.patches import PathPatch
 import numpy as np
@@ -532,18 +529,31 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._illuminants_overlay.sync(self._illuminants_options())
 
     def _compute_locus_xyz_and_point(self, spectrum):
-        """Compute ``(XYZ, target_xy_or_uv)`` for ``spectrum``, or ``None`` if empty."""
+        """Compute ``(XYZ, target_xy_or_uv, xy)`` for ``spectrum``, or ``None`` if invalid."""
         if spectrum is None or spectrum.series().empty:
             return None
-        spd = spectrum.to_spectral_distribution()
-        with warnings.catch_warnings():
-            warnings.filterwarnings('ignore', category=ColourRuntimeWarning)
-            xyz = np.asarray(sd_to_XYZ(spd), dtype=float)
+
+        def _eval():
+            sd_xyz = spectrum_to_sd_and_xyz(spectrum)
+            if sd_xyz is None:
+                return None
+            _spd, xyz = sd_xyz
             xy_point = XYZ_to_xy(xyz)
-        tgt = type(self).XY_TO_TGT(xy_point)  # pylint: disable=no-member
-        if not (math.isfinite(tgt[0]) and math.isfinite(tgt[1])):
-            return None
-        return (xyz, (float(tgt[0]), float(tgt[1])), (float(xy_point[0]), float(xy_point[1])))
+            tgt = type(self).XY_TO_TGT(xy_point)  # pylint: disable=no-member
+            if not (
+                math.isfinite(tgt[0])
+                and math.isfinite(tgt[1])
+                and math.isfinite(xy_point[0])
+                and math.isfinite(xy_point[1])
+            ):
+                return None
+            return (
+                xyz,
+                (float(tgt[0]), float(tgt[1])),
+                (float(xy_point[0]), float(xy_point[1])),
+            )
+
+        return safe_colour_eval(_eval)
 
     def _compute_locus_point(self, spectrum):
         """Compute target chromaticity coordinates for spectrum, or None if empty."""

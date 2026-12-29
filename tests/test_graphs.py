@@ -1370,6 +1370,41 @@ def test_locus_graph_toggle_bb_locus_and_isotherms(locus_cls):
     assert all(not a.get_visible() for a in graph2._isotherm_artists)
 
 
+@pytest.mark.parametrize('locus_cls', [GraphCIE1931, GraphCIE1960UCS, GraphCIE1976UCS])
+def test_locus_graph_handles_adversarial_spectra_and_mixed_shadows(locus_cls):
+    adversarial = [
+        make_spectrum({280: -0.00032, 281: -0.00044, 282: 0.00028}, name='uv-neg'),
+        make_spectrum({330: 0.07, 331: 0.073}, name='uv-only'),
+        make_spectrum({400: 0.1, 550: 1.0, 700: 0.2}, name='coarse'),
+        make_spectrum({400: -10.0, 500: -5.0, 600: -1.0}, name='all-neg'),
+        make_spectrum({400: 0.0, 500: 0.0, 600: 0.0}, name='all-zero'),
+    ]
+    canvas = make_canvas()
+    graph = locus_cls(
+        canvas,
+        options={
+            'display': {'show_shadows': True},
+            'gamut': {'show_hull': True, 'white_mix': True},
+        },
+    )
+    try:
+        for spec in adversarial:
+            graph.update(spec, [])
+            assert graph._compute_locus_point(spec) is None
+            assert graph._current_point is None
+            assert canvas.axis.get_title() == locus_cls.DEFAULT_TITLE
+
+        # Valid visible spectrum alongside UV-only and all-negative shadows + UV-only reference
+        valid = make_spectrum({wl: 1.0 for wl in range(380, 781, 10)}, name='valid')
+        uv_ref = CapturedSpectrum(spectrum=adversarial[1], visible=True)
+        neg_item = CapturedSpectrum(spectrum=adversarial[3], visible=True)
+        graph.update(valid, [uv_ref, neg_item], reference=uv_ref)
+        assert graph._current_point is not None
+        assert all(math.isfinite(coord) for coord in graph._current_point)
+    finally:
+        graph.destroy()
+
+
 def test_xy_graphs_include_ref_scoped_to_overlay_for_x_and_y():
     cur = make_spectrum({350: 10.0, 550: 100.0, 800: 40.0}, name='cur')
     hidden_ref = CapturedSpectrum(
