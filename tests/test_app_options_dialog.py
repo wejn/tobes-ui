@@ -757,6 +757,13 @@ def test_app_options_dialog_notebook_tabs_and_auto_switch_on_error(tk_root):
         assert dlg.validate() is False
         assert nb.select() == str(dlg._appearance_tab)
         assert dlg._error_var.get() != ''
+
+        dlg._on_reset_defaults()
+        nb.select(dlg._general_tab)
+        dlg._grid_color_var.set('not-a-color')
+        assert dlg.validate() is False
+        assert nb.select() == str(dlg._appearance_tab)
+        assert dlg._error_var.get() != ''
     finally:
         if dlg.winfo_exists():
             dlg.destroy()
@@ -784,6 +791,8 @@ def test_app_options_dialog_unified_appearance_controls_and_palette_swatches(tk_
         guide_color='#444444',
         guide_style='--',
         guide_alpha=0.70,
+        grid_color='#556677',
+        grid_style='--',
         grid_alpha=0.20,
     )
     dlg = AppOptionsDialog(tk_root, initial)
@@ -805,6 +814,8 @@ def test_app_options_dialog_unified_appearance_controls_and_palette_swatches(tk_
         assert dlg._guide_color_var.get() == '#444444'
         assert dlg._guide_style_label_var.get() == 'Dashed'
         assert dlg._guide_alpha_var.get() == '0.70'
+        assert dlg._grid_color_var.get() == '#556677'
+        assert dlg._grid_style_label_var.get() == 'Dashed'
         assert dlg._grid_alpha_var.get() == '0.20'
 
         okabe = overlay_palette_colors('okabe_ito')
@@ -825,6 +836,7 @@ def test_app_options_dialog_unified_appearance_controls_and_palette_swatches(tk_
             ('_ref_line_width_var', '9.0'),
             ('_blackbody_color_var', 'bogus'),
             ('_guide_color_var', '#12345'),
+            ('_grid_color_var', '#12345'),
             ('_overlay_inactive_width_var', 'wide'),
             ('_grid_alpha_var', '-0.1'),
         ):
@@ -859,6 +871,8 @@ def test_app_options_dialog_unified_appearance_controls_and_palette_swatches(tk_
         dlg._guide_color_var.set('#333333')
         dlg._guide_style_label_var.set('Dash-dot')
         dlg._guide_alpha_var.set('0.80')
+        dlg._grid_color_var.set('#223344')
+        dlg._grid_style_label_var.set('Dotted')
         dlg._grid_alpha_var.set('0.00')
         dlg._on_apply_save()
         assert dlg.result == AppOptionsResult(
@@ -880,6 +894,8 @@ def test_app_options_dialog_unified_appearance_controls_and_palette_swatches(tk_
                 guide_color='#333333',
                 guide_style='-.',
                 guide_alpha=0.80,
+                grid_color='#223344',
+                grid_style=':',
                 grid_alpha=0.0,
             ),
             persist=True,
@@ -932,7 +948,9 @@ def test_plot_gui_apply_app_settings_updates_active_graph_overlay(tmp_path):
             guide_color='#222222',
             guide_style='--',
             guide_alpha=0.75,
-            grid_alpha=0.0,
+            grid_color='#223344',
+            grid_style=':',
+            grid_alpha=0.45,
         )
         gui.apply_app_settings(updated, persist=False)
         okabe = overlay_palette_colors('okabe_ito')
@@ -945,7 +963,19 @@ def test_plot_gui_apply_app_settings_updates_active_graph_overlay(tmp_path):
         assert gui._graph._ratio_guide.get_color() == '#222222'
         assert gui._graph._ratio_guide.get_linestyle() == '--'
         assert gui._graph._blackbody_style[0] == '#880000'
-        assert gui._graph._grid_alpha == pytest.approx(0.0)
+        assert gui._graph._grid_style == ('#223344', ':', 0.45)
+        for gridline in (*canvas.axis.get_xgridlines()[:1], *canvas.axis.get_ygridlines()[:1]):
+            assert gridline.get_visible() is True
+            assert gridline.get_color() == '#223344'
+            assert gridline.get_linestyle() == ':'
+            assert gridline.get_alpha() == pytest.approx(0.45)
         assert canvas.draw_idle_calls == 1
+
+        hidden_grid = AppSettings.from_dict({**updated.to_dict(), 'grid_alpha': 0.0})
+        gui.apply_app_settings(hidden_grid, persist=False)
+        assert gui._graph._grid_style == ('#223344', ':', 0.0)
+        for gridline in (*canvas.axis.get_xgridlines()[:1], *canvas.axis.get_ygridlines()[:1]):
+            assert gridline.get_visible() is False
+        assert canvas.draw_idle_calls == 2
     finally:
         graph.destroy()

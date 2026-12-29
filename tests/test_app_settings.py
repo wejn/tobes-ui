@@ -327,6 +327,8 @@ def test_app_settings_extended_appearance_options():
     assert defaults.guide_color == app_cfg.DEFAULT_GUIDE_COLOR == '#808080'
     assert defaults.guide_style == app_cfg.DEFAULT_GUIDE_STYLE == ':'
     assert defaults.guide_alpha == pytest.approx(app_cfg.DEFAULT_GUIDE_ALPHA)
+    assert defaults.grid_color == app_cfg.DEFAULT_GRID_COLOR == '#b0b0b0'
+    assert defaults.grid_style == app_cfg.DEFAULT_GRID_STYLE == '-'
     assert defaults.grid_alpha == pytest.approx(app_cfg.DEFAULT_GRID_ALPHA)
 
     custom = AppSettings(
@@ -347,6 +349,8 @@ def test_app_settings_extended_appearance_options():
         guide_color='#444444',
         guide_style='--',
         guide_alpha=0.4,
+        grid_color='#667788',
+        grid_style=':',
         grid_alpha=0.0,
     )
     assert AppSettings.from_dict(custom.to_dict()) == custom
@@ -361,19 +365,35 @@ def test_app_settings_extended_appearance_options():
             AppSettings(line_width=bad_w)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match='Overlay palette'):
         AppSettings(overlay_palette='rainbow_unicorn')
+    with pytest.raises(ValueError, match='Grid color'):
+        AppSettings(grid_color='not-a-color')
+    with pytest.raises(ValueError, match='Grid style'):
+        AppSettings(grid_style='solid')
     with pytest.raises(ValueError, match='Grid alpha'):
         AppSettings(grid_alpha=app_cfg.MAX_GRID_ALPHA + 0.1)
 
     parsed = AppSettings.from_dict({
         'overlay_palette': 'bogus',
+        'grid_color': 'bogus',
+        'grid_style': 'bogus',
         'grid_alpha': -0.1,
         'ref_line_color': 'Navy',
         'blackbody_width': 99.0,
     })
     assert parsed.overlay_palette == DEFAULT_OVERLAY_PALETTE
+    assert parsed.grid_color == app_cfg.DEFAULT_GRID_COLOR
+    assert parsed.grid_style == app_cfg.DEFAULT_GRID_STYLE
     assert parsed.grid_alpha == pytest.approx(app_cfg.DEFAULT_GRID_ALPHA)
     assert parsed.ref_line_color == '#000080'
     assert parsed.blackbody_width == pytest.approx(app_cfg.DEFAULT_BLACKBODY_WIDTH)
+
+    named_grid = AppSettings.from_dict({'grid_color': 'LightGray'})
+    assert named_grid.grid_color == '#d3d3d3'
+
+    legacy = AppSettings.from_dict({'grid_alpha': 0.5})
+    assert legacy.grid_color == app_cfg.DEFAULT_GRID_COLOR
+    assert legacy.grid_style == app_cfg.DEFAULT_GRID_STYLE
+    assert legacy.grid_alpha == pytest.approx(0.5)
 
 
 def test_app_settings_store_round_trip_corrupt_recovery_and_paths(tmp_path, monkeypatch):

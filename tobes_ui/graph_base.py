@@ -6,12 +6,16 @@ import copy
 from dataclasses import dataclass
 import math
 
+import matplotlib as mpl
+
 from .app_settings import (
     DEFAULT_BLACKBODY_ALPHA,
     DEFAULT_BLACKBODY_COLOR,
     DEFAULT_BLACKBODY_STYLE,
     DEFAULT_BLACKBODY_WIDTH,
     DEFAULT_GRID_ALPHA,
+    DEFAULT_GRID_COLOR,
+    DEFAULT_GRID_STYLE,
 )
 from .controls.axis_control import AxisControl
 from .controls.overlays import OverlaysControl
@@ -198,6 +202,15 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         for extra_ax in list(self._fig.axes[1:]):
             extra_ax.remove()
         self._axis.clear()
+        self._axis.grid(False)
+        self._axis.tick_params(
+            axis='both',
+            which='both',
+            grid_color=mpl.rcParams['grid.color'],
+            grid_linestyle=mpl.rcParams['grid.linestyle'],
+            grid_linewidth=mpl.rcParams['grid.linewidth'],
+            grid_alpha=mpl.rcParams['grid.alpha'],
+        )
         self._axis.set_yscale('linear')
         self._axis.set_aspect('auto')
 
@@ -280,10 +293,14 @@ class XYGraph(Graph, ABC):
             current_item=current_item, reference=reference, app_settings=app_settings)
         self._xlim = self.DEFAULT_XLIM
         self._ylim = self.DEFAULT_YLIM
-        self._grid_alpha = (
-            float(app_settings.grid_alpha)
+        self._grid_style = (
+            (
+                app_settings.grid_color,
+                app_settings.grid_style,
+                float(app_settings.grid_alpha),
+            )
             if app_settings is not None
-            else DEFAULT_GRID_ALPHA
+            else (DEFAULT_GRID_COLOR, DEFAULT_GRID_STYLE, DEFAULT_GRID_ALPHA)
         )
         self._blackbody_style = (
             (
@@ -303,21 +320,32 @@ class XYGraph(Graph, ABC):
         self._sync_xlabel()
         self._axis.set_ylabel(self.DEFAULT_YLABEL)
         self._axis.set_title(self.DEFAULT_TITLE)
-        self._apply_grid_alpha()
+        self._apply_grid_style()
         self._axis.set_aspect('auto')
         self._cursor = GraphCursor(self._axis, canvas=self._canvas)
         self._overlay_layer = ReferenceOverlayLayer(self._axis)
         self._sync_reference_overlays()
 
-    def _apply_grid_alpha(self) -> None:
-        if self._grid_alpha <= 0.0:
+    def _apply_grid_style(self) -> None:
+        color, linestyle, alpha = self._grid_style
+        if alpha <= 0.0:
             self._axis.grid(False)
         else:
-            self._axis.grid(True, alpha=self._grid_alpha)
+            self._axis.grid(
+                True,
+                color=color,
+                linestyle=linestyle,
+                linewidth=mpl.rcParams['grid.linewidth'],
+                alpha=alpha,
+            )
 
     def apply_app_settings(self, settings) -> bool:
-        """Apply grid opacity and blackbody curve styling; return True if redraw is needed."""
-        new_grid_alpha = float(settings.grid_alpha)
+        """Apply grid styling and blackbody curve styling; return True if redraw is needed."""
+        new_grid_style = (
+            settings.grid_color,
+            settings.grid_style,
+            float(settings.grid_alpha),
+        )
         new_bb_style = (
             settings.blackbody_color,
             settings.blackbody_style,
@@ -325,9 +353,9 @@ class XYGraph(Graph, ABC):
             settings.blackbody_width,
         )
         changed = False
-        if new_grid_alpha != self._grid_alpha:
-            self._grid_alpha = new_grid_alpha
-            self._apply_grid_alpha()
+        if new_grid_style != self._grid_style:
+            self._grid_style = new_grid_style
+            self._apply_grid_style()
             changed = True
         if new_bb_style != self._blackbody_style:
             self._blackbody_style = new_bb_style

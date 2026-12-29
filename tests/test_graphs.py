@@ -1696,3 +1696,95 @@ def test_xy_graph_xlabel_reflects_raw_mode(graph_cls):
     raw_graph = graph_cls(raw_canvas, spec, options={'display': {'raw_data': True}})
     assert raw_canvas.axis.get_xlabel() == XYGraph.RAW_XLABEL
     raw_graph.destroy()
+
+
+def _gridline_props(axis, which: str) -> tuple[bool, str, str, float, float]:
+    lines = axis.get_xgridlines() if which == 'x' else axis.get_ygridlines()
+    assert lines
+    line = lines[0]
+    return (
+        bool(line.get_visible()),
+        str(line.get_color()).lower(),
+        str(line.get_linestyle()),
+        float(line.get_linewidth()),
+        float(line.get_alpha()),
+    )
+
+
+@pytest.mark.parametrize('target_cls', [GraphLine, GraphSpectrum, GraphOverlay])
+@pytest.mark.parametrize(
+    'source_cls,source_opts',
+    [
+        (GraphCRI, None),
+        (GraphCES, {'ces': {'mode': 'bars'}}),
+    ],
+)
+def test_xy_grid_style_not_polluted_after_bar_charts(target_cls, source_cls, source_opts):
+    import matplotlib as mpl  # pylint: disable=import-outside-toplevel
+    from tobes_ui.app_settings import (  # pylint: disable=import-outside-toplevel
+        DEFAULT_GRID_ALPHA,
+        DEFAULT_GRID_COLOR,
+        DEFAULT_GRID_STYLE,
+    )
+
+    spec = make_spectrum({wl: 100.0 for wl in range(380, 781)}, name='flat')
+    canvas = make_canvas()
+    src = source_cls(canvas, spec, options=source_opts)
+    src.destroy()
+
+    expected = (
+        True,
+        DEFAULT_GRID_COLOR,
+        DEFAULT_GRID_STYLE,
+        float(mpl.rcParams['grid.linewidth']),
+        DEFAULT_GRID_ALPHA,
+    )
+    target = target_cls(canvas, spec)
+    try:
+        assert _gridline_props(canvas.axis, 'x') == pytest.approx(expected)
+        assert _gridline_props(canvas.axis, 'y') == pytest.approx(expected)
+    finally:
+        target.destroy()
+
+
+def test_custom_grid_style_isolated_across_cri_switch_and_live_updates():
+    import matplotlib as mpl  # pylint: disable=import-outside-toplevel
+    from tobes_ui.app_settings import AppSettings  # pylint: disable=import-outside-toplevel
+
+    spec = make_spectrum({wl: 100.0 for wl in range(380, 781)}, name='flat')
+    custom = AppSettings(grid_color='#cc0000', grid_style=':', grid_alpha=0.7)
+    canvas = make_canvas()
+
+    line_graph = GraphLine(canvas, spec, app_settings=custom)
+    expected_custom = (True, '#cc0000', ':', float(mpl.rcParams['grid.linewidth']), 0.7)
+    assert _gridline_props(canvas.axis, 'x') == pytest.approx(expected_custom)
+    assert _gridline_props(canvas.axis, 'y') == pytest.approx(expected_custom)
+    line_graph.destroy()
+
+    cri = GraphCRI(canvas, spec, app_settings=custom)
+    expected_cri_y = (True, str(mpl.rcParams['grid.color']).lower(), '--', 0.6, 0.35)
+    assert _gridline_props(canvas.axis, 'y') == pytest.approx(expected_cri_y)
+    cri.destroy()
+
+    line_again = GraphLine(canvas, spec, app_settings=custom)
+    try:
+        assert _gridline_props(canvas.axis, 'x') == pytest.approx(expected_custom)
+        assert _gridline_props(canvas.axis, 'y') == pytest.approx(expected_custom)
+
+        # Unchanged settings report no redraw needed
+        assert line_again.apply_app_settings(custom) is False
+
+        # Live hide via grid_alpha=0.0
+        hidden = AppSettings(grid_color='#cc0000', grid_style=':', grid_alpha=0.0)
+        assert line_again.apply_app_settings(hidden) is True
+        assert _gridline_props(canvas.axis, 'x')[0] is False
+        assert _gridline_props(canvas.axis, 'y')[0] is False
+
+        # Live re-show with new color/style/alpha
+        updated = AppSettings(grid_color='#114488', grid_style='-.', grid_alpha=0.55)
+        assert line_again.apply_app_settings(updated) is True
+        expected_updated = (True, '#114488', '-.', float(mpl.rcParams['grid.linewidth']), 0.55)
+        assert _gridline_props(canvas.axis, 'x') == pytest.approx(expected_updated)
+        assert _gridline_props(canvas.axis, 'y') == pytest.approx(expected_updated)
+    finally:
+        line_again.destroy()

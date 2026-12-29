@@ -8,6 +8,7 @@ from tkinter import colorchooser, filedialog, ttk
 from tobes_ui.app_settings import (
     AppSettings,
     DEFAULT_BLACKBODY_STYLE,
+    DEFAULT_GRID_STYLE,
     DEFAULT_GUIDE_STYLE,
     DEFAULT_INITIAL_GRAPH_TYPE,
     DEFAULT_LINE_SHADOW_STYLE,
@@ -79,6 +80,7 @@ class _StyleGroupSpec:
     has_color: bool = True
     has_width: bool = True
     picker_title: str = ''
+    alpha_range: tuple[float, float] = (MIN_LINE_ALPHA, MAX_LINE_ALPHA)
 
 
 _STYLE_GROUPS: tuple[_StyleGroupSpec, ...] = (
@@ -102,6 +104,15 @@ _STYLE_GROUPS: tuple[_StyleGroupSpec, ...] = (
     ),
     _StyleGroupSpec(
         'guide', 'Guide', DEFAULT_GUIDE_STYLE, True, False, 'Select overlay guide color'
+    ),
+    _StyleGroupSpec(
+        'grid',
+        'Grid',
+        DEFAULT_GRID_STYLE,
+        True,
+        False,
+        'Select grid color',
+        (MIN_GRID_ALPHA, MAX_GRID_ALPHA),
     ),
 )
 
@@ -209,7 +220,6 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
                 settings.overlay_palette, _PALETTE_TO_LABEL[DEFAULT_OVERLAY_PALETTE]
             )
         )
-        self._grid_alpha_var = tk.StringVar(value=f'{settings.grid_alpha:.2f}')
 
     @staticmethod
     def _row_label(
@@ -548,9 +558,12 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         target = label.rstrip(':').lower()
         col = 0
         if spec.has_color:
-            color_var = getattr(self, f'_{spec.prefix}_color_var')
             col = self._add_color_controls(
-                controls, col, color_var, spec.picker_title, target
+                controls,
+                col,
+                getattr(self, f'_{spec.prefix}_color_var'),
+                spec.picker_title,
+                target,
             )
 
         ttk.Label(controls, text="Style:").grid(row=0, column=col, sticky='w', padx=(0, 4))
@@ -567,14 +580,19 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         ttk.Label(controls, text="Alpha:").grid(row=0, column=col + 2, sticky='w', padx=(0, 4))
         alpha_spin = ttk.Spinbox(
             controls,
-            from_=MIN_LINE_ALPHA,
-            to=MAX_LINE_ALPHA,
+            from_=spec.alpha_range[0],
+            to=spec.alpha_range[1],
             increment=0.05,
             textvariable=getattr(self, f'_{spec.prefix}_alpha_var'),
             width=5,
         )
         alpha_spin.grid(row=0, column=col + 3, sticky='w', padx=(0, 10) if spec.has_width else 0)
-        ToolTip(alpha_spin, f"Opacity ({MIN_LINE_ALPHA}..{MAX_LINE_ALPHA})")
+        ToolTip(
+            alpha_spin,
+            f"Opacity ({spec.alpha_range[0]}..{spec.alpha_range[1]}; 0 hides {target})"
+            if spec.alpha_range[0] == 0.0
+            else f"Opacity ({spec.alpha_range[0]}..{spec.alpha_range[1]})",
+        )
 
         if spec.has_width:
             ttk.Label(controls, text="Width:").grid(
@@ -599,7 +617,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
         return section
 
     def _build_overlay_guides_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
-        section = ttk.LabelFrame(parent, text="Overlay & Guides", padding=8)
+        section = ttk.LabelFrame(parent, text="Overlay, Guides & Grid", padding=8)
         section.grid_columnconfigure(1, weight=1)
 
         self._row_label(section, 0, "Palette:")
@@ -629,21 +647,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
 
         self._add_line_style_row(section, 1, _STYLE_GROUPS[4], row_label="Inactive:")
         self._add_line_style_row(section, 2, _STYLE_GROUPS[5], row_label="Guides:")
-
-        self._row_label(section, 3, "Grid alpha:")
-        grid_spin = ttk.Spinbox(
-            section,
-            from_=MIN_GRID_ALPHA,
-            to=MAX_GRID_ALPHA,
-            increment=0.05,
-            textvariable=self._grid_alpha_var,
-            width=6,
-        )
-        grid_spin.grid(row=3, column=1, sticky='w', pady=3)
-        ToolTip(
-            grid_spin,
-            f"XY chart grid opacity ({MIN_GRID_ALPHA}..{MAX_GRID_ALPHA}; 0 hides gridlines)",
-        )
+        self._add_line_style_row(section, 3, _STYLE_GROUPS[6], row_label="Grid:")
         return section
 
     def _selected_initial_graph_type(self) -> str:
@@ -869,9 +873,6 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             }
             for spec in _STYLE_GROUPS:
                 fields.update(self._parse_style_group(spec))
-            fields['grid_alpha'] = self._parse_float(
-                self._grid_alpha_var.get(), 'Grid alpha'
-            )
         except ValueError as exc:
             raise _TabValidationError(str(exc), self._appearance_tab) from exc
         return self._validate_tab_fields(self._appearance_tab, fields)
@@ -935,7 +936,6 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
                     f'{getattr(defaults, f"{spec.prefix}_width"):.2f}'
                 )
         self._overlay_palette_label_var.set(_PALETTE_TO_LABEL[defaults.overlay_palette])
-        self._grid_alpha_var.set(f'{defaults.grid_alpha:.2f}')
 
     def _on_reset_defaults(self) -> None:
         defaults = AppSettings()

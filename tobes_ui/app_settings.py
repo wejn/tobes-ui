@@ -124,6 +124,8 @@ DEFAULT_OVERLAY_INACTIVE_WIDTH = 1.0
 DEFAULT_GUIDE_COLOR = '#808080'
 DEFAULT_GUIDE_STYLE = ':'
 DEFAULT_GUIDE_ALPHA = 0.6
+DEFAULT_GRID_COLOR = '#b0b0b0'
+DEFAULT_GRID_STYLE = '-'
 DEFAULT_GRID_ALPHA = 0.3
 MIN_LINE_ALPHA = 0.05
 MAX_LINE_ALPHA = 1.0
@@ -443,6 +445,14 @@ def _coerce_appearance_fields(raw: Mapping[str, Any], defaults: 'AppSettings') -
         'guide_alpha': _coerce_field(
             raw, 'guide_alpha', alpha('Guide alpha'), defaults.guide_alpha
         ),
+        'grid_color': _coerce_field(
+            raw, 'grid_color', lambda v: normalize_color(v, 'Grid color'),
+            defaults.grid_color,
+        ),
+        'grid_style': _coerce_field(
+            raw, 'grid_style', lambda v: _validate_line_style('Grid style', v),
+            defaults.grid_style,
+        ),
         'grid_alpha': _coerce_field(
             raw, 'grid_alpha', alpha('Grid alpha', MIN_GRID_ALPHA, MAX_GRID_ALPHA),
             defaults.grid_alpha,
@@ -495,6 +505,8 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
     guide_color: str = DEFAULT_GUIDE_COLOR
     guide_style: str = DEFAULT_GUIDE_STYLE
     guide_alpha: float = DEFAULT_GUIDE_ALPHA
+    grid_color: str = DEFAULT_GRID_COLOR
+    grid_style: str = DEFAULT_GRID_STYLE
     grid_alpha: float = DEFAULT_GRID_ALPHA
 
     @property
@@ -546,6 +558,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             ('Shadow color', self.line_shadow_color),
             ('Blackbody color', self.blackbody_color),
             ('Guide color', self.guide_color),
+            ('Grid color', self.grid_color),
         ):
             _validate_hex_color(label, color)
         for label, style in (
@@ -555,6 +568,7 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             ('Blackbody style', self.blackbody_style),
             ('Inactive style', self.overlay_inactive_style),
             ('Guide style', self.guide_style),
+            ('Grid style', self.grid_style),
         ):
             _validate_line_style(label, style)
         for label, val in (
@@ -651,6 +665,8 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             'guide_color': self.guide_color,
             'guide_style': self.guide_style,
             'guide_alpha': self.guide_alpha,
+            'grid_color': self.grid_color,
+            'grid_style': self.grid_style,
             'grid_alpha': self.grid_alpha,
         }
 
