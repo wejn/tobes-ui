@@ -34,13 +34,14 @@
 
 ## UI, Matplotlib & Architecture Invariants
 - **Artist reuse:** Graphs must reuse Matplotlib artists across updates (`ArtistPool` or cached handles) rather than calling `axis.clear()` per frame. Hide/invalidate `GraphCursor` on data updates and clamp cursor annotations inside axes bounds so narrow windows never clip readouts.
+- **Symmetric log Y scale:** Keep the persisted option value `'scale': 'log'`, but render logarithmic Y axes with Matplotlib `'symlog'` (deriving adaptive `linthresh` from `max(|y|)` when crossing zero rather than `y_min_pos`, so interpolated zero-crossings do not blow up the scale). Keep cursor dots visible for `y <= 0`, and preserve/step across negative and zero fixed bounds in `AxisControl`/`ClampedSpinbox` (`allow_nonpositive=True`, `step_symlog`) instead of clamping positive.
 - **Composition & separation:** Keep `PlotView` (typed Tk widgets, no `AttrDict`), `PlotState`, `AcquisitionRunner` / `SpectrumPipeline`, and `PlotGUI` cleanly decoupled; inject explicit callbacks instead of passing `plot_window=self`.
 - **Reentrant Tk guards:** Guard programmatic widget updates (e.g., `Scrollbar.set`, control refreshes) against reentrant callback loops that trigger duplicate redraws.
 - **Single sources of truth:**
   - `AppSettings` for persisted preferences; `GraphOptionsStore` for per-graph/shared graph options (keyed by `GraphType.name`).
   - `ShortcutRegistry` + `ActionSpec` + `format_shortcut_tooltip` for all keyboard shortcuts; never add text-input-conflicting bindings (`Ctrl+C`, `Ctrl+X`, `Ctrl+Left`, etc.).
   - Preserve `PlotGUI.GRAPH_TYPE_ORDER == tuple(GraphType)` with `GraphType.OVERLAY` last.
-- **Hardware & threading:** Enable capture/integration controls per spectrometer capabilities (including `max_fps=0` freerun and `property_info('exposure_time')` float bounds). Update spectrometer properties through thread-safe `properties_set_many()` rather than buffering until the next frame; synchronize aggregator resets with hardware property application.
+- **Hardware & threading:** Enable capture/integration controls per spectrometer capabilities (including `max_fps=0` freerun and `property_info('exposure_time')` float bounds). Update spectrometer properties through thread-safe `properties_set_many()` rather than buffering until the next frame; synchronize aggregator resets with hardware property application. Never clip dark-subtracted intensities at `0.0` (preserve negative noise so averages stay unbiased), and check `np.poly1d` calibration coefficients with `is not None` rather than truthiness.
 - **Cross-platform & packaging:**
   - Support both `type:target` and Windows-friendly `type=target` via `tobes_ui/types.py` helpers, and sanitize generated filenames for all platforms.
   - Package icons under `tobes_ui/icons/*.png` and load via `importlib.resources`; keep `tests*` excluded in `pyproject.toml`.
