@@ -4,6 +4,7 @@
 
 import csv
 from datetime import datetime
+import math
 
 from tobes_ui.loader import Loader
 from tobes_ui.logger import LOGGER
@@ -38,19 +39,26 @@ class HopooLoader(Loader, registered_types=['hpcs', 'hpcs-csv']):
                         time_ = line[1]
                     elif "Integral" in first and "Time" in first:
                         try:
-                            int_time = float(line[1])
+                            parsed_time = float(line[1])
+                            if math.isfinite(parsed_time):
+                                int_time = parsed_time
                         except (ValueError, IndexError):
                             pass
                     elif first.isdigit():
                         try:
                             wavelength = int(first)
-                            if last_wl is not None and wavelength < last_wl:
-                                # flicker section?
-                                continue
-                            spd[wavelength] = float(line[1])
-                            last_wl = wavelength
+                            intensity = float(line[1])
                         except (ValueError, IndexError):
-                            pass
+                            continue
+                        if not math.isfinite(intensity):
+                            raise ValueError(
+                                f"Can't read {file}: non-finite intensity at {wavelength} nm"
+                            )
+                        if last_wl is not None and wavelength < last_wl:
+                            # flicker section?
+                            continue
+                        spd[wavelength] = intensity
+                        last_wl = wavelength
         except OSError as exc:
             LOGGER.debug("Error: Couldn't read input CSV: %s", exc)
             raise ValueError(f"Can't read {file}: {exc}") from exc

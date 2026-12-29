@@ -479,3 +479,44 @@ def test_loader_and_spectrometer_support_equals_and_windows_paths(monkeypatch, t
 
     with pytest.raises(ValueError, match='No such spectrometer type: bogus'):
         Spectrometer.create('bogus=COM3')
+
+
+def test_loaders_reject_non_finite_values(tmp_path):
+    # JSON loader rejects NaN/Infinity
+    json_src = (EXAMPLES_DIR / 'halogen.json').read_text(encoding='utf-8')
+    bad_json = tmp_path / 'nan.json'
+    bad_json.write_text(json_src.replace(': 0.', ': NaN', 1), encoding='utf-8')
+    with pytest.raises(ValueError, match='non-finite JSON constant'):
+        Loader.load(f'json:{bad_json}')
+
+    # HPCS-310 rejects NaN/Inf in SPD rows
+    hpcs310_src = (EXAMPLES_DIR / 'HPCS-310.csv').read_text(encoding='utf-8-sig')
+    for token in ('NaN', 'Infinity'):
+        bad_310 = tmp_path / f'hpcs310_{token}.csv'
+        lines = hpcs310_src.splitlines()
+        replaced = False
+        for idx, line in enumerate(lines):
+            if line.startswith('400.0,'):
+                lines[idx] = f'400.0,{token}'
+                replaced = True
+                break
+        assert replaced
+        bad_310.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        with pytest.raises(ValueError, match='non-finite'):
+            Loader.load(f'hpcs310:{bad_310}')
+
+    # Hopoo rejects NaN/Inf in intensity rows
+    hopoo_src = (EXAMPLES_DIR / 'overcast-hpcs320.csv').read_text(encoding='utf-8')
+    for token in ('NaN', 'inf'):
+        lines = hopoo_src.splitlines()
+        replaced = False
+        for idx, line in enumerate(lines):
+            if line.startswith('400,'):
+                lines[idx] = f'400,{token}'
+                replaced = True
+                break
+        assert replaced
+        bad_hopoo = tmp_path / f'hopoo_{token}.csv'
+        bad_hopoo.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        with pytest.raises(ValueError, match='non-finite'):
+            Loader.load(f'hpcs:{bad_hopoo}')

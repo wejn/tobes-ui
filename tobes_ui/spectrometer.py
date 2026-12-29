@@ -116,13 +116,21 @@ def _build_series(wavelengths, values) -> SpectrumSeries:
     wls.setflags(write=False)
     vals.setflags(write=False)
 
-    pos = vals[vals > 0]
+    finite = np.isfinite(wls) & np.isfinite(vals)
+    if not np.any(finite):
+        empty = np.empty(0, dtype=np.float64)
+        empty.setflags(write=False)
+        return SpectrumSeries(empty, empty, None)
+
+    finite_wls = wls[finite]
+    finite_vals = vals[finite]
+    pos = finite_vals[finite_vals > 0]
     bounds = SpectrumBounds(
-        x_min=float(wls[0]),
-        x_max=float(wls[-1]),
-        y_min=float(vals.min()),
+        x_min=float(finite_wls[0]),
+        x_max=float(finite_wls[-1]),
+        y_min=float(finite_vals.min()),
         y_min_pos=float(pos.min()) if pos.size else None,
-        y_max=float(vals.max()),
+        y_max=float(finite_vals.max()),
     )
     return SpectrumSeries(wls, vals, bounds)
 
@@ -220,10 +228,14 @@ class Spectrum:
             return f'{self.name} ({spd_name})'
         return spd_name
 
+    @staticmethod
+    def _reject_non_finite_json(token: str):
+        raise ValueError(f'non-finite JSON constant: {token!r}')
+
     @classmethod
     def from_json(cls, json_str: str) -> "Spectrum":
         """Convert json string to Spectrum"""
-        data = json.loads(json_str)
+        data = json.loads(json_str, parse_constant=cls._reject_non_finite_json)
         if not set(cls.REQUIRED_KEYS).issubset(set(data.keys())):
             raise ValueError('missing some required keys,' +
                              f' want: {set(cls.REQUIRED_KEYS)},' +

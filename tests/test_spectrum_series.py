@@ -224,3 +224,31 @@ def test_to_json_roundtrip_after_aggregator_and_smoother_and_legacy_wavelengths_
     from_legacy = Spectrum.from_json(json.dumps(legacy))
     assert from_legacy.wavelengths_raw == [400, 500, 600]
     assert all(isinstance(w, int) for w in from_legacy.wavelengths_raw)
+
+
+def test_series_finite_only_bounds_and_non_finite_json():
+    gapped = _make_spectrum(
+        wavelengths_raw=[400.0, 450.0, 500.0, 550.0, 600.0],
+        spd_raw=[float('nan'), -5.0, float('inf'), 25.0, float('-inf')],
+    )
+    sg = gapped.series(raw=True)
+    assert not sg.empty
+    assert sg.bounds == SpectrumBounds(
+        x_min=450.0, x_max=550.0, y_min=-5.0, y_min_pos=25.0, y_max=25.0
+    )
+
+    all_bad = _make_spectrum(
+        wavelengths_raw=[400.0, 500.0],
+        spd_raw=[float('nan'), float('inf')],
+    )
+    sb = all_bad.series(raw=True)
+    assert sb.empty is True
+    assert sb.bounds is None
+    assert len(sb.wavelengths) == 0 and len(sb.values) == 0
+
+    raw_json = _make_spectrum().to_json().replace('50.0', 'NaN', 1)
+    with pytest.raises(ValueError, match='non-finite JSON constant'):
+        Spectrum.from_json(raw_json)
+    inf_json = _make_spectrum().to_json().replace('50.0', 'Infinity', 1)
+    with pytest.raises(ValueError, match='non-finite JSON constant'):
+        Spectrum.from_json(inf_json)

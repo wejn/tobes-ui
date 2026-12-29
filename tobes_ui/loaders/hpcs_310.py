@@ -18,6 +18,7 @@ The scalar fields are kept under their original labels in meta["parameters"].
 """
 
 import csv
+import math
 import re
 from datetime import datetime
 from pathlib import Path
@@ -69,9 +70,10 @@ def _parse_date(value: str) -> datetime:
 
 def _to_number(text: str) -> float | str:
     try:
-        return float(text)
+        value = float(text)
     except ValueError:
         return text
+    return value if math.isfinite(value) else text
 
 
 def _parse_spd_row(row: list[str], line_num: int) -> tuple[int, float]:
@@ -80,6 +82,8 @@ def _parse_spd_row(row: list[str], line_num: int) -> tuple[int, float]:
         intensity = float(row[1])
     except (ValueError, IndexError) as exc:
         raise ValueError(f"malformed spectrum row at line {line_num}: {row!r}") from exc
+    if not (math.isfinite(wavelength) and math.isfinite(intensity)):
+        raise ValueError(f"non-finite spectrum row at line {line_num}: {row!r}")
     if not wavelength.is_integer():
         raise ValueError(f"non-integer wavelength at line {line_num}: {row[0]!r}")
     return int(wavelength), intensity
@@ -133,7 +137,10 @@ class Hpcs310Loader(Loader, registered_types=['hpcs310', 'hpcs310-csv']):
                         spd[wavelength] = intensity
                     elif section == "lux":
                         try:
-                            lux_over_time.append((first, float(row[1])))
+                            lux_val = float(row[1])
+                            if not math.isfinite(lux_val):
+                                raise ValueError("non-finite lux value")
+                            lux_over_time.append((first, lux_val))
                         except (ValueError, IndexError):
                             LOGGER.debug("Skipping malformed lux row at line %d: %r",
                                          reader.line_num, row)
