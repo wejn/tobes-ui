@@ -499,6 +499,8 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
     def _apply_state_change(self, delta: StateChange, descriptor: str = 'state change'):
         """Apply a PlotState delta to HistoryTreeview, controls, labels, and graph."""
         self._view.sync_history_delta(delta, self._state.live_item, self._state.has_live)
+        if self._graph_options is not None:
+            self._graph_options.set_dark_available(self._state.dark is not None)
 
         if delta.redraw and self._graph is not None:
             self._redraw_graph(descriptor)
@@ -732,7 +734,13 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             self._state.additional_visible_items() if current_item is not None else []
         )
         spectrum = current_item.spectrum if current_item is not None else None
-        return current_item, spectrum, additional_items, self._state.reference
+        return (
+            current_item,
+            spectrum,
+            additional_items,
+            self._state.reference,
+            self._state.dark,
+        )
 
     def _finalize_graph_render(self, descriptor: str) -> None:
         """Sync labels, window title, zoom limits, and draw the populated graph."""
@@ -749,7 +757,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
 
     def _redraw_graph(self, descriptor='generic update'):
         """Redraws graph (and history label), citing given descriptor."""
-        current_item, spectrum, additional_items, reference = self._prepare_graph_inputs()
+        current_item, spectrum, additional_items, reference, dark = self._prepare_graph_inputs()
 
         with Timer(f"Graph update ({descriptor})"):
             self._graph.update(
@@ -757,6 +765,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 additional_items=additional_items,
                 current_item=current_item,
                 reference=reference,
+                dark=dark,
             )
 
         self._finalize_graph_render(descriptor)
@@ -977,7 +986,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
 
         # Set up new populated graph in one pass
         initial_opts = self._graph_options_store.options_for(value, graph_cls.OPTION_PANELS)
-        current_item, spectrum, additional_items, reference = self._prepare_graph_inputs()
+        current_item, spectrum, additional_items, reference, dark = self._prepare_graph_inputs()
         with Timer("Graph init (type switch)"):
             self._graph = graph_cls(
                 canvas=self._view.plot_area.plot_canvas,
@@ -986,6 +995,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 options=initial_opts,
                 current_item=current_item,
                 reference=reference,
+                dark=dark,
                 app_settings=self._settings,
             )
         self._graph_options = self._view.mount_graph_options(
@@ -994,6 +1004,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             on_change=self._on_graph_option_change,
             lim_fetchers=self._graph_lim_fetchers,
             replace=old_options,
+            dark_available=dark is not None,
         )
         self._graph_type = value
         self._view.set_active_graph_type(value)

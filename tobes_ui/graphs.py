@@ -112,11 +112,12 @@ class GraphLine(XYGraph):
 
     def __init__(  # pylint: disable=too-many-arguments
         self, canvas, spectrum=None, additional_items=None, options=None,
-        *, current_item=None, reference=None, app_settings=None,
+        *, current_item=None, reference=None, dark=None, app_settings=None,
     ):
         super().__init__(
             canvas, spectrum, additional_items, options=options,
-            current_item=current_item, reference=reference, app_settings=app_settings)
+            current_item=current_item, reference=reference, dark=dark,
+            app_settings=app_settings)
 
         self._line_spec = app_settings.line_spec if app_settings is not None else DEFAULT_LINE_SPEC
         self._ref_spec = (
@@ -130,7 +131,9 @@ class GraphLine(XYGraph):
         apply_line_style(self._line, self._line_spec)
         self._shadow_pool = ArtistPool()
 
-        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
+        self.update(
+            spectrum, additional_items, current_item=current_item, reference=reference, dark=dark
+        )
 
     @property
     def _show_shadows(self) -> bool:
@@ -261,13 +264,15 @@ class GraphSpectrum(XYGraph):
         *,
         current_item=None,
         reference=None,
+        dark=None,
         rainbow_mode: str | None = None,
         rainbow_image_path: str | None = None,
         app_settings=None,
     ):
         super().__init__(
             canvas, spectrum, additional_items, options=options,
-            current_item=current_item, reference=reference, app_settings=app_settings)
+            current_item=current_item, reference=reference, dark=dark,
+            app_settings=app_settings)
 
         self._range = None
         self._rainbow_mode = (
@@ -309,7 +314,9 @@ class GraphSpectrum(XYGraph):
         )
         self._line, = self._axis.plot([], [], 'k-', linewidth=self._line_width)
 
-        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
+        self.update(
+            spectrum, additional_items, current_item=current_item, reference=reference, dark=dark
+        )
 
     def apply_app_settings(self, settings) -> bool:
         """Apply updated grid, blackbody, line width, and rainbow source settings."""
@@ -435,11 +442,12 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
 
     def __init__(  # pylint: disable=too-many-arguments
         self, canvas, spectrum=None, additional_items=None, options=None,
-        *, current_item=None, reference=None, app_settings=None,
+        *, current_item=None, reference=None, dark=None, app_settings=None,
     ):
         super().__init__(
             canvas, spectrum, additional_items, options=options,
-            current_item=current_item, reference=reference, app_settings=app_settings)
+            current_item=current_item, reference=reference, dark=dark,
+            app_settings=app_settings)
 
         self._kwargs = {
                 'annotate_kwargs': {'annotate':False},
@@ -481,7 +489,9 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._xlim = self._axis.get_xlim()
         self._ylim = self._axis.get_ylim()
 
-        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
+        self.update(
+            spectrum, additional_items, current_item=current_item, reference=reference, dark=dark
+        )
 
     def _discover_planckian_artists(self) -> tuple[tuple[object, ...], tuple[object, ...]]:
         isotherm_texts = tuple(
@@ -856,14 +866,14 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         prev_iso = self._show_isotherms
         prev_gamut = self._gamut_options()
         prev_illum = self._illuminants_options()
-        super().apply_options(key, options)
+        base_res = super().apply_options(key, options)
         if key == 'display':
-            redraw = False
-            if self._show_shadows != prev_shadows:
+            redraw = base_res.redraw
+            if not base_res.redraw and self._show_shadows != prev_shadows:
                 spectrum, additional_items = self._last_data
                 self._sync_shadows(spectrum, additional_items)
                 redraw = True
-            if self._show_legend != prev_legend:
+            if not base_res.redraw and self._show_legend != prev_legend:
                 self._sync_legend()
                 redraw = True
             if self._show_bb_locus != prev_bb or self._show_isotherms != prev_iso:
@@ -926,7 +936,10 @@ class GraphTM3018(Graph):
     """TM3018 graph."""
 
     DEFAULT_TITLE = 'TM-30-18'
-    OPTION_PANELS = (build_tm30_reference_option_spec(show_adapt_toggle=False),)
+    OPTION_PANELS = (
+        build_display_option_spec(show_raw_data_toggle=False),
+        build_tm30_reference_option_spec(show_adapt_toggle=False),
+    )
     _TM30_MIN_CCT = 1000.0
     _TM30_MAX_CCT = 10000.0
     _TM30_MIN_RF = 50.0
@@ -934,11 +947,12 @@ class GraphTM3018(Graph):
 
     def __init__(  # pylint: disable=too-many-arguments
         self, canvas, spectrum=None, additional_items=None, options=None,
-        *, current_item=None, reference=None, app_settings=None,
+        *, current_item=None, reference=None, dark=None, app_settings=None,
     ):
         super().__init__(
             canvas, spectrum, additional_items, options=options,
-            current_item=current_item, reference=reference, app_settings=app_settings)
+            current_item=current_item, reference=reference, dark=dark,
+            app_settings=app_settings)
 
         self._kwargs = {
                 'annotate_kwargs': {'annotate': False},
@@ -956,7 +970,9 @@ class GraphTM3018(Graph):
         self._placeholder_text = None
         self._tm30_cache = None
 
-        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
+        self.update(
+            spectrum, additional_items, current_item=current_item, reference=reference, dark=dark
+        )
 
     @property
     def _ref_mode(self) -> str:
@@ -1256,9 +1272,11 @@ class GraphTM3018(Graph):
         self._unmanaged_cvg = self._cvg_handles is None
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
-        """Re-evaluate TM-30 graphic when shared reference options change."""
+        """Re-evaluate TM-30 graphic when shared reference or dark options change."""
         prev_sig = self._ref_option_sig
-        super().apply_options(key, options)
+        base_res = super().apply_options(key, options)
+        if base_res.redraw:
+            return base_res
         if key == 'tm30_reference' and self._ref_option_sig != prev_sig:
             self._reupdate_from_last_data()
             return OptionApplyResult(redraw=True)

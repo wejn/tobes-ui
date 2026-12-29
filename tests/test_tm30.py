@@ -480,8 +480,8 @@ def test_tm30_ces_shared_reference_store_preserves_adapt():
 
     # Shared GraphOptionsStore keeps CES adapt=False when TM-30 edits shared ref
     store = GraphOptionsStore()
-    ces_ref_spec = GraphCES.OPTION_PANELS[1]
-    tm30_ref_spec = GraphTM3018.OPTION_PANELS[0]
+    ces_ref_spec = next(s for s in GraphCES.OPTION_PANELS if s.key == 'tm30_reference')
+    tm30_ref_spec = next(s for s in GraphTM3018.OPTION_PANELS if s.key == 'tm30_reference')
     store.set(
         GraphType.CES,
         ces_ref_spec,

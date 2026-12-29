@@ -157,3 +157,50 @@ def test_scale_match_exact_interpolated_out_of_range_and_unmatched():
     )
     assert omitted2_applied is True
     assert omitted2.empty
+
+
+def test_subtract_dark_series_and_spectrum_edges():
+    from dataclasses import replace  # pylint: disable=import-outside-toplevel
+    from tobes_ui.reference_scaling import (  # pylint: disable=import-outside-toplevel
+        subtract_dark_series,
+        subtract_dark_spectrum,
+    )
+    from tests.test_graph_options import make_spectrum  # pylint: disable=import-outside-toplevel
+
+    empty = _series([], [])
+    sig = _series([400.0, 500.0, 600.0], [50.0, 100.0, 20.0])
+    dark = _series([400.0, 500.0, 600.0], [10.0, 120.0, 15.0])
+    assert subtract_dark_series(empty, dark) is empty
+    assert subtract_dark_series(sig, empty) is sig
+
+    # Preserves negative noise values on exact grid
+    sub = subtract_dark_series(sig, dark)
+    assert sub.values == pytest.approx([40.0, -20.0, 5.0])
+    assert sub.bounds is not None and sub.bounds.y_min == pytest.approx(-20.0)
+
+    # Interpolated grid masks non-overlapping edges to NaN
+    dark_narrow = _series([450.0, 550.0], [10.0, 30.0])
+    sub_interp = subtract_dark_series(sig, dark_narrow)
+    assert np.isnan(sub_interp.values[0]) and np.isnan(sub_interp.values[2])
+    assert sub_interp.values[1] == pytest.approx(80.0)  # 100 - interp(500)=20
+
+    # subtract_dark_spectrum handles both spd and raw arrays and preserves metadata
+    spec = make_spectrum({400: 50.0, 500: 100.0, 600: 10.0}, name='Sample')
+    dark_spec = make_spectrum({400: 10.0, 500: 25.0, 600: 30.0}, name='Dark')
+    spec_sub = subtract_dark_spectrum(spec, dark_spec)
+    assert spec_sub.name == 'Sample'
+    assert spec_sub.spd == pytest.approx({400: 40.0, 500: 75.0, 600: -20.0})
+    assert spec_sub.spd_raw == pytest.approx([40.0, 75.0, -20.0])
+
+    # Fallback when dark has only spd (no raw) or partial overlap trims range
+    dark_spd_only = replace(
+        make_spectrum({400: 10.0, 500: 20.0}, name='DarkSpdOnly'),
+        wavelengths_raw=[],
+        spd_raw=[],
+    )
+    spec_partial = subtract_dark_spectrum(spec, dark_spd_only)
+    assert set(spec_partial.spd.keys()) == {400, 500}
+    assert spec_partial.spd == pytest.approx({400: 40.0, 500: 80.0})
+    assert spec_partial.wavelength_range == range(400, 501)
+    assert spec_partial.wavelengths_raw == pytest.approx([400.0, 500.0])
+    assert spec_partial.spd_raw == pytest.approx([40.0, 80.0])

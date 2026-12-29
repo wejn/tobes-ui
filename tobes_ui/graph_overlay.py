@@ -78,11 +78,12 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
 
     def __init__(  # pylint: disable=too-many-arguments
         self, canvas, spectrum=None, additional_items=None, options=None,
-        *, current_item=None, reference=None, app_settings=None,
+        *, current_item=None, reference=None, dark=None, app_settings=None,
     ):
         super().__init__(
             canvas, spectrum, additional_items, options=options,
-            current_item=current_item, reference=reference, app_settings=app_settings)
+            current_item=current_item, reference=reference, dark=dark,
+            app_settings=app_settings)
         self._line_pool = ArtistPool()
         self._palette_name = (
             app_settings.overlay_palette
@@ -120,7 +121,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._apply_guide_style()
         if callable(getattr(canvas, 'mpl_connect', None)):
             self._resize_cid = canvas.mpl_connect('resize_event', self._on_resize)
-        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
+        self.update(
+            spectrum, additional_items, current_item=current_item, reference=reference, dark=dark
+        )
 
     def _apply_guide_style(self) -> None:
         for guide in (self._ratio_guide, self._match_guide):
@@ -154,6 +157,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                     'item': entry.meta['item'],
                     'is_current': entry.meta['is_current'],
                     'is_ref': entry.meta['is_ref'],
+                    'is_dark': entry.meta.get('is_dark', False),
                 }
                 self._update_line_style(entry, payload)
                 entry.style_token = self._style_token_for(payload['is_current'], payload['is_ref'])
@@ -266,6 +270,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             'scaling_applied': False,
             'is_current': payload['is_current'],
             'is_ref': payload['is_ref'],
+            'is_dark': payload['is_dark'],
         }
 
     def _remove_line(self, entry):
@@ -309,6 +314,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         entry.meta['item'] = payload['item']
         entry.meta['is_current'] = is_current
         entry.meta['is_ref'] = is_ref
+        entry.meta['is_dark'] = payload['is_dark']
 
     def _collect_visible_items(self, spectrum, additional_items, use_raw):
         candidates = [(self._primary_key(spectrum), self._current_item, spectrum, True)]
@@ -398,6 +404,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         explicit_ref = self._reference
         explicit_ref_key = item_key(explicit_ref) if explicit_ref is not None else None
         explicit_ref_spec = extract_spectrum(explicit_ref) if explicit_ref is not None else None
+        dark_key = item_key(self._dark) if self._dark is not None else None
         if explicit_ref_spec is not None:
             scale_ref_key = explicit_ref_key
             scale_ref_spec = explicit_ref_spec
@@ -418,6 +425,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         entries = []
         for key, item, spec, is_current in visible_items:
             is_ref = explicit_ref_key is not None and key == explicit_ref_key
+            is_dark = dark_key is not None and key == dark_key
             data_token = (
                 id(spec),
                 use_raw,
@@ -435,11 +443,12 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 'match_wl': match_wl,
                 'is_current': is_current,
                 'is_ref': is_ref,
+                'is_dark': is_dark,
             }
             entries.append((
                 key,
                 data_token,
-                self._style_token_for(is_current, is_ref),
+                (*self._style_token_for(is_current, is_ref), is_dark),
                 payload,
             ))
 
@@ -548,8 +557,14 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         spec = entry.meta['spec']
         is_live = bool(getattr(item, 'live', False))
         is_ref = bool(entry.meta.get('is_ref', False))
+        is_dark = bool(entry.meta.get('is_dark', False))
         base = 'Live' if (is_live and not spec.name) else (spec.name or str(spec.ts))
-        label = f'{base} [ref]' if is_ref else base
+        if is_ref:
+            label = f'{base} [ref]'
+        elif is_dark:
+            label = f'{base} [dark]'
+        else:
+            label = base
         limit = cls.MAX_LABEL_LEN if max_len is None else max_len
         if len(label) > limit:
             return label[: limit - 1] + '…'
@@ -764,13 +779,10 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
         """Apply display, reference scaling, or axis options."""
         if key == 'display':
-            prev_raw = self._use_raw
             prev_legend = self._show_legend
-            Graph.apply_options(self, key, options)
-            if self._use_raw != prev_raw:
-                self._sync_xlabel()
-                self._reupdate_from_last_data()
-                return OptionApplyResult(redraw=True, xlim_changed=True)
+            result = self._apply_display_options(options)
+            if result.redraw:
+                return result
             if self._show_legend != prev_legend:
                 self._sync_legend()
                 return OptionApplyResult(redraw=True)

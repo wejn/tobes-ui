@@ -34,7 +34,11 @@ from .graph_base import (
     OptionApplyResult,
     extract_spectrum,
 )
-from .graph_options import build_ces_option_spec, build_tm30_reference_option_spec
+from .graph_options import (
+    build_ces_option_spec,
+    build_display_option_spec,
+    build_tm30_reference_option_spec,
+)
 
 
 def _contrast_color(rgb: np.ndarray) -> str:
@@ -235,6 +239,7 @@ class GraphCES(Graph):
     DEFAULT_TITLE = 'TM-30 CES'
     ZOOMABLE = False
     OPTION_PANELS = (
+        build_display_option_spec(show_raw_data_toggle=False),
         build_ces_option_spec(),
         build_tm30_reference_option_spec(show_adapt_toggle=True),
     )
@@ -256,6 +261,7 @@ class GraphCES(Graph):
         *,
         current_item=None,
         reference=None,
+        dark=None,
         app_settings=None,
     ):
         super().__init__(
@@ -265,6 +271,7 @@ class GraphCES(Graph):
             options=options,
             current_item=current_item,
             reference=reference,
+            dark=dark,
             app_settings=app_settings,
         )
         self._cursor = GraphCursor(self._axis, canvas)
@@ -274,7 +281,9 @@ class GraphCES(Graph):
         self._last_title: str = self.DEFAULT_TITLE
 
         self._ensure_artists()
-        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
+        self.update(
+            spectrum, additional_items, current_item=current_item, reference=reference, dark=dark
+        )
 
     @property
     def _view_mode(self) -> str:
@@ -686,10 +695,12 @@ class GraphCES(Graph):
         )
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
-        """Switch view mode without recomputing, or re-evaluate on reference changes."""
+        """Switch view mode without recomputing, or re-evaluate on reference/dark changes."""
         prev_mode = self._view_mode
         prev_ref_sig = self._ref_option_sig
-        super().apply_options(key, options)
+        base_res = super().apply_options(key, options)
+        if base_res.redraw:
+            return base_res
         if key == 'ces' and self._view_mode != prev_mode:
             self._cursor.hide()
             if self._last_metrics is not None:

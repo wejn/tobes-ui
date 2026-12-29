@@ -587,8 +587,8 @@ def test_graph_tm3018_enforces_clean_limits_and_centers_error_text():
     graph = GraphTM3018(canvas, spectrum=narrow)
 
     assert graph.zoomable is False
-    assert len(graph.OPTION_PANELS) == 1
-    ref_spec = graph.OPTION_PANELS[0]
+    assert len(graph.OPTION_PANELS) == 2
+    ref_spec = next(s for s in graph.OPTION_PANELS if s.key == 'tm30_reference')
     assert ref_spec.key == 'tm30_reference'
     assert ref_spec.shared is True
     assert 'adapt' not in ref_spec.managed_keys
@@ -618,7 +618,7 @@ def test_locus_graph_class_attributes():
     assert spec.control_cls is DisplayControl
     assert spec.shared is True
     assert spec.managed_keys == frozenset({
-        'show_legend', 'show_shadows', 'show_bb_locus', 'show_isotherms',
+        'subtract_dark', 'show_legend', 'show_shadows', 'show_bb_locus', 'show_isotherms',
     })
     assert gamut_spec.key == 'gamut'
     assert gamut_spec.control_cls is GamutControl
@@ -630,6 +630,7 @@ def test_locus_graph_class_attributes():
     assert illum_spec.managed_keys == frozenset(DEFAULT_ILLUMINANT_OPTIONS)
     assert GraphCIE1931.default_options() == {
         'display': {
+            'subtract_dark': True,
             'show_legend': True,
             'show_shadows': False,
             'show_bb_locus': True,
@@ -650,9 +651,10 @@ def test_graph_line_class_attributes():
     assert disp.control_cls is DisplayControl
     assert disp.kwargs == {'show_shadows_toggle': True}
     assert disp.shared is True
-    assert disp.managed_keys == frozenset({'raw_data', 'show_shadows'})
+    assert disp.managed_keys == frozenset({'raw_data', 'subtract_dark', 'show_shadows'})
     assert GraphLine.default_options()['display'] == {
         'raw_data': False,
+        'subtract_dark': True,
         'show_shadows': False,
     }
     ovl = next(s for s in GraphLine.OPTION_PANELS if s.key == 'overlays')
@@ -1019,8 +1021,8 @@ def test_display_control_option_spec_and_shared_store():
     display_spec = next(s for s in XYGraph.OPTION_PANELS if s.key == 'display')
     assert display_spec.control_cls is DisplayControl
     assert display_spec.shared is True
-    assert display_spec.default_data == {'raw_data': False}
-    assert dict(DisplayControl.DEFAULT_DATA) == {'raw_data': False}
+    assert display_spec.default_data == {'raw_data': False, 'subtract_dark': True}
+    assert dict(DisplayControl.DEFAULT_DATA) == {'raw_data': False, 'subtract_dark': True}
 
     # Y-axis spec keeps spinbox width <= 7 and supports negative/large float bounds
     y_spec = next(s for s in XYGraph.OPTION_PANELS if s.key == 'y_axis')
@@ -1031,8 +1033,10 @@ def test_display_control_option_spec_and_shared_store():
     store = GraphOptionsStore()
     changed, eff = store.set(GraphType.LINE, display_spec, {'raw_data': True})
     assert changed is True
-    assert eff == {'raw_data': True}
-    assert store.get(GraphType.SPECTRUM, display_spec) == {'raw_data': True}
+    assert eff == {'raw_data': True, 'subtract_dark': True}
+    assert store.get(GraphType.SPECTRUM, display_spec) == {
+        'raw_data': True, 'subtract_dark': True,
+    }
 
 
 def test_graph_options_store_persistence_round_trip_and_recovery(tmp_path):
@@ -1101,7 +1105,9 @@ def test_graph_options_store_persistence_round_trip_and_recovery(tmp_path):
         and 'include_ref' not in reloaded.get(GraphType.LINE, shared_y)
     )
     spectrum_disp = next(s for s in GraphSpectrum.OPTION_PANELS if s.key == 'display')
-    assert reloaded.get(GraphType.SPECTRUM, spectrum_disp) == {'raw_data': True}
+    assert reloaded.get(GraphType.SPECTRUM, spectrum_disp) == {
+        'raw_data': True, 'subtract_dark': True,
+    }
     assert reloaded.get(GraphType.CIE1931, per_graph_spec) == {
         'mode': 'manual', 'nested': {'a': 42},
     }
@@ -1125,7 +1131,9 @@ def test_graph_options_store_persistence_round_trip_and_recovery(tmp_path):
         encoding='utf-8',
     )
     reloaded.load()
-    assert reloaded.get(GraphType.LINE, shared_disp) == {'raw_data': True, 'show_shadows': False}
+    assert reloaded.get(GraphType.LINE, shared_disp) == {
+        'raw_data': True, 'subtract_dark': True, 'show_shadows': False,
+    }
     assert reloaded.get(GraphType.CIE1960UCS, per_graph_spec) == {
         'mode': 'valid',
         'nested': {'a': 1},

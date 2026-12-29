@@ -8,7 +8,7 @@ from matplotlib.patches import Rectangle
 from matplotlib.text import Text
 
 from .cri import CRI_BAR_COLORS, CRI_LABELS, CRI_NAMES, CRIEval, CRIMetrics, evaluate_cri
-from .graph_base import CursorReadout, Graph, GraphCursor
+from .graph_base import CursorReadout, Graph, GraphCursor, build_display_option_spec
 
 
 @dataclass
@@ -38,7 +38,7 @@ class GraphCRI(Graph):
 
     DEFAULT_TITLE = 'CRI'
     ZOOMABLE = False
-    OPTION_PANELS = ()
+    OPTION_PANELS = (build_display_option_spec(show_raw_data_toggle=False),)
     _XLIM = (-0.6, 14.6)
     _DEFAULT_YLIM = (0.0, 112.0)
 
@@ -51,6 +51,7 @@ class GraphCRI(Graph):
         *,
         current_item=None,
         reference=None,
+        dark=None,
         app_settings=None,
     ):
         super().__init__(
@@ -60,6 +61,7 @@ class GraphCRI(Graph):
             options=options,
             current_item=current_item,
             reference=reference,
+            dark=dark,
             app_settings=app_settings,
         )
         self._cursor = GraphCursor(self._axis, canvas)
@@ -69,7 +71,9 @@ class GraphCRI(Graph):
 
         self._configure_axes()
         self._ensure_artists()
-        self.update(spectrum, additional_items, current_item=current_item, reference=reference)
+        self.update(
+            spectrum, additional_items, current_item=current_item, reference=reference, dark=dark
+        )
 
     def _configure_axes(self) -> None:
         self._axis.set_axis_on()

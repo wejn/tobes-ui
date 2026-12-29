@@ -104,9 +104,10 @@ def build_y_axis_option_spec(
     )
 
 
-def build_display_option_spec(
+def build_display_option_spec(  # pylint: disable=too-many-arguments
     *,
     show_raw_data_toggle: bool = True,
+    show_subtract_dark_toggle: bool = True,
     show_legend_toggle: bool = False,
     show_shadows_toggle: bool = False,
     show_bb_locus_toggle: bool = False,
@@ -121,6 +122,11 @@ def build_display_option_spec(
         default['raw_data'] = DisplayControl.INITIAL_RAW_DATA
     else:
         kwargs['show_raw_data_toggle'] = False
+    if show_subtract_dark_toggle:
+        managed.add('subtract_dark')
+        default['subtract_dark'] = DisplayControl.INITIAL_SUBTRACT_DARK
+    else:
+        kwargs['show_subtract_dark_toggle'] = False
     if show_legend_toggle:
         kwargs['show_legend_toggle'] = True
         managed.add('show_legend')
@@ -443,6 +449,7 @@ class GraphOptionsPanel:
         empty_text: str = "No options for this graph.",
         on_height_change: Callable[[int], None] | None = None,
         defer_mount: bool = False,
+        dark_available: bool = False,
     ) -> None:
         self._on_change = on_change
         self._controls: dict[str, Any] = {}
@@ -463,6 +470,8 @@ class GraphOptionsPanel:
                 ctrl_kwargs = dict(spec.kwargs)
                 if spec.lim_fetcher is not None and spec.lim_fetcher in fetchers:
                     ctrl_kwargs['lim_fetcher'] = fetchers[spec.lim_fetcher]
+                if spec.control_cls is DisplayControl:
+                    ctrl_kwargs['dark_available'] = dark_available
                 data = copy.deepcopy(
                     dict(initial_options.get(spec.key, spec.default_data))
                 )
@@ -482,6 +491,12 @@ class GraphOptionsPanel:
             self._frame.add_many(self._controls.values())
         if not defer_mount:
             self.mount()
+
+    def set_dark_available(self, available: bool) -> None:
+        """Forward dark-spectrum availability to the mounted DisplayControl, if present."""
+        display_ctrl = self._controls.get('display')
+        if display_ctrl is not None and hasattr(display_ctrl, 'set_dark_available'):
+            display_ctrl.set_dark_available(available)
 
     def mount(self) -> None:
         """Grid the constructed options panel into its parent container."""

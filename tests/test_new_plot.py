@@ -805,8 +805,10 @@ def test_plot_gui_dark_role_and_exposure_warning():
     gui.action_dark_change([h_dark.uid], mode='set')
     assert gui._state.dark is h_dark
     assert gui._state.reference is None
+    assert overlay._dark is h_dark
     gui.action_dark_change([], mode='unset')
     assert gui._state.dark is None
+    assert overlay._dark is None
 
 
 def test_history_treeview_dirty_heading_click_and_save_abort_on_cancel(tmp_path):
@@ -1193,10 +1195,13 @@ def _make_probe_graph_map(update_calls, redraw_calls):
     from tobes_ui.graphs import GraphSpectrum  # pylint: disable=import-outside-toplevel
 
     class _ProbeLine(GraphLine):
-        def update(self, spectrum, additional_items=None, *, current_item=None, reference=None):
+        def update(
+            self, spectrum, additional_items=None, *, current_item=None, reference=None, dark=None
+        ):
             update_calls.append(('line', spectrum, current_item, reference))
             super().update(
-                spectrum, additional_items, current_item=current_item, reference=reference
+                spectrum, additional_items,
+                current_item=current_item, reference=reference, dark=dark,
             )
 
         def redraw(self):
@@ -1204,10 +1209,13 @@ def _make_probe_graph_map(update_calls, redraw_calls):
             super().redraw()
 
     class _ProbeSpectrum(GraphSpectrum):
-        def update(self, spectrum, additional_items=None, *, current_item=None, reference=None):
+        def update(
+            self, spectrum, additional_items=None, *, current_item=None, reference=None, dark=None
+        ):
             update_calls.append(('spectrum', spectrum, current_item, reference))
             super().update(
-                spectrum, additional_items, current_item=current_item, reference=reference
+                spectrum, additional_items,
+                current_item=current_item, reference=reference, dark=dark,
             )
 
         def redraw(self):

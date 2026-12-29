@@ -21,6 +21,7 @@ from .app_settings import (
     DEFAULT_GRID_WIDTH,
 )
 from .controls.axis_control import AxisControl
+from .controls.display import DisplayControl
 from .controls.overlays import OverlaysControl
 from .graph_cursor import (
     CursorReadout,
@@ -37,6 +38,8 @@ from .graph_options import (
     build_y_axis_option_spec,
 )
 from .reference_overlays import CURVE_TOP_FRAC, ReferenceOverlayLayer
+from .reference_scaling import subtract_dark_spectrum
+from .spectrometer import Spectrum
 
 
 __all__ = [
@@ -83,6 +86,16 @@ def _spectrum_bounds(spectrum, *, raw: bool = False):
     return spectrum.bounds(raw=raw)
 
 
+@dataclass(frozen=True)
+class _EffectiveItem:
+    """Duck-typed wrapper pairing an original item UID with a dark-subtracted Spectrum."""
+
+    uid: int
+    spectrum: Spectrum
+    live: bool = False
+    file_name: str | None = None
+
+
 class Graph(ABC):  # pylint: disable=too-many-instance-attributes
     """Common ancestor for graphs."""
 
@@ -98,6 +111,7 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         *,
         current_item=None,
         reference=None,
+        dark=None,
         app_settings=None,
     ):
         self._canvas = canvas
@@ -106,10 +120,23 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         self._xlim = None  # Default (boom)
         self._ylim = None  # Default (boom)
         self._last_data = (None, [])
+        self._raw_last_data = (None, [])
         self._current_item = None
         self._reference = None
+        self._raw_reference = None
+        self._dark = None
+        self._dark_cache_spec: Spectrum | None = None
+        self._dark_cache: dict[tuple[int, int], tuple[Spectrum, Spectrum]] = {}
         self._cursor: GraphCursor | None = None
         self._options = self._init_options(options)
+
+    @property
+    def _subtract_dark(self) -> bool:
+        return bool(
+            self._options.get('display', {}).get(
+                'subtract_dark', DisplayControl.INITIAL_SUBTRACT_DARK
+            )
+        )
 
     @classmethod
     def default_options(cls) -> dict[str, dict]:
@@ -129,13 +156,59 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
             return item_key(self._current_item)
         return ('raw', id(spectrum))
 
-    def update(
+    def _apply_dark_to_spectrum(self, spec: Spectrum | None, key, dark_spec, dark_key):
+        if spec is None or dark_spec is None or not self._subtract_dark:
+            return spec
+        if spec is dark_spec or (dark_key is not None and key == dark_key):
+            return spec
+        cache_key = (id(spec), id(dark_spec))
+        cached = self._dark_cache.get(cache_key)
+        if cached is not None and cached[0] is spec:
+            return cached[1]
+        subtracted = subtract_dark_spectrum(spec, dark_spec)
+        self._dark_cache[cache_key] = (spec, subtracted)
+        return subtracted
+
+    def _apply_dark_to_item(self, item, dark_spec, dark_key):
+        if item is None:
+            return None
+        if isinstance(item, Spectrum):
+            return self._apply_dark_to_spectrum(item, ('raw', id(item)), dark_spec, dark_key)
+        orig = extract_spectrum(item)
+        eff = self._apply_dark_to_spectrum(orig, item_key(item), dark_spec, dark_key)
+        if eff is orig:
+            return item
+        return _EffectiveItem(
+            uid=item.uid,
+            spectrum=eff,
+            live=bool(getattr(item, 'live', False)),
+            file_name=getattr(item, 'file_name', None),
+        )
+
+    def _refresh_effective_data(self) -> None:
+        raw_spectrum, raw_items = self._raw_last_data
+        dark_spec = extract_spectrum(self._dark) if self._dark is not None else None
+        dark_key = item_key(self._dark) if self._dark is not None else None
+        if dark_spec is not self._dark_cache_spec:
+            self._dark_cache.clear()
+            self._dark_cache_spec = dark_spec
+        eff_spectrum = self._apply_dark_to_spectrum(
+            raw_spectrum, self._primary_key(raw_spectrum), dark_spec, dark_key
+        )
+        eff_items = [
+            self._apply_dark_to_item(item, dark_spec, dark_key) for item in raw_items
+        ]
+        self._last_data = (eff_spectrum, eff_items)
+        self._reference = self._apply_dark_to_item(self._raw_reference, dark_spec, dark_key)
+
+    def update(  # pylint: disable=too-many-arguments
         self,
         spectrum,
         additional_items=None,
         *,
         current_item=None,
         reference=None,
+        dark=None,
     ):
         """Cache latest data, invalidate cursor background, and update without redrawing."""
         if self._cursor is not None:
@@ -144,13 +217,16 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
             current_item = spectrum
             spectrum = spectrum.spectrum
         items = list(additional_items) if additional_items else []
-        self._last_data = (spectrum, items)
+        self._raw_last_data = (spectrum, items)
         self._current_item = current_item
-        self._reference = reference
-        if spectrum is None:
+        self._raw_reference = reference
+        self._dark = dark
+        self._refresh_effective_data()
+        eff_spectrum, eff_items = self._last_data
+        if eff_spectrum is None:
             self._clear()
         else:
-            self._update(spectrum, items)
+            self._update(eff_spectrum, eff_items)
 
     def _reupdate_from_last_data(self):
         """Refresh artists from cached _last_data."""
@@ -180,7 +256,12 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
         """Store updated option values for key and describe required UI updates."""
+        prev_sd = self._subtract_dark
         self._options[key] = copy.deepcopy(dict(options))
+        if key == 'display' and self._subtract_dark != prev_sd and self._dark is not None:
+            self._refresh_effective_data()
+            self._reupdate_from_last_data()
+            return OptionApplyResult(redraw=True)
         return OptionApplyResult()
 
     def apply_app_settings(self, settings) -> bool:  # pylint: disable=unused-argument
@@ -202,6 +283,8 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
 
     def destroy(self):
         """Clean-up on the way out."""
+        self._dark_cache.clear()
+        self._dark_cache_spec = None
         for extra_ax in list(self._fig.axes[1:]):
             extra_ax.remove()
         self._axis.clear()
@@ -291,11 +374,12 @@ class XYGraph(Graph, ABC):
 
     def __init__(  # pylint: disable=too-many-arguments
         self, canvas, spectrum=None, additional_items=None, options=None,
-        *, current_item=None, reference=None, app_settings=None,
+        *, current_item=None, reference=None, dark=None, app_settings=None,
     ):
         super().__init__(
             canvas, spectrum, additional_items, options=options,
-            current_item=current_item, reference=reference, app_settings=app_settings)
+            current_item=current_item, reference=reference, dark=dark,
+            app_settings=app_settings)
         self._xlim = self.DEFAULT_XLIM
         self._ylim = self.DEFAULT_YLIM
         self._grid_style = (
@@ -657,9 +741,25 @@ class XYGraph(Graph, ABC):
             blackbody_scale=self._overlay_blackbody_scale(blackbody_temp),
         )
 
+    def _apply_display_options(self, options: dict) -> OptionApplyResult:
+        prev_raw = self._use_raw
+        prev_sd = self._subtract_dark
+        self._options['display'] = copy.deepcopy(dict(options))
+        raw_changed = self._use_raw != prev_raw
+        sd_changed = self._subtract_dark != prev_sd and self._dark is not None
+        if sd_changed:
+            self._refresh_effective_data()
+        if raw_changed:
+            self._sync_xlabel()
+        if raw_changed or sd_changed:
+            self._reupdate_from_last_data()
+            return OptionApplyResult(redraw=True, xlim_changed=True)
+        return OptionApplyResult()
+
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
         """Apply updated options; fast-path X/Y limits or re-render on display changes."""
-        prev_raw = self._use_raw
+        if key == 'display':
+            return self._apply_display_options(options)
         super().apply_options(key, options)
         if key == 'x_axis':
             self._compute_axis_limits()
@@ -669,10 +769,6 @@ class XYGraph(Graph, ABC):
             self._compute_axis_limits()
             self._apply_y_limit()
             return OptionApplyResult(redraw=True)
-        if key == 'display' and self._use_raw != prev_raw:
-            self._sync_xlabel()
-            self._reupdate_from_last_data()
-            return OptionApplyResult(redraw=True, xlim_changed=True)
         if key == 'overlays':
             return OptionApplyResult(redraw=self._sync_reference_overlays())
         return OptionApplyResult()

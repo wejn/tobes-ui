@@ -132,12 +132,19 @@ class HeadlessRoot:  # pylint: disable=too-many-instance-attributes
 class _FakeGraphOptionsPanel:  # pylint: disable=too-few-public-methods
     """Headless GraphOptionsPanel double recording mounted specs and handlers."""
 
-    def __init__(self, specs, initial_options, on_change, lim_fetchers):
+    def __init__(
+        self, specs, initial_options, on_change, lim_fetchers, *, dark_available: bool = False
+    ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self.specs = specs
         self.initial_options = initial_options
         self.on_change = on_change
         self.lim_fetchers = lim_fetchers
+        self.dark_available = bool(dark_available)
         self.destroyed = False
+
+    def set_dark_available(self, available: bool) -> None:
+        """Record dark availability updates in headless tests."""
+        self.dark_available = bool(available)
 
     def destroy(self) -> None:
         """Mark panel destroyed."""
@@ -391,12 +398,15 @@ class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-pub
             )
 
     def mount_graph_options(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        self, specs, initial_options, on_change, lim_fetchers, *, replace=None
+        self, specs, initial_options, on_change, lim_fetchers, *, replace=None,
+        dark_available: bool = False,
     ) -> _FakeGraphOptionsPanel:
         """Return headless graph options panel stub without building Tk widgets."""
         if replace is not None:
             replace.destroy()
-        return _FakeGraphOptionsPanel(specs, initial_options, on_change, lim_fetchers)
+        return _FakeGraphOptionsPanel(
+            specs, initial_options, on_change, lim_fetchers, dark_available=dark_available
+        )
 
     def set_zoom_disabled(self, disabled: bool) -> None:
         """Update optional X-axis zoom stub disabled flag."""

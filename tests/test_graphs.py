@@ -434,25 +434,29 @@ def test_graph_overlay_and_graph_line_options_store_coexistence():
         GraphType.OVERLAY, overlay_disp, {'raw_data': True, 'show_legend': False}
     )
     assert changed is True
-    assert eff == {'raw_data': True, 'show_legend': False}
+    assert eff == {'raw_data': True, 'subtract_dark': True, 'show_legend': False}
 
-    # GraphLine sees raw_data + show_shadows; GraphSpectrum sees raw_data
-    assert store.get(GraphType.LINE, line_disp) == {'raw_data': True, 'show_shadows': False}
-    assert store.get(GraphType.SPECTRUM, spec_disp) == {'raw_data': True}
+    # GraphLine sees raw_data + subtract_dark + show_shadows; GraphSpectrum sees raw_data + sd
+    assert store.get(GraphType.LINE, line_disp) == {
+        'raw_data': True, 'subtract_dark': True, 'show_shadows': False,
+    }
+    assert store.get(GraphType.SPECTRUM, spec_disp) == {'raw_data': True, 'subtract_dark': True}
 
     # Toggling show_shadows on GraphLine shares with Locus types without clobbering show_legend
     changed, eff = store.set(
         GraphType.LINE, line_disp, {'raw_data': True, 'show_shadows': True}
     )
     assert changed is True
-    assert eff == {'raw_data': True, 'show_shadows': True}
+    assert eff == {'raw_data': True, 'subtract_dark': True, 'show_shadows': True}
     assert store.get(GraphType.CIE1931, locus_disp) == {
+        'subtract_dark': True,
         'show_legend': False,
         'show_shadows': True,
         'show_bb_locus': True,
         'show_isotherms': True,
     }
     assert store.get(GraphType.CIE1976UCS, locus_disp) == {
+        'subtract_dark': True,
         'show_legend': False,
         'show_shadows': True,
         'show_bb_locus': True,
@@ -461,8 +465,11 @@ def test_graph_overlay_and_graph_line_options_store_coexistence():
 
     # Toggling raw_data on GraphSpectrum preserves GraphOverlay's show_legend and Line/Locus shadows
     store.set(GraphType.SPECTRUM, spec_disp, {'raw_data': False})
-    assert store.get(GraphType.LINE, line_disp) == {'raw_data': False, 'show_shadows': True}
+    assert store.get(GraphType.LINE, line_disp) == {
+        'raw_data': False, 'subtract_dark': True, 'show_shadows': True,
+    }
     assert store.get(GraphType.CIE1931, locus_disp) == {
+        'subtract_dark': True,
         'show_legend': False,
         'show_shadows': True,
         'show_bb_locus': True,
@@ -470,6 +477,7 @@ def test_graph_overlay_and_graph_line_options_store_coexistence():
     }
     assert store.get(GraphType.OVERLAY, overlay_disp) == {
         'raw_data': False,
+        'subtract_dark': True,
         'show_legend': False,
     }
 
@@ -1888,3 +1896,80 @@ def test_custom_grid_style_isolated_across_cri_switch_and_live_updates():
         assert _gridline_props(canvas.axis, 'y') == pytest.approx(expected_wider)
     finally:
         line_again.destroy()
+
+
+def _make_dark_fixture():
+    wls = list(range(380, 781, 10))
+    dark_item = CapturedSpectrum(
+        spectrum=make_spectrum({wl: 10.0 for wl in wls}, name='Dark'), visible=True
+    )
+    ref_item = CapturedSpectrum(
+        spectrum=make_spectrum({wl: 110.0 for wl in wls}, name='Ref'), visible=True
+    )
+    sig_spd = {wl: (50.0 if wl < 550 else 210.0) for wl in wls}
+    sig_item = CapturedSpectrum(spectrum=make_spectrum(sig_spd, name='Sig'), visible=True)
+    return wls, dark_item, ref_item, sig_item
+
+
+def test_dark_subtraction_xy_and_overlay():
+    _wls, dark_item, ref_item, sig_item = _make_dark_fixture()
+
+    # GraphLine & GraphSpectrum subtract dark; current == dark is not subtracted from itself
+    for cls in (GraphLine, GraphSpectrum):
+        canvas = make_canvas()
+        graph = cls(canvas, sig_item.spectrum, current_item=sig_item, dark=dark_item)
+        assert list(graph._line.get_ydata())[0] == pytest.approx(40.0)
+        assert list(graph._line.get_ydata())[-1] == pytest.approx(200.0)
+        graph.update(dark_item.spectrum, [], current_item=dark_item, dark=dark_item)
+        assert list(graph._line.get_ydata())[0] == pytest.approx(10.0)
+        graph.update(sig_item.spectrum, [], current_item=sig_item, dark=dark_item)
+        res = graph.apply_options('display', {'raw_data': False, 'subtract_dark': False})
+        assert res.redraw is True
+        assert list(graph._line.get_ydata())[0] == pytest.approx(50.0)
+        graph.destroy()
+
+    # GraphOverlay subtracts dark from every visible curve & ref; Ratio == (I-D)/(R-D)
+    ovl = GraphOverlay(
+        make_canvas(),
+        sig_item.spectrum,
+        [ref_item, dark_item],
+        options={'reference_scale': {'mode': 'ratio', 'wavelength': 550}},
+        current_item=sig_item,
+        reference=ref_item,
+        dark=dark_item,
+    )
+    sig_y = list(ovl._line_pool.get(sig_item.uid).artist.get_ydata())
+    assert sig_y[0] == pytest.approx(0.4)  # (50 - 10) / (110 - 10)
+    assert sig_y[-1] == pytest.approx(2.0)  # (210 - 10) / (110 - 10)
+    dark_entry = ovl._line_pool.get(dark_item.uid)
+    assert ovl._format_legend_label(dark_entry) == 'Dark [dark]'
+    assert list(dark_entry.artist.get_ydata())[0] == pytest.approx(0.1)  # 10 / (110 - 10)
+    ovl.apply_options(
+        'display', {'raw_data': False, 'show_legend': True, 'subtract_dark': False}
+    )
+    assert list(ovl._line_pool.get(sig_item.uid).artist.get_ydata())[0] == pytest.approx(
+        50.0 / 110.0
+    )
+    ovl.destroy()
+
+
+def test_dark_subtraction_colorimetry_graphs():
+    from tobes_ui.graphs import GraphTM3018  # pylint: disable=import-outside-toplevel
+
+    wls, dark_item, _ref_item, _sig_item = _make_dark_fixture()
+    warm_item = CapturedSpectrum(
+        spectrum=make_spectrum({wl: 100.0 + 0.5 * (wl - 380) for wl in wls}, name='Warm'),
+        visible=True,
+    )
+    for cls in (GraphCIE1931, GraphCRI, GraphTM3018, GraphCES):
+        graph = cls(make_canvas(), warm_item.spectrum, current_item=warm_item, dark=dark_item)
+        assert graph._last_data[0].spd[380] == pytest.approx(90.0)
+        opts = dict(graph._options.get('display', {}))
+        opts['subtract_dark'] = False
+        assert graph.apply_options('display', opts).redraw is True
+        assert graph._last_data[0].spd[380] == pytest.approx(100.0)
+        opts['subtract_dark'] = True
+        graph.apply_options('display', opts)
+        graph.update(dark_item.spectrum, [], current_item=dark_item, dark=dark_item)
+        assert graph._last_data[0].spd[380] == pytest.approx(10.0)
+        graph.destroy()

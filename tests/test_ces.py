@@ -305,7 +305,7 @@ def test_graph_ces_options_store_round_trip():
         build_tm30_reference_option_spec,
     )
 
-    view_spec, ref_spec = GraphCES.OPTION_PANELS
+    _disp_spec, view_spec, ref_spec = GraphCES.OPTION_PANELS
     tm30_ref_spec = build_tm30_reference_option_spec(show_adapt_toggle=False)
     store = GraphOptionsStore()
     assert ref_spec.key == 'tm30_reference' and ref_spec.shared is True

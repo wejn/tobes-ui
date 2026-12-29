@@ -1,13 +1,30 @@
 """Pure NumPy reference-spectrum scaling helpers."""
 
+from dataclasses import replace
 from typing import Literal
 
 import numpy as np
 
-from .spectrometer import SpectrumBounds, SpectrumSeries
+from .spectrometer import Spectrum, SpectrumBounds, SpectrumSeries
 
 ReferenceMode = Literal['none', 'ratio', 'match']
 VALID_REFERENCE_MODES: tuple[str, ...] = ('none', 'ratio', 'match')
+
+
+def align_series(target_wls: np.ndarray, source: SpectrumSeries) -> np.ndarray:
+    """Align source values onto target_wls via linear interpolation (NaN outside overlap)."""
+    if (
+        target_wls.shape == source.wavelengths.shape
+        and np.array_equal(target_wls, source.wavelengths)
+    ):
+        return source.values
+    return np.interp(
+        target_wls,
+        source.wavelengths,
+        source.values,
+        left=np.nan,
+        right=np.nan,
+    )
 
 
 def eval_at_wavelength(series: SpectrumSeries, wavelength: float) -> float | None:
@@ -49,6 +66,68 @@ def build_scaled_series(wavelengths: np.ndarray, values: np.ndarray) -> Spectrum
     return SpectrumSeries(wls, vals, bounds)
 
 
+def subtract_dark_series(
+    series: SpectrumSeries,
+    dark_series: SpectrumSeries,
+) -> SpectrumSeries:
+    """Subtract dark_series from series (preserving negative noise, NaN outside overlap)."""
+    if series.empty or dark_series.empty:
+        return series
+    dark_aligned = align_series(series.wavelengths, dark_series)
+    return build_scaled_series(series.wavelengths, series.values - dark_aligned)
+
+
+def _subtract_dark_spd(
+    spd: dict[int, float],
+    wavelength_range: range,
+    dark: Spectrum,
+) -> tuple[dict[int, float], range]:
+    if not spd:
+        return spd, wavelength_range
+    dark_spd = dark.series(raw=False)
+    if dark_spd.empty:
+        dark_spd = dark.series(raw=True)
+    if dark_spd.empty:
+        return spd, wavelength_range
+    sorted_items = sorted(spd.items(), key=lambda kv: kv[0])
+    keys = [k for k, _v in sorted_items]
+    vals = np.array([v for _k, v in sorted_items], dtype=np.float64)
+    diff = vals - align_series(np.array(keys, dtype=np.float64), dark_spd)
+    finite = np.isfinite(diff)
+    kept_keys = [k for k, ok in zip(keys, finite) if ok]
+    new_spd = {k: float(d) for k, d, ok in zip(keys, diff, finite) if ok}
+    new_range = wavelength_range
+    if len(kept_keys) != len(keys):
+        new_range = range(int(kept_keys[0]), int(kept_keys[-1]) + 1) if kept_keys else range(0, 0)
+    return new_spd, new_range
+
+
+def subtract_dark_spectrum(spectrum: Spectrum, dark: Spectrum) -> Spectrum:
+    """Return a copy of spectrum with dark subtracted on both 1 nm spd and raw grids."""
+    new_spd, new_range = _subtract_dark_spd(spectrum.spd, spectrum.wavelength_range, dark)
+
+    new_raw_wls = spectrum.wavelengths_raw
+    new_raw_vals = spectrum.spd_raw
+    spec_raw = spectrum.series(raw=True)
+    if not spec_raw.empty:
+        dark_raw = dark.series(raw=True)
+        if dark_raw.empty:
+            dark_raw = dark.series(raw=False)
+        if not dark_raw.empty:
+            diff_raw = spec_raw.values - align_series(spec_raw.wavelengths, dark_raw)
+            finite_raw = np.isfinite(diff_raw)
+            new_raw_wls = spec_raw.wavelengths[finite_raw].tolist()
+            new_raw_vals = diff_raw[finite_raw].tolist()
+
+    return replace(
+        spectrum,
+        spd=new_spd,
+        wavelength_range=new_range,
+        wavelengths_raw=new_raw_wls,
+        spd_raw=new_raw_vals,
+    )
+
+
 def _scale_ratio(
     series: SpectrumSeries,
     ref_series: SpectrumSeries,
@@ -58,19 +137,7 @@ def _scale_ratio(
     if not np.isfinite(max_abs_ref) or max_abs_ref == 0.0:
         return (series, False)
 
-    if (
-        series.wavelengths.shape == ref_series.wavelengths.shape
-        and np.array_equal(series.wavelengths, ref_series.wavelengths)
-    ):
-        ref_aligned = ref_series.values
-    else:
-        ref_aligned = np.interp(
-            series.wavelengths,
-            ref_series.wavelengths,
-            ref_series.values,
-            left=np.nan,
-            right=np.nan,
-        )
+    ref_aligned = align_series(series.wavelengths, ref_series)
 
     eps = max(1e-12, 1e-6 * max_abs_ref)
     valid = np.isfinite(ref_aligned) & (np.abs(ref_aligned) > eps)

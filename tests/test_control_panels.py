@@ -146,14 +146,14 @@ def test_display_capture_sampling_and_smoothing_controls_sync(tk_root):
     events = []
     disp = DisplayControl(tk_root, data={'raw_data': True}, on_change=events.append)
     assert not events
-    assert disp.controls_state == {'raw_data': True}
+    assert disp.controls_state == {'raw_data': True, 'subtract_dark': True}
     disp._raw_data.set(False)
     disp._change_cb()
-    assert events == [{'raw_data': False}]
+    assert events == [{'raw_data': False, 'subtract_dark': True}]
     disp.on_change = None
     disp._raw_data.set(True)
     disp._change_cb()
-    assert disp.controls_state == {'raw_data': True}
+    assert disp.controls_state == {'raw_data': True, 'subtract_dark': True}
 
     # CaptureControl
     events.clear()
@@ -197,11 +197,13 @@ def test_reference_scale_and_legend_display_controls_sync(tk_root):
         on_change=events.append,
     )
     assert not events
-    assert disp_leg.controls_state == {'raw_data': False, 'show_legend': False}
+    assert disp_leg.controls_state == {
+        'raw_data': False, 'subtract_dark': True, 'show_legend': False,
+    }
     disp_leg._show_legend.set(True)
     disp_leg._change_cb()
-    assert events == [{'raw_data': False, 'show_legend': True}]
-    assert dict(DisplayControl.DEFAULT_DATA) == {'raw_data': False}
+    assert events == [{'raw_data': False, 'subtract_dark': True, 'show_legend': True}]
+    assert dict(DisplayControl.DEFAULT_DATA) == {'raw_data': False, 'subtract_dark': True}
 
     # DisplayControl with show_raw_data_toggle=False and show_shadows_toggle=True
     events.clear()
@@ -213,14 +215,14 @@ def test_reference_scale_and_legend_display_controls_sync(tk_root):
         on_change=events.append,
     )
     assert not events
-    assert disp_shad.controls_state == {'show_shadows': False}
+    assert disp_shad.controls_state == {'subtract_dark': True, 'show_shadows': False}
     assert disp_shad._raw_data is None
-    assert len(disp_shad.winfo_children()) == 1
+    assert len(disp_shad.winfo_children()) == 2
     disp_shad._show_shadows.set(True)
     disp_shad._change_cb()
-    assert events == [{'show_shadows': True}]
-    assert disp_shad.controls_state == {'show_shadows': True}
-    assert dict(DisplayControl.DEFAULT_DATA) == {'raw_data': False}
+    assert events == [{'subtract_dark': True, 'show_shadows': True}]
+    assert disp_shad.controls_state == {'subtract_dark': True, 'show_shadows': True}
+    assert dict(DisplayControl.DEFAULT_DATA) == {'raw_data': False, 'subtract_dark': True}
 
     # DisplayControl with both raw_data and show_shadows toggles (GraphLine)
     events.clear()
@@ -231,12 +233,16 @@ def test_reference_scale_and_legend_display_controls_sync(tk_root):
         on_change=events.append,
     )
     assert not events
-    assert disp_both.controls_state == {'raw_data': False, 'show_shadows': False}
-    assert len(disp_both.winfo_children()) == 2
+    assert disp_both.controls_state == {
+        'raw_data': False, 'subtract_dark': True, 'show_shadows': False,
+    }
+    assert len(disp_both.winfo_children()) == 3
     disp_both._show_shadows.set(True)
     disp_both._change_cb()
-    assert events == [{'raw_data': False, 'show_shadows': True}]
-    assert disp_both.controls_state == {'raw_data': False, 'show_shadows': True}
+    assert events == [{'raw_data': False, 'subtract_dark': True, 'show_shadows': True}]
+    assert disp_both.controls_state == {
+        'raw_data': False, 'subtract_dark': True, 'show_shadows': True,
+    }
 
     # ReferenceScaleControl
     events.clear()
@@ -315,7 +321,7 @@ def test_graph_options_panel_with_real_controls_does_not_emit_on_init(tk_root):
     # Post-init change propagates cleanly
     panel._controls['display']._raw_data.set(True)
     panel._controls['display']._change_cb()
-    assert events == [('display', {'raw_data': True})]
+    assert events == [('display', {'raw_data': True, 'subtract_dark': True})]
     panel.destroy()
 
 
@@ -804,16 +810,58 @@ def test_display_control_bb_locus_and_isotherms_toggles(tk_root):
         on_change=events.append,
     )
     assert not events
-    assert disp_locus.controls_state == {'show_bb_locus': True, 'show_isotherms': True}
-    assert len(disp_locus.winfo_children()) == 2
+    assert disp_locus.controls_state == {
+        'subtract_dark': True, 'show_bb_locus': True, 'show_isotherms': True,
+    }
+    assert len(disp_locus.winfo_children()) == 3
     disp_locus._show_bb_locus.set(False)
     disp_locus._change_cb()
-    assert events[-1] == {'show_bb_locus': False, 'show_isotherms': True}
+    assert events[-1] == {'subtract_dark': True, 'show_bb_locus': False, 'show_isotherms': True}
     disp_locus._show_isotherms.set(False)
     disp_locus._change_cb()
-    assert events[-1] == {'show_bb_locus': False, 'show_isotherms': False}
-    assert disp_locus.controls_state == {'show_bb_locus': False, 'show_isotherms': False}
+    assert events[-1] == {'subtract_dark': True, 'show_bb_locus': False, 'show_isotherms': False}
+    assert disp_locus.controls_state == {
+        'subtract_dark': True, 'show_bb_locus': False, 'show_isotherms': False,
+    }
     disp_locus.destroy()
+
+
+def test_display_control_dark_available_and_two_column_layout(tk_root):
+    events = []
+    flags = ('show_legend', 'show_shadows', 'show_bb_locus', 'show_isotherms')
+    disp = DisplayControl(
+        tk_root,
+        data={'subtract_dark': True, 'show_shadows': False},
+        show_raw_data_toggle=False,
+        **{f'{name}_toggle': True for name in flags},
+        dark_available=False,
+        on_change=events.append,
+    )
+    assert not events
+    assert str(disp._subtract_dark_cbox.cget('state')) == 'disabled'
+    assert disp._subtract_dark.get() is True
+
+    # 5 toggles -> 2 columns with at most 4 rows (3 rows x 2 cols)
+    grid_infos = [child.grid_info() for child in disp.winfo_children()]
+    assert len(grid_infos) == 5
+    max_row = max(int(info['row']) for info in grid_infos)
+    max_col = max(int(info['column']) for info in grid_infos)
+    assert max_row <= 3  # <= 4 rows (0-indexed)
+    assert max_col == 1  # 2 columns
+
+    # Enabling/disabling dark availability does not emit on_change and preserves checked state
+    disp.set_dark_available(True)
+    assert str(disp._subtract_dark_cbox.cget('state')) == 'normal'
+    assert disp._subtract_dark.get() is True
+    assert not events
+
+    disp._subtract_dark.set(False)
+    disp._change_cb()
+    assert events[-1]['subtract_dark'] is False
+    disp.set_dark_available(False)
+    assert str(disp._subtract_dark_cbox.cget('state')) == 'disabled'
+    assert disp._subtract_dark.get() is False
+    disp.destroy()
 
 
 def test_ces_control_init_state_and_user_change(tk_root):
@@ -1111,3 +1159,38 @@ def test_clamped_spinbox_symlog_mode_preserves_and_crosses_zero(tk_root):
         assert sb.get() == pytest.approx(-10.0)
     finally:
         sb.destroy()
+
+
+def test_live_plot_gui_subtract_dark_checkbox_tracks_dark_role(tk_root):
+    from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import GraphType  # pylint: disable=import-outside-toplevel
+    from tests.test_graph_options import make_spectrum  # pylint: disable=import-outside-toplevel
+
+    top = tk.Toplevel(tk_root)
+    top.overrideredirect(True)
+    dark_spec = make_spectrum({wl: 10.0 for wl in range(380, 781, 20)}, name='Dark')
+    sig_spec = make_spectrum({wl: 100.0 for wl in range(380, 781, 20)}, name='Sig')
+    gui = PlotGUI(
+        top,
+        spectrometer=None,
+        initial_data={'dark.json': dark_spec, 'sig.json': sig_spec},
+        graph_type=GraphType.LINE,
+        refresh_type=RefreshType.DISABLED,
+    )
+    try:
+        disp = gui._graph_options._controls['display']
+        assert str(disp._subtract_dark_cbox.cget('state')) == 'disabled'
+        assert disp._subtract_dark.get() is True
+
+        dark_item = gui._state.history[0]
+        gui.action_dark_change([dark_item.uid], mode='set')
+        assert str(disp._subtract_dark_cbox.cget('state')) == 'normal'
+
+        gui.action_set_graph_type(GraphType.CRI)
+        cri_disp = gui._graph_options._controls['display']
+        assert str(cri_disp._subtract_dark_cbox.cget('state')) == 'normal'
+
+        gui.action_dark_change([], mode='unset')
+        assert str(cri_disp._subtract_dark_cbox.cget('state')) == 'disabled'
+    finally:
+        gui.close()
