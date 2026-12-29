@@ -662,7 +662,7 @@ def test_axis_control_show_log_emits_scale_and_preserves_non_log_default(tk_root
     y_ctrl._change_cb()
     assert events[-1] == {
         'mode': 'auto',
-        'min': 1e-6,
+        'min': 0.0,
         'max': 65535.0,
         'scale': 'log',
     }
@@ -671,7 +671,7 @@ def test_axis_control_show_log_emits_scale_and_preserves_non_log_default(tk_root
     y_ctrl._change_cb()
     assert events[-1] == {
         'mode': 'auto',
-        'min': 1e-6,
+        'min': 0.0,
         'max': 65535.0,
         'scale': 'linear',
     }
@@ -684,7 +684,7 @@ def test_axis_control_show_log_emits_scale_and_preserves_non_log_default(tk_root
     )
     assert y_log._log_scale.get() is True
     assert y_log.controls_state['scale'] == 'log'
-    assert y_log.controls_state['min'] >= AxisControl.LOG_HARD_MIN
+    assert y_log.controls_state['min'] == pytest.approx(0.0)
     y_log.destroy()
 
     xy_log = AxisControl(tk_root, show_vis=True, show_log=True)
@@ -951,27 +951,34 @@ def test_axis_control_include_ref_and_log_clamping(tk_root):
     tk_root.update_idletasks()
     assert str(ctrl._ref_cb.cget('state')) == 'disabled'
 
-    # Toggling Log clamps 0.0 -> 1e-6 visibly in the spinbox
+    # Toggling Log preserves 0.0 visibly in the spinbox (symlog accepts non-positive bounds)
     ctrl._log_scale.set(True)
     ctrl._on_log_toggle()
-    assert ctrl._fixed_min_spinbox.get() == pytest.approx(1e-6)
+    assert ctrl._fixed_min_spinbox.get() == pytest.approx(0.0)
     assert ctrl._fixed_min_spinbox.log_mode is True
-    assert events[-1]['min'] == pytest.approx(1e-6)
+    assert events[-1]['min'] == pytest.approx(0.0)
     assert events[-1]['scale'] == 'log'
 
-    # Both <= 0 clamp safely to (1e-6, 1.0)
+    # Negative/zero bounds are preserved verbatim in symlog mode
     ctrl._log_scale.set(False)
     ctrl._on_log_toggle()
     ctrl._set_fixed_bounds(-10.0, 0.0)
     ctrl._log_scale.set(True)
     ctrl._on_log_toggle()
-    assert ctrl._fixed_min_spinbox.get() == pytest.approx(1e-6)
-    assert ctrl._fixed_max_spinbox.get() == pytest.approx(1.0)
+    assert ctrl._fixed_min_spinbox.get() == pytest.approx(-10.0)
+    assert ctrl._fixed_max_spinbox.get() == pytest.approx(0.0)
 
-    # Small sub-1e-6 positive range (1e-10..1e-8) does NOT collide in log mode
+    ctrl._set_fixed_bounds(-50.0, -5.0)
+    assert ctrl._fixed_min_spinbox.get() == pytest.approx(-50.0)
+    assert ctrl._fixed_max_spinbox.get() == pytest.approx(-5.0)
+
+    # Small sub-1e-6 positive and negative ranges do NOT collide in symlog mode
     ctrl._set_fixed_bounds(1e-10, 1e-8)
     assert ctrl._fixed_min_spinbox.get() == pytest.approx(1e-10)
     assert ctrl._fixed_max_spinbox.get() == pytest.approx(1e-8)
+    ctrl._set_fixed_bounds(-1e-8, -1e-10)
+    assert ctrl._fixed_min_spinbox.get() == pytest.approx(-1e-8)
+    assert ctrl._fixed_max_spinbox.get() == pytest.approx(-1e-10)
 
     # Back to Auto re-enables +Ref and emits include_ref=True when checked
     ctrl._mode.set('auto')
@@ -982,13 +989,21 @@ def test_axis_control_include_ref_and_log_clamping(tk_root):
     assert events[-1]['include_ref'] is True
     ctrl.destroy()
 
+
+def test_axis_control_lim_fetcher_copies_negative_symlog_bounds(tk_root):
     # With lim_fetcher, Auto stays alone in col 0 while +Ref and (→ Fixed) share col 1
     ctrl_both = AxisControl(
         tk_root,
         show_log=True,
         show_include_ref=True,
-        lim_fetcher=lambda: (1.0, 100.0),
+        absolute_limits=(-1e6, 1e9),
+        lim_fetcher=lambda: (-25.0, 100.0),
     )
+    ctrl_both._log_scale.set(True)
+    ctrl_both._on_log_toggle()
+    ctrl_both._on_to_fixed_click(None)
+    assert ctrl_both._fixed_min_spinbox.get() == pytest.approx(-25.0)
+    assert ctrl_both._fixed_max_spinbox.get() == pytest.approx(100.0)
     auto_both = next(
         w for w in ctrl_both.winfo_children()
         if isinstance(w, ttk.Radiobutton) and w.cget('text') == 'Auto'
@@ -1064,3 +1079,35 @@ def test_clamped_spinbox_strip_modifiers_ctrl_keys_and_log_mode(tk_root):
         assert sb.get() == pytest.approx(1e-7)
     finally:
         top.destroy()
+
+
+def test_clamped_spinbox_symlog_mode_preserves_and_crosses_zero(tk_root):
+    from tobes_ui.controls.common import ClampedSpinbox  # pylint: disable=import-outside-toplevel
+
+    sb = ClampedSpinbox(
+        tk_root,
+        min_val=-1e6,
+        max_val=1e9,
+        initial=0.0,
+        allow_float=True,
+        increment=1.0,
+        width=8,
+    )
+    try:
+        assert sb.set_log_mode(
+            True, clamp_default=1e-6, hard_min=1e-12, allow_nonpositive=True
+        ) is False
+        assert sb.get() == pytest.approx(0.0)
+        sb._perform_step(-1)
+        assert sb.get() == pytest.approx(-1e-6)
+        sb._perform_step(1)
+        assert sb.get() == pytest.approx(0.0)
+        sb._perform_step(1)
+        assert sb.get() == pytest.approx(1e-6)
+        sb.set(-10.0)
+        assert sb.set_log_mode(
+            True, clamp_default=1e-6, hard_min=1e-12, allow_nonpositive=True
+        ) is False
+        assert sb.get() == pytest.approx(-10.0)
+    finally:
+        sb.destroy()

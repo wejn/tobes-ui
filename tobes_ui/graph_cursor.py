@@ -241,15 +241,21 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
                 label='_nolegend_',
             )
 
+    def _is_above_midpoint(self, y: float, y0: float, y1: float, *, log_y: bool) -> bool:
+        if log_y:
+            y_tr = self._axis.yaxis.get_transform()
+            s0, s1, sy = (float(y_tr.transform(v)) for v in (y0, y1, y))
+            if math.isfinite(s0) and math.isfinite(s1) and math.isfinite(sy):
+                return sy > 0.5 * (s0 + s1)
+            if y0 > 0 and y1 > 0:
+                return y > math.sqrt(y0 * y1)
+        return y > 0.5 * (y0 + y1)
+
     def _quadrant(self, x: float, y: float, *, log_y: bool) -> tuple[int, int, str, str]:
         x0, x1 = self._axis.get_xlim()
         y0, y1 = self._axis.get_ylim()
-        x_mid = 0.5 * (x0 + x1)
-        ha, dx = ('right', -12) if x > x_mid else ('left', 12)
-        y_mid = (
-            math.sqrt(y0 * y1) if (log_y and y0 > 0 and y1 > 0) else 0.5 * (y0 + y1)
-        )
-        va, dy = ('top', -12) if y > y_mid else ('bottom', 12)
+        ha, dx = ('right', -12) if x > 0.5 * (x0 + x1) else ('left', 12)
+        va, dy = ('top', -12) if self._is_above_midpoint(y, y0, y1, log_y=log_y) else ('bottom', 12)
         return dx, dy, ha, va
 
     def _position_annotation(
@@ -286,7 +292,11 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
         y0, y1 = self._axis.get_ylim()
         anchor_y = readout.y if readout.y is not None else min(y0, y1)
         ax_bounds = tuple(round(v, 1) for v in self._axis.bbox.bounds)
-        state = (readout, anchor_y, self._axis.get_xlim(), (y0, y1), ax_bounds)
+        y_scale = (
+            self._axis.get_yscale(),
+            getattr(self._axis.yaxis.get_transform(), 'linthresh', None),
+        )
+        state = (readout, anchor_y, self._axis.get_xlim(), (y0, y1), y_scale, ax_bounds)
         if self.visible and state == self.state_token:
             return False
 

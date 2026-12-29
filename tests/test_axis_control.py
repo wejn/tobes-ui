@@ -2,6 +2,8 @@
 
 # pylint: disable=missing-function-docstring,missing-class-docstring
 
+import math
+
 import pytest
 
 from tobes_ui.controls.axis_control import AxisControl, compute_axis_increment
@@ -167,3 +169,29 @@ def test_format_step_step_linear_and_step_log():
     assert step_log(1e-12, -1, min_val=1e-12) == pytest.approx(1e-12)
     assert step_log(1e-12, -1, fine=True, min_val=1e-12) == pytest.approx(1e-12)
     assert step_log(1e9, 1, max_val=1e9) == pytest.approx(1e9)
+
+
+def test_step_symlog():
+    from tobes_ui.controls.common import step_symlog  # pylint: disable=import-outside-toplevel
+
+    assert step_symlog(0.0, 1, zero_step=1e-6) == pytest.approx(1e-6)
+    assert step_symlog(0.0, -1, zero_step=1e-6) == pytest.approx(-1e-6)
+    assert step_symlog(1e-6, -1, zero_step=1e-6) == 0.0
+    assert step_symlog(-1e-6, 1, zero_step=1e-6) == 0.0
+    assert step_symlog(1e-6, 1, zero_step=1e-6) == pytest.approx(2e-6)
+    assert step_symlog(-1e-6, -1, zero_step=1e-6) == pytest.approx(-2e-6)
+    assert step_symlog(-2.0, 1) == pytest.approx(-1.0)
+    assert step_symlog(-2.0, -1) == pytest.approx(-5.0)
+    assert step_symlog(-1.0, 1, coarse=True) == pytest.approx(-0.1)
+    assert step_symlog(-1.0, -1, mode='decade') == pytest.approx(-10.0)
+    assert step_symlog(-1.0, 1, fine=True) == pytest.approx(-0.9)
+    assert step_symlog(-1.0, -1, fine=True) == pytest.approx(-1.1)
+    assert step_symlog(1e-8, 1, zero_step=1e-6) == pytest.approx(2e-8)
+    assert step_symlog(1e-8, -1, zero_step=1e-6) == pytest.approx(5e-9)
+    assert step_symlog(-1e-8, 1, zero_step=1e-6) == pytest.approx(-5e-9)
+    assert step_symlog(1e-12, -1, zero_step=1e-6) == 0.0
+    assert step_symlog(-1e-12, 1, zero_step=1e-6) == 0.0
+    assert step_symlog(-1e6, -1, min_val=-1e6) == pytest.approx(-1e6)
+    assert step_symlog(1e9, 1, max_val=1e9) == pytest.approx(1e9)
+    zero_norm = step_symlog(-0.0, 0)
+    assert zero_norm == 0.0 and math.copysign(1.0, zero_norm) > 0.0

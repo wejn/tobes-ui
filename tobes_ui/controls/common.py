@@ -178,6 +178,77 @@ def step_log(  # pylint: disable=too-many-arguments
     return _clamp(new_val, lo, hi)
 
 
+def _step_symlog_pos(  # pylint: disable=too-many-arguments
+    mag: float,
+    mag_dir: int,
+    *,
+    mode: str,
+    coarse: bool,
+    fine: bool,
+    zero_step: float,
+    max_abs: float,
+) -> float:
+    """Step a positive magnitude outward (+1) or toward zero (-1) on a symlog scale."""
+    next_mag = step_log(
+        mag,
+        mag_dir,
+        mode=mode,
+        coarse=coarse,
+        fine=fine,
+        min_val=LOG_MIN_HARD_FLOOR,
+        max_val=max(LOG_MIN_HARD_FLOOR, max_abs),
+    )
+    if mag_dir < 0:
+        eps = zero_step * 1e-9
+        if not fine and next_mag < zero_step - eps <= mag:
+            return 0.0
+        if mag <= LOG_MIN_HARD_FLOOR * (1.0 + 1e-9):
+            return 0.0
+    return next_mag
+
+
+def step_symlog(  # pylint: disable=too-many-arguments
+    val: float,
+    direction: int,
+    *,
+    mode: str = '1-2-5',
+    coarse: bool = False,
+    fine: bool = False,
+    min_val: float = -LOG_MAX_DEFAULT,
+    max_val: float = LOG_MAX_DEFAULT,
+    zero_step: float = 1e-6,
+) -> float:
+    """Step a signed value symmetrically on a logarithmic scale, crossing zero cleanly."""
+    lo, hi = float(min_val), max(float(min_val), float(max_val))
+    z_step = (
+        max(LOG_MIN_HARD_FLOOR, float(zero_step))
+        if math.isfinite(zero_step) and zero_step > 0.0
+        else LOG_MIN_HARD_FLOOR
+    )
+    cur = float(val) if math.isfinite(val) else 0.0
+    if direction == 0:
+        return 0.0 if (res := _clamp(cur, lo, hi)) == 0.0 else res
+
+    if cur == 0.0:
+        new_val = (1 if direction > 0 else -1) * z_step
+    else:
+        new_val = math.copysign(
+            _step_symlog_pos(
+                abs(cur),
+                (1 if direction > 0 else -1) if cur > 0.0 else (-1 if direction > 0 else 1),
+                mode=mode,
+                coarse=coarse,
+                fine=fine,
+                zero_step=z_step,
+                max_abs=max(abs(lo), abs(hi), abs(cur), z_step),
+            ),
+            cur,
+        )
+
+    res = _clamp(new_val, lo, hi)
+    return 0.0 if res == 0.0 else res
+
+
 class _StepStrip(tk.Canvas):  # pylint: disable=too-many-ancestors
     """Compact step-order indicator strip positioned directly above a spinbox."""
 
@@ -268,6 +339,8 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
         self._max_step = kwargs.pop('max_step', None)
         self._show_step_strip = bool(kwargs.pop('show_step_strip', True))
         self._log_mode = bool(kwargs.pop('log_mode', False))
+        self._log_allow_nonpositive = bool(kwargs.pop('log_allow_nonpositive', False))
+        self._log_zero_step = float(kwargs.pop('log_zero_step', 1e-6))
         log_step_mode = kwargs.pop('log_step_mode', '1-2-5')
         self._log_step_mode = log_step_mode if log_step_mode in ('1-2-5', 'decade') else '1-2-5'
         self._user_step = None
@@ -439,15 +512,27 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
         old_val = self.get()
         lo, hi = self.min_val, self.max_val
         if self._log_mode:
-            new_val = step_log(
-                float(old_val),
-                direction,
-                mode=self._log_step_mode,
-                coarse=coarse,
-                fine=fine,
-                min_val=max(LOG_MIN_HARD_FLOOR, float(lo)),
-                max_val=float(hi),
-            )
+            if self._log_allow_nonpositive:
+                new_val = step_symlog(
+                    float(old_val),
+                    direction,
+                    mode=self._log_step_mode,
+                    coarse=coarse,
+                    fine=fine,
+                    min_val=float(lo),
+                    max_val=float(hi),
+                    zero_step=self._log_zero_step,
+                )
+            else:
+                new_val = step_log(
+                    float(old_val),
+                    direction,
+                    mode=self._log_step_mode,
+                    coarse=coarse,
+                    fine=fine,
+                    min_val=max(LOG_MIN_HARD_FLOOR, float(lo)),
+                    max_val=float(hi),
+                )
         else:
             new_val = step_linear(
                 float(old_val),
@@ -507,17 +592,20 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
         """Whether multiplicative logarithmic stepping is active."""
         return self._log_mode
 
-    def set_log_mode(
+    def set_log_mode(  # pylint: disable=too-many-arguments
         self,
         enabled: bool,
         *,
         clamp_default: float = 1e-6,
         hard_min: float = LOG_MIN_HARD_FLOOR,
+        allow_nonpositive: bool = False,
     ) -> bool:
-        """Toggle log stepping mode and clamp non-positive values; return True if clamped."""
+        """Toggle log stepping mode; clamp non-positive values unless allow_nonpositive."""
         self._log_mode = bool(enabled)
+        self._log_allow_nonpositive = bool(allow_nonpositive)
+        self._log_zero_step = max(hard_min, float(clamp_default))
         clamped = False
-        if self._log_mode:
+        if self._log_mode and not self._log_allow_nonpositive:
             cur = self.get()
             if cur <= 0:
                 target = max(hard_min, clamp_default)

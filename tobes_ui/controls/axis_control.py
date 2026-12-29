@@ -61,9 +61,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
         return log_var is not None and bool(log_var.get())
 
     def _effective_abs_min(self) -> float:
-        """Return lower bound respecting positive-only domain in log mode."""
-        if self._is_log():
-            return max(self.LOG_HARD_MIN, float(self._absolute_limits[0]))
+        """Return configured lower bound (symlog accepts negative and zero values)."""
         return self._absolute_limits[0]
 
     def _effective_gap(self, ref_val: float) -> float:
@@ -94,29 +92,15 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
                 sb.reset_user_step()
 
     def _sync_log_mode(self):
-        """Sync log stepping mode and clamp non-positive values visibly in spinboxes."""
+        """Sync symmetric log stepping mode on both spinboxes without clamping negatives."""
         is_log = self._is_log()
-        if is_log:
-            orig_lo = float(self._fixed_min_spinbox.get())
-            orig_hi = float(self._fixed_max_spinbox.get())
-            lo, hi = orig_lo, orig_hi
-            abs_hi = float(self._absolute_limits[1])
-            if hi <= self.LOG_HARD_MIN:
-                hi = min(abs_hi, 1.0)
-                lo = max(self.LOG_HARD_MIN, min(self.LOG_MIN_DEFAULT, hi / 10.0))
-            elif lo <= 0:
-                lo = max(self.LOG_HARD_MIN, min(self.LOG_MIN_DEFAULT, hi / 10.0))
-            elif lo < self.LOG_HARD_MIN:
-                lo = self.LOG_HARD_MIN
-            lo = min(lo, hi - self._effective_gap(hi))
-            if lo != orig_lo or hi != orig_hi:
-                self._set_fixed_bounds(lo, hi, reset_steps=False)
         for sb in (self._fixed_min_spinbox, self._fixed_max_spinbox):
             if hasattr(sb, 'set_log_mode'):
                 sb.set_log_mode(
                     is_log,
                     clamp_default=self.LOG_MIN_DEFAULT,
                     hard_min=self.LOG_HARD_MIN,
+                    allow_nonpositive=True,
                 )
         self._sync_spinboxes()
 
@@ -226,7 +210,7 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
             log_cb = ttk.Checkbutton(
                 self, text="Log", variable=self._log_scale, command=self._on_log_toggle
             )
-            ToolTip(log_cb, "Use logarithmic scale")
+            ToolTip(log_cb, "Use symmetric logarithmic scale")
 
         # --- Layout ---
         if row0_right is None:

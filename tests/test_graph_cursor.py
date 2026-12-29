@@ -123,10 +123,10 @@ def test_xy_graph_cursor_lazy_creation_snapping_dedup_leave_and_destroy():
         assert not ax.texts
 
 
-def test_xy_graph_live_update_refreshes_hover_and_log_y_masks_nonpositive_dot():
+def test_xy_graph_live_update_refreshes_hover_and_symlog_y_shows_nonpositive_dot():
     canvas = make_canvas()
     agg = FigureCanvasAgg(canvas.figure)
-    spec1 = make_spectrum({400: 10.0, 500: 0.0, 550: 400.0, 700: 100.0})
+    spec1 = make_spectrum({400: -15.0, 500: 0.0, 550: 400.0, 700: 100.0})
     graph = GraphLine(canvas, spectrum=spec1)
     ax = canvas.axis
 
@@ -135,30 +135,70 @@ def test_xy_graph_live_update_refreshes_hover_and_log_y_masks_nonpositive_dot():
     assert graph._cursor._dot.get_visible() is True
     assert graph._cursor._annot.get_text() == 'λ: 500.0 nm\nValue: 0.0000'
 
-    # Switch to log-Y: dot hidden at non-positive point while readout text remains visible
-    graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})
-    assert graph._cursor.visible is True
-    assert graph._cursor._dot.get_visible() is False
-    assert graph._cursor._annot.get_visible() is True
-    assert graph._cursor._annot.get_text() == 'λ: 500.0 nm\nValue: 0.0000'
-    agg.draw()
+    # Switch to symlog-Y: dot stays visible at 0.0 and negative points
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})
+        assert ax.get_yscale() == 'symlog'
+        assert graph._cursor.visible is True
+        assert graph._cursor._dot.get_visible() is True
+        assert list(graph._cursor._dot.get_ydata()) == pytest.approx([0.0])
+        assert graph._cursor._annot.get_visible() is True
+        assert graph._cursor._annot.get_text() == 'λ: 500.0 nm\nValue: 0.0000'
+        agg.draw()
 
-    # Hover positive point near right edge in log-Y: placed strictly left & inside axes
-    assert graph.on_motion(_motion(ax, 700.0)) is True
-    assert graph._cursor._dot.get_visible() is True
-    renderer = agg.get_renderer()
-    ax_bb = ax.get_window_extent(renderer)
-    patch_bb = graph._cursor._annot.get_bbox_patch().get_window_extent(renderer)
-    assert patch_bb.x1 < ax.transData.transform((700.0, 100.0))[0]
-    assert patch_bb.x0 >= ax_bb.x0 and patch_bb.x1 <= ax_bb.x1
-    assert patch_bb.y0 >= ax_bb.y0 and patch_bb.y1 <= ax_bb.y1
+        assert graph.on_motion(_motion(ax, 400.0)) is True
+        assert graph._cursor._dot.get_visible() is True
+        assert list(graph._cursor._dot.get_ydata()) == pytest.approx([-15.0])
+        assert graph._cursor._annot.get_text() == 'λ: 400.0 nm\nValue: -15.0000'
+        agg.draw()
 
-    # Live capture updates refresh the hovered point value automatically
-    spec2 = make_spectrum({400: 10.0, 500: 5e-5, 550: 400.0, 700: 250.0})
-    graph.update(spec2)
-    assert graph._cursor._annot.get_text() == 'λ: 700.0 nm\nValue: 250.0000'
-    assert graph.on_motion(_motion(ax, 500.0)) is True
-    assert graph._cursor._annot.get_text() == 'λ: 500.0 nm\nValue: 5.000e-05'
+        # Hover positive point near right edge in symlog-Y: placed strictly left & inside axes
+        assert graph.on_motion(_motion(ax, 700.0)) is True
+        assert graph._cursor._dot.get_visible() is True
+        renderer = agg.get_renderer()
+        ax_bb = ax.get_window_extent(renderer)
+        patch_bb = graph._cursor._annot.get_bbox_patch().get_window_extent(renderer)
+        assert patch_bb.x1 < ax.transData.transform((700.0, 100.0))[0]
+        assert patch_bb.x0 >= ax_bb.x0 and patch_bb.x1 <= ax_bb.x1
+        assert patch_bb.y0 >= ax_bb.y0 and patch_bb.y1 <= ax_bb.y1
+
+        # Live capture updates refresh the hovered point value automatically
+        spec2 = make_spectrum({400: -15.0, 500: 5e-5, 550: 400.0, 700: 250.0})
+        graph.update(spec2)
+        assert graph._cursor._annot.get_text() == 'λ: 700.0 nm\nValue: 250.0000'
+        assert graph.on_motion(_motion(ax, 500.0)) is True
+        assert graph._cursor._annot.get_text() == 'λ: 500.0 nm\nValue: 5.000e-05'
+
+        # Toggling linear <-> symlog with identical fixed ylim refreshes cursor state
+        graph.apply_options('y_axis', {'mode': 'fixed', 'min': 1.0, 'max': 500.0, 'scale': 'log'})
+        assert graph.on_motion(_motion(ax, 700.0)) is True
+        tok_symlog = graph._cursor.state_token
+        graph.apply_options(
+            'y_axis', {'mode': 'fixed', 'min': 1.0, 'max': 500.0, 'scale': 'linear'}
+        )
+        tok_linear = graph._cursor.state_token
+        assert tok_linear != tok_symlog
+
+
+def test_graph_overlay_symlog_y_shows_nonpositive_dot():
+    ovl_canvas = make_canvas()
+    ovl_agg = FigureCanvasAgg(ovl_canvas.figure)
+    ovl_cur = CapturedSpectrum(
+        spectrum=make_spectrum({400: -12.0, 500: 0.0, 600: 200.0}, name='neg'),
+        visible=True,
+    )
+    ovl = GraphOverlay(ovl_canvas, options={'y_axis': {'mode': 'auto', 'scale': 'log'}})
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        ovl.update(ovl_cur.spectrum, [], current_item=ovl_cur)
+        assert ovl.on_motion(_motion(ovl_canvas.axis, 400.0)) is True
+        assert ovl._cursor._dot.get_visible() is True
+        assert list(ovl._cursor._dot.get_ydata()) == pytest.approx([-12.0])
+        assert ovl.on_motion(_motion(ovl_canvas.axis, 500.0)) is True
+        assert ovl._cursor._dot.get_visible() is True
+        assert list(ovl._cursor._dot.get_ydata()) == pytest.approx([0.0])
+        ovl_agg.draw()
 
 
 def test_graph_overlay_cursor_diff_table_and_legend_toggle():

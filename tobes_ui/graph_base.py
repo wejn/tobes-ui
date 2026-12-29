@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import math
 
 import matplotlib as mpl
+import matplotlib.scale as mscale
+import numpy as np
 
 from .app_settings import (
     DEFAULT_BLACKBODY_ALPHA,
@@ -243,12 +245,14 @@ class XYGraph(Graph, ABC):
     SUPPORTS_SPECTRUM_BANDS: bool = True
     SUPPORTS_VISIBLE_BANDS: bool = True
     Y_MARGIN = 1.05  # 5% margin past Y extremes
-    LOG_MARGIN_FRAC = 0.05  # 5% symmetric margin in log10 space
+    LOG_MARGIN_FRAC = 0.05  # 5% symmetric margin in log/symlog space
+    SYMLOG_DECADES = 3.0  # linear zone starts 3..4 decades below peak
+    SYMLOG_LINSCALE = 0.5  # keep [-linthresh, +linthresh] compact (~1 decade total)
+    SYMLOG_SUBS = tuple(range(2, 10))
     DEFAULT_XLIM = (380, 780)
     DEFAULT_YLIM = (0.0, 1020.0)
     DEFAULT_LOG_YLIM = (1.0, 1020.0)
-    LOG_EMPTY_YLIM = (1e-3, 1.0)
-    LOG_MIN_FALLBACK = 1e-6
+    LOG_EMPTY_YLIM = (-1.0, 1.0)
     LOG_HARD_MIN = 1e-12
     DEFAULT_XLABEL = 'Wavelength $\\lambda$ (nm, 1 nm grid)'
     RAW_XLABEL = 'Wavelength $\\lambda$ (nm, raw)'
@@ -408,7 +412,7 @@ class XYGraph(Graph, ABC):
         if pt is None:
             return None
         wl, val = pt
-        dot_y = None if (self._log_y and val <= 0) else val
+        dot_y = val
         wl_str = format_cursor_wavelength(wl, raw=self._use_raw)
         return CursorReadout(
             x=wl,
@@ -456,18 +460,14 @@ class XYGraph(Graph, ABC):
         return [b for s in spectra if (b := _spectrum_bounds(s, raw=raw)) is not None]
 
     @classmethod
-    def _resolve_fixed_limit(cls, lo, hi, default_lim, *, log_y: bool):
-        if lo is None or hi is None or lo >= hi:
+    def _resolve_fixed_limit(cls, lo, hi, default_lim):
+        if (
+            lo is None
+            or hi is None
+            or not (math.isfinite(lo) and math.isfinite(hi))
+            or lo >= hi
+        ):
             return default_lim
-        if log_y:
-            if hi <= 0:
-                return default_lim
-            if lo <= 0:
-                lo = max(cls.LOG_HARD_MIN, min(cls.LOG_MIN_FALLBACK, hi * 1e-3))
-            elif lo < cls.LOG_HARD_MIN:
-                lo = cls.LOG_HARD_MIN
-            if lo >= hi:
-                return default_lim
         return (lo, hi)
 
     def _resolve_limit(self, opt, axis, spectrum, additional_items):
@@ -482,7 +482,7 @@ class XYGraph(Graph, ABC):
 
         if mode == 'fixed':
             return self._resolve_fixed_limit(
-                opt.get('min'), opt.get('max'), default_lim, log_y=log_y
+                opt.get('min'), opt.get('max'), default_lim
             )
 
         if mode == 'vis' and axis == 'x':
@@ -500,24 +500,75 @@ class XYGraph(Graph, ABC):
         return self._y_limits_from_bounds(bounds, log_scale=log_y)
 
     @classmethod
+    def _symlog_linthresh(cls, lo: float, hi: float) -> float:
+        """Choose adaptive symlog linear threshold for data/view bounds (lo, hi)."""
+        if not (math.isfinite(lo) and math.isfinite(hi)):
+            return 1.0
+        if lo > 0.0 and hi > 0.0:
+            return max(
+                cls.LOG_HARD_MIN,
+                10.0 ** math.floor(math.log10(max(lo, cls.LOG_HARD_MIN))),
+            )
+        if lo < 0.0 and hi < 0.0:
+            return max(
+                cls.LOG_HARD_MIN,
+                10.0 ** math.floor(math.log10(max(abs(hi), cls.LOG_HARD_MIN))),
+            )
+        max_abs = max(abs(lo), abs(hi))
+        if max_abs <= 0.0:
+            return 1.0
+        return max(
+            cls.LOG_HARD_MIN,
+            10.0 ** math.floor(math.log10(max_abs) - cls.SYMLOG_DECADES),
+        )
+
+    @classmethod
+    def _symlog_limits(cls, lo: float, hi: float) -> tuple[float, float]:
+        """Compute padded (min, max) Y limits in symmetric log space."""
+        if not (math.isfinite(lo) and math.isfinite(hi)) or (lo == 0.0 and hi == 0.0):
+            return cls.LOG_EMPTY_YLIM
+        if lo > 0.0 or hi < 0.0:
+            a, b = (lo, hi) if lo > 0.0 else (abs(hi), abs(lo))
+            if a >= b:
+                span = (a / 10.0, b * 10.0)
+            else:
+                pad = 10.0 ** (cls.LOG_MARGIN_FRAC * math.log10(b / a))
+                span = (a / pad, b * pad)
+            return span if lo > 0.0 else (-span[1], -span[0])
+
+        tr = mscale.SymmetricalLogTransform(
+            base=10,
+            linthresh=cls._symlog_linthresh(lo, hi),
+            linscale=cls.SYMLOG_LINSCALE,
+        )
+        s_lo, s_hi = map(float, tr.transform_non_affine(np.array([lo, hi], dtype=float)))
+        margin = cls.LOG_MARGIN_FRAC * (s_hi - s_lo)
+        out_lo, out_hi = map(
+            float,
+            tr.inverted().transform_non_affine(
+                np.array(
+                    [
+                        s_lo if lo == 0.0 else s_lo - margin,
+                        s_hi if hi == 0.0 else s_hi + margin,
+                    ],
+                    dtype=float,
+                )
+            ),
+        )
+        res = (0.0 if lo == 0.0 else out_lo, 0.0 if hi == 0.0 else out_hi)
+        if math.isfinite(res[0]) and math.isfinite(res[1]) and res[0] < res[1]:
+            return res
+        return cls.LOG_EMPTY_YLIM
+
+    @classmethod
     def _y_limits_from_bounds(cls, bounds, *, log_scale: bool = False):
         """Compute (min, max) Y limits from a non-empty list of SpectrumBounds."""
-        if log_scale:
-            pos_mins = [
-                b.y_min_pos for b in bounds
-                if b.y_min_pos is not None and b.y_min_pos > 0
-            ]
-            hi = max(b.y_max for b in bounds)
-            if not pos_mins or hi <= 0:
-                return cls.LOG_EMPTY_YLIM
-            lo = min(pos_mins)
-            if lo >= hi:
-                return (lo / 10.0, hi * 10.0)
-            pad = 10.0 ** (cls.LOG_MARGIN_FRAC * math.log10(hi / lo))
-            return (lo / pad, hi * pad)
-
         lo = min(b.y_min for b in bounds)
         hi = max(b.y_max for b in bounds)
+        if not (math.isfinite(lo) and math.isfinite(hi)):
+            return cls.LOG_EMPTY_YLIM if log_scale else cls.DEFAULT_YLIM
+        if log_scale:
+            return cls._symlog_limits(lo, hi)
         if lo >= 0:
             return (0.0, 1.0) if hi <= 0 else (0.0, hi * (2.0 if lo == hi else cls.Y_MARGIN))
         if hi <= 0:
@@ -532,12 +583,18 @@ class XYGraph(Graph, ABC):
 
     def _apply_y_limit(self):
         """Apply current Y scale and limits to the matplotlib axis without warnings."""
-        target_scale = 'log' if self._log_y else 'linear'
+        target_scale = 'symlog' if self._log_y else 'linear'
         current_scale = self._axis.get_yscale()
-        if target_scale == 'log':
-            if current_scale != 'log':
-                self._axis.set_ylim(*self._ylim)
-                self._axis.set_yscale('log', nonpositive='mask')
+        if target_scale == 'symlog':
+            linthresh = self._symlog_linthresh(*self._ylim)
+            cur_lt = getattr(self._axis.yaxis.get_transform(), 'linthresh', None)
+            if current_scale != 'symlog' or cur_lt != linthresh:
+                self._axis.set_yscale(
+                    'symlog',
+                    linthresh=linthresh,
+                    linscale=self.SYMLOG_LINSCALE,
+                    subs=self.SYMLOG_SUBS,
+                )
             self._axis.set_ylim(*self._ylim)
         else:
             if current_scale != 'linear':

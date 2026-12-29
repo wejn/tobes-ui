@@ -697,7 +697,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             )
             monospace = True
 
-        dot_y = None if (cur_val is None or (self._log_y and cur_val <= 0)) else cur_val
+        dot_y = cur_val
         return CursorReadout(
             x=snap_wl,
             y=dot_y,
