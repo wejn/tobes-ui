@@ -54,15 +54,24 @@ description: >-
 
 ## 3. Adding a New File Loader
 1. Create `tobes_ui/loaders/<name>.py` without shadowing stdlib modules
-   (e.g., `plain_csv.py`, not `csv.py`); keep alphabetical load order in mind
-   so generic fallback loaders register after specialized device formats.
-2. Subclass `Loader` with `registered_types=[...]` and implement
-   `@classmethod def from_file(cls, file: str) -> Spectrum`.
-3. Strictly reject malformed files and other known formats so auto-detection
-   falls through cleanly.
-4. Add tests in `tests/test_loaders.py` covering explicit `type:` and `type=`
-   prefixes, auto-detection, Liskov contract, and rejection of existing
-   `examples/` device files.
+   (e.g., `plain_csv.py`, not `csv.py`).
+2. Subclass `Loader` with `registered_types=[...]` (default `priority=0` for
+   specialized device formats; higher values such as `priority=100` for
+   generic fallbacks so specialized loaders always win auto-detection) and
+   implement `@classmethod def from_file(cls, file: str) -> Spectrum`.
+3. Decode text formats strictly as `utf-8-sig` (reject NUL bytes / non-UTF-8
+   rather than falling back to Latin-1/cp1252) and reject malformed inputs so
+   auto-detection falls through cleanly.
+4. If adding new file extensions, keep `OPEN_FILETYPE_MAP` /
+   `_OPEN_EXT_TO_KEY` in `tobes_ui/spectrum_io.py` and `OPEN_FILE_TYPE_MODES`
+   in `tobes_ui/app_settings.py` in sync.
+5. Add loader unit tests in `tests/test_loaders.py` (explicit `type:` /
+   `type=` prefixes, auto-detection, priority ordering, Liskov contract,
+   `examples/` interactions) **and** end-to-end live-Tk coverage in
+   `tests/test_e2e_file_loading.py` loading real files through `Loader.load`
+   → `SpectrumIO` → `PlotGUI` across all `GraphType`s under `pytest -W error`
+   (including UV-only, negative, and sparse-grid edge cases the format can
+   produce).
 
 ## 4. Adding an `AppSettings` Option
 1. Add default constant, validator, field, `to_dict`/`from_dict` handling

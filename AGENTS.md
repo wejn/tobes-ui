@@ -14,6 +14,7 @@
 - Do not ignore `RuntimeWarning` from `colour`/`numpy` or Matplotlib `UserWarning` (`constrained_layout` collapse) — fix the underlying validation or layout bug.
 - Run `pylint` across all modified/new modules *together* (not only one file at a time) so cross-file duplicate-code (`R0801`) is caught and the combined run scores `10.00/10`.
 - **Config & global-state isolation:** Tests must never read or write the user's real `~/.config/tobes-ui` (or `%APPDATA%`) or leak global state (`icon_size`, `LOGGER.level`). Preserve and extend the autouse isolation fixture in `tests/conftest.py`.
+- **End-to-end file-format verification:** When adding or changing a file loader or supported format, do not stop at loader-only unit tests or GUI tests that mock `Loader.load`. Exercise real sample files on disk through `Loader.load` → `SpectrumIO` → live `PlotGUI` across **all `GraphType`s** (plus log/linear Y and `raw_data` toggles) under `-W error` so downstream colorimetry/rendering bugs on UV-only, negative, or sparse-grid spectra are caught.
 
 ## Live-Tk Tests (Tiling WMs & HiDPI)
 - Never rely on default window placement or stacking-WM sizing — the maintainer uses a tiling WM (`xmonad`) and HiDPI / scaled fonts.
@@ -43,7 +44,7 @@
 - **Cross-platform & packaging:**
   - Support both `type:target` and Windows-friendly `type=target` via `tobes_ui/types.py` helpers, and sanitize generated filenames for all platforms.
   - Package icons under `tobes_ui/icons/*.png` and load via `importlib.resources`; keep `tests*` excluded in `pyproject.toml`.
-  - Loader plugins inherit `Loader` (`from_file(cls, file: str) -> Spectrum`), avoid shadowing stdlib module names (e.g., `plain_csv.py`), and strictly reject foreign formats so auto-detection remains unambiguous.
+  - Loader plugins inherit `Loader` (`from_file(cls, file: str) -> Spectrum`, optional `priority: int = 0` so generic fallbacks like `CsvLoader` at `priority=100` always run after specialized loaders), avoid shadowing stdlib module names (e.g., `plain_csv.py`), stay strict `utf-8-sig` for text formats (no `latin-1`/`cp1252` fallback), and reject malformed/ambiguous inputs cleanly.
 
 ## Misc
 - **Spectral overlays & standards:**
