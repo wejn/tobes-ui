@@ -394,15 +394,15 @@ class OceanOpticsSpectrometer(Spectrometer, registered_types = ['oo', 'ocean', '
                     case (False, False):
                         pass
                     case (True, False):
-                        intensities = np.maximum(intensities - dark_mean, 0.0)
+                        intensities = intensities - dark_mean
                     case (False, True):
-                        if self._consts.nonlinearity_coeffs:
+                        if self._consts.nonlinearity_coeffs is not None:
                             new_int = intensities - dark_mean
                             new_int /= np.polyval(self._consts.nonlinearity_coeffs, new_int)
                             intensities = new_int + dark_mean
                     case (True, True):
-                        intensities = np.maximum(intensities - dark_mean, 0.0)
-                        if self._consts.nonlinearity_coeffs:
+                        intensities = intensities - dark_mean
+                        if self._consts.nonlinearity_coeffs is not None:
                             intensities /= np.polyval(self._consts.nonlinearity_coeffs, intensities)
 
                 # Interpolating to whole numbers
