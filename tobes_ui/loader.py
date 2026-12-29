@@ -12,6 +12,7 @@ class Loader(ABC):
     """Generic file loader for tobes"""
     _registry = []
     _loader_types = {}
+    priority: int = 0
 
     @classmethod
     def loader_types(cls):
@@ -23,8 +24,14 @@ class Loader(ABC):
     def from_file(cls, file: str) -> Spectrum:
         """Load Spectrum from given file."""
 
-    def __init_subclass__(cls, registered_types: list[str] = None, **kwargs):
+    def __init_subclass__(
+        cls,
+        registered_types: list[str] = None,
+        priority: int = 0,
+        **kwargs,
+    ):
         super().__init_subclass__(**kwargs)
+        cls.priority = priority
         Loader._registry.append(cls)
         for type_ in registered_types or []:
             Loader._loader_types[type_] = cls
@@ -54,8 +61,8 @@ class Loader(ABC):
                 raise ValueError(f"Couldn't initialize loader {type_}: {ex}") from ex
 
         LOGGER.debug("Brute-forcing loaders for %s", file)
-        # Brute force
-        for loader_cls in Loader._registry:
+        # Brute force (lower priority value runs first; ties keep registration order)
+        for loader_cls in sorted(Loader._registry, key=lambda c: c.priority):
             LOGGER.debug("Trying loader class: %s", loader_cls)
             try:
                 spectrum = loader_cls.from_file(file)

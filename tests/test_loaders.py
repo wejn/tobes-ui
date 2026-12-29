@@ -183,29 +183,227 @@ def test_plain_csv_loader_formats_interpolation_and_rejections(tmp_path):
     assert spec_frac.spd == pytest.approx({400: 10.0, 401: 12.5, 402: 17.5, 403: 20.0})
 
 
+def test_loader_priority_runs_specialized_before_fallback(monkeypatch, tmp_path):
+    monkeypatch.setattr(Loader, '_registry', Loader._registry.copy())
+    monkeypatch.setattr(Loader, '_loader_types', Loader._loader_types.copy())
+
+    class _LateSpecializedLoader(Loader, registered_types=['late-spec']):
+        @classmethod
+        def from_file(cls, file: str) -> Spectrum:
+            spec = CsvLoader.from_file(file)
+            return Spectrum(
+                status=spec.status,
+                exposure=spec.exposure,
+                time=spec.time,
+                spd=spec.spd,
+                wavelength_range=spec.wavelength_range,
+                wavelengths_raw=spec.wavelengths_raw,
+                spd_raw=spec.spd_raw,
+                ts=spec.ts,
+                name='from-late-spec',
+                y_axis=spec.y_axis,
+                device=spec.device,
+                meta=spec.meta,
+            )
+
+    assert Loader._registry[-1] is _LateSpecializedLoader
+    sample = tmp_path / 'sample.txt'
+    sample.write_text('400\t10\n500\t20\n', encoding='utf-8')
+    spec, canonical = Loader.load(str(sample))
+    assert canonical == f'late-spec:{sample}'
+    assert spec.name == 'from-late-spec'
+
+
+def test_plain_csv_loader_delimiters_and_decimal_commas(tmp_path):
+    # 1. Semicolon with dot decimals
+    path = tmp_path / 'semi.csv'
+    path.write_text('wavelength;intensity\n400;1.5\n500;2.5\n', encoding='utf-8')
+    spec, canonical = Loader.load(str(path))
+    assert canonical == f'csv:{path}'
+    assert spec.spd == {400: 1.5, 500: 2.5}
+    assert spec.y_axis == 'intensity'
+    assert spec.meta == {'header': ['wavelength', 'intensity']}
+
+    # 2. Semicolon with European decimal commas
+    path = tmp_path / 'eu_semi.csv'
+    path.write_text('nm;wert\n400,5;12,34\n402,5;22,34\n', encoding='utf-8')
+    spec = CsvLoader.from_file(str(path))
+    assert spec.wavelengths_raw == [400.5, 402.5]
+    assert spec.spd_raw == [12.34, 22.34]
+    assert spec.y_axis == 'wert'
+
+    # 3. Tab-separated PhotochemCAD no-header negative values + explicit txt/tsv prefixes
+    path = tmp_path / 'pcc_bare.txt'
+    path.write_text('280\t-0.00032\n281\t-0.00044\n282\t0.00028\n', encoding='utf-8')
+    spec, canonical = Loader.load(str(path))
+    assert canonical == f'csv:{path}'
+    assert spec.spd == {280: -0.00032, 281: -0.00044, 282: 0.00028}
+    assert spec.y_axis == 'counts'
+    assert not spec.meta
+    for prefix in ('tsv:', 'txt:', 'tsv=', 'txt='):
+        spec_pref, canon_pref = Loader.load(f'{prefix}{path}')
+        assert spec_pref.spd == spec.spd
+        assert canon_pref == f'{prefix.rstrip("=").rstrip(":")}:{path}'
+
+    # 4. Tab-separated PhotochemCAD header with spaces and apostrophe
+    path = tmp_path / 'pcc_hdr.txt'
+    path.write_text(
+        "Wavelength (nm)\t3'-Hydroxy-echinenone (hexanes)\n"
+        '330.00\t0.072670\n331.00\t0.072940\n',
+        encoding='utf-8',
+    )
+    spec = CsvLoader.from_file(str(path))
+    assert spec.y_axis == "3'-Hydroxy-echinenone (hexanes)"
+    assert spec.meta == {'header': ['Wavelength (nm)', "3'-Hydroxy-echinenone (hexanes)"]}
+    assert spec.spd == {330: 0.07267, 331: 0.07294}
+
+    # 5. Tab-separated with European decimal commas
+    path = tmp_path / 'eu_tab.tsv'
+    path.write_text('wl\tval\n343,42\t-88,5\n345,42\t11,5\n', encoding='utf-8')
+    spec = CsvLoader.from_file(str(path))
+    assert spec.wavelengths_raw == [343.42, 345.42]
+    assert spec.spd_raw == [-88.5, 11.5]
+
+
+def test_plain_csv_loader_whitespace_comments_and_multiline_headers(tmp_path):
+    # 1. Whitespace-separated with indent, multi-space header, and decimal commas
+    ws_file = tmp_path / 'spaces.txt'
+    ws_file.write_text(
+        '  Wavelength (nm)   Intensity (a.u.)\n  400   1,5e1\n  500   2,5e1\n',
+        encoding='utf-8',
+    )
+    spec_ws = CsvLoader.from_file(str(ws_file))
+    assert spec_ws.spd == {400: 15.0, 500: 25.0}
+    assert spec_ws.y_axis == 'Intensity (a.u.)'
+    assert spec_ws.meta == {'header': ['Wavelength (nm)', 'Intensity (a.u.)']}
+
+    # 2. Whitespace-separated with "Key: Value" header line must NOT become column header
+    ws_meta = tmp_path / 'spaces_meta.txt'
+    ws_meta.write_text('User: Wejn\n400 10\n500 20\n', encoding='utf-8')
+    spec_ws_meta = CsvLoader.from_file(str(ws_meta))
+    assert spec_ws_meta.y_axis == 'counts'
+    assert spec_ws_meta.meta == {'header_lines': ['User: Wejn']}
+
+    # 8. Comments: full-line before/inside/after data, inline, and '#' inside quoted CSV header
+    commented = tmp_path / 'commented.csv'
+    commented.write_text(
+        '# leading comment\n'
+        '"Wavelength (nm)","LED #1"\n'
+        '400, 10.5 # peak A\n'
+        '# mid-data comment\n'
+        '500, 20.0 # peak B\n'
+        '# trailing comment\n',
+        encoding='utf-8',
+    )
+    spec_c = CsvLoader.from_file(str(commented))
+    assert spec_c.spd == {400: 10.5, 500: 20.0}
+    assert spec_c.y_axis == 'LED #1'
+    assert spec_c.meta == {
+        'header': ['Wavelength (nm)', 'LED #1'],
+        'comments': ['# leading comment', '# peak A', '# mid-data comment', '# peak B',
+                     '# trailing comment'],
+    }
+
+    # 9. Multi-line header preserves earlier lines in header_lines
+    two_hdr = tmp_path / 'two_headers.csv'
+    two_hdr.write_text('h1,h2\nh3,h4\n400,1\n500,2\n', encoding='utf-8')
+    spec_two = CsvLoader.from_file(str(two_hdr))
+    assert spec_two.y_axis == 'h4'
+    assert spec_two.meta == {'header': ['h3', 'h4'], 'header_lines': ['h1,h2']}
+
+
+def test_plain_csv_loader_oceanview_style_and_json_roundtrip(tmp_path):
+    ov_path = tmp_path / 'spectrum.txt'
+    content = (
+        'Data from sensor__0__08-03-00-350.txt Node\r\n'
+        '\r\n'
+        'Date: Tue Dec 29 08:03:00 CET 2026\r\n'
+        'User: Wejn\r\n'
+        'Note: 12" fixture\r\n'
+        'Spectrometer: xxxxxxxxx\r\n'
+        'Trigger mode: 0\r\n'
+        'Integration Time (sec): 2.500000E-1\r\n'
+        'Scans to average: 1\r\n'
+        'Electric dark correction enabled: true\r\n'
+        'Nonlinearity correction enabled: true\r\n'
+        'Boxcar width: 0\r\n'
+        'XAxis mode: Wavelengths\r\n'
+        'Number of Pixels in Spectrum: 3\r\n'
+        '>>>>>Begin Spectral Data<<<<<\r\n'
+        '343.42\t-88.82599\r\n'
+        '344.50\t12.5\r\n'
+        '345.42\t41.05894\r\n'
+        '>>>>>End Spectral Data<<<<<\r\n'
+    )
+    ov_path.write_bytes(content.encode('utf-8'))
+
+    spec, canonical = Loader.load(str(ov_path))
+    assert canonical == f'csv:{ov_path}'
+    assert spec.y_axis == 'counts'
+    assert spec.wavelengths_raw == [343.42, 344.5, 345.42]
+    assert spec.spd_raw == [-88.82599, 12.5, 41.05894]
+    assert 'header' not in spec.meta
+    assert spec.meta['header_lines'][-1] == '>>>>>Begin Spectral Data<<<<<'
+    assert 'Note: 12" fixture' in spec.meta['header_lines']
+    assert len(spec.meta['header_lines']) == 14
+    assert spec.meta['trailer_lines'] == ['>>>>>End Spectral Data<<<<<']
+
+    roundtripped = Spectrum.from_json(spec.to_json())
+    assert roundtripped.meta == spec.meta
+    assert roundtripped.spd == spec.spd
+
+
 def test_plain_csv_loader_rejects_other_formats_and_bad_rows(tmp_path):
     for sample_name in (
         'overcast-hpcs320.csv',
-        'HPCS-310.csv',
         'halogen.json',
         'overcast-hpcs320.ohs',
     ):
         with pytest.raises(ValueError, match="Can't read"):
             CsvLoader.from_file(str(EXAMPLES_DIR / sample_name))
 
+    # HPCS-310 auto-detects as hpcs310 (priority), while explicit csv: works as fallback
+    hpcs310_path = EXAMPLES_DIR / 'HPCS-310.csv'
+    spec_auto, canon_auto = Loader.load(str(hpcs310_path))
+    assert canon_auto == f'hpcs310:{hpcs310_path}'
+    spec_fb, canon_fb = Loader.load(f'csv:{hpcs310_path}')
+    assert canon_fb == f'csv:{hpcs310_path}'
+    assert spec_fb.spd == spec_auto.spd
+    assert spec_fb.wavelength_range == spec_auto.wavelength_range
+    assert spec_fb.meta['header'] == ['Wavelength (nm)', 'Intensity']
+    assert spec_fb.meta['header_lines'][0] == 'Parameter,Value'
+    assert spec_fb.meta['trailer_lines'][0] == 'Timestamp,Lux Over Time'
+
     bad_cases = [
         ('three_cols.csv', 'wl,counts,extra\n400,1,2\n500,2,3\n'),
-        ('two_headers.csv', 'h1,h2\nh3,h4\n400,1\n500,2\n'),
+        ('mid_corrupt.csv', '400,10\n450,bad\n500,20\n'),
+        ('multi_block.csv', '400,10\n500,20\nsection two\n600,30\n700,40\n'),
+        ('mixed_decimal.csv', '400.5;10,2\n500.5;20,4\n'),
+        ('trailing_comma_ws.txt', '400, 10\n500, bad\n600, 20\n'),
+        ('zero_wl.csv', '0,10\n500,20\n'),
+        ('negative_wl.csv', '-10,10\n500,20\n'),
         ('single_point.csv', '400,10.0\n'),
         ('duplicate_wl.csv', '400,10.0\n400,12.0\n'),
         ('nan_val.csv', '400,nan\n500,10.0\n'),
+        ('inf_val.csv', '400,inf\n500,10.0\n'),
         ('empty.csv', '\n\n'),
+        ('comments_only.csv', '# just a comment\n# another\n'),
     ]
     for fname, content in bad_cases:
         bad_path = tmp_path / fname
         bad_path.write_text(content, encoding='utf-8')
         with pytest.raises(ValueError, match="Can't read"):
             CsvLoader.from_file(str(bad_path))
+
+    binary_path = tmp_path / 'binary.txt'
+    binary_path.write_bytes(b'400\t10\n\x00500\t20\n')
+    with pytest.raises(ValueError, match="Can't read"):
+        CsvLoader.from_file(str(binary_path))
+
+    latin1_path = tmp_path / 'latin1.csv'
+    latin1_path.write_bytes(b'wl,val\n# \xb5W\n400,1\n500,2\n')
+    with pytest.raises(ValueError, match="Can't read"):
+        CsvLoader.from_file(str(latin1_path))
 
     with pytest.raises(ValueError, match='not a file'):
         CsvLoader.from_file(str(tmp_path / 'missing.csv'))
