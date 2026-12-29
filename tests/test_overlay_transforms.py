@@ -635,13 +635,14 @@ def test_reference_scale_control_coerces_and_clamps_corrupt_data():
             ({'mode': 'match', 'wavelength': None, 'delta': None}, (550, 0.0)),
             ({'mode': 'match', 'wavelength': 'abc', 'delta': 'def'}, (550, 0.0)),
             ({'mode': 'match', 'wavelength': float('nan'), 'delta': float('inf')}, (550, 0.0)),
-            ({'mode': 'match', 'wavelength': 50, 'delta': -10.0}, (100, 0.0)),
-            ({'mode': 'match', 'wavelength': 99999, 'delta': 999.0}, (2000, 100.0)),
+            ({'mode': 'match', 'wavelength': 50, 'delta': -10.0}, (100.0, 0.0)),
+            ({'mode': 'match', 'wavelength': 99999, 'delta': 999.0}, (10000.0, 100.0)),
+            ({'mode': 'match', 'wavelength': 632.8, 'delta': 0.5}, (632.8, 0.5)),
         ):
             ctrl = ReferenceScaleControl(root, data=bad_data)
             try:
                 state = ctrl.controls_state
-                assert state['wavelength'] == expected[0]
+                assert state['wavelength'] == pytest.approx(expected[0])
                 assert state['delta'] == pytest.approx(expected[1])
             finally:
                 ctrl.destroy()

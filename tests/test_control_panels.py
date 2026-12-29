@@ -277,9 +277,11 @@ def test_transform_control_sync(tk_root):
     ref_ctrl._delta_spinbox._perform_step(1)
     assert events[-1] == {'mode': 'match', 'wavelength': 620, 'delta': 0.5}
     ref_ctrl.on_change = None
-    ref_ctrl._wavelength_spinbox.set(480)
+    ref_ctrl._wavelength_spinbox.set(632.8)
     ref_ctrl._delta_spinbox.set(2.5)
-    assert ref_ctrl.controls_state == {'mode': 'match', 'wavelength': 480, 'delta': 2.5}
+    assert ref_ctrl.controls_state == {'mode': 'match', 'wavelength': 632.8, 'delta': 2.5}
+    ref_ctrl._wavelength_spinbox.set(2500.0)
+    assert ref_ctrl.controls_state == {'mode': 'match', 'wavelength': 2500.0, 'delta': 2.5}
 
 
 def test_calibration_and_strong_lines_controls_sync(tk_root):

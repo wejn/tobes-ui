@@ -13,9 +13,9 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
     """Control for overlay spectrum transform mode, match wavelength, and ±Δλ window."""
 
     DEFAULT_MODE = 'none'
-    DEFAULT_WAVELENGTH = 550
-    MIN_WAVELENGTH = 100
-    MAX_WAVELENGTH = 2000
+    DEFAULT_WAVELENGTH = 550.0
+    MIN_WAVELENGTH = 100.0
+    MAX_WAVELENGTH = 10000.0
     DEFAULT_DELTA = 0.0
     MIN_DELTA = 0.0
     MAX_DELTA = 100.0
@@ -65,14 +65,14 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
     )
 
     @classmethod
-    def _coerce_wavelength(cls, raw) -> int:
+    def _coerce_wavelength(cls, raw) -> float:
         try:
             val = float(raw)
         except (TypeError, ValueError):
             return cls.DEFAULT_WAVELENGTH
         if not math.isfinite(val):
             return cls.DEFAULT_WAVELENGTH
-        return int(max(cls.MIN_WAVELENGTH, min(cls.MAX_WAVELENGTH, round(val))))
+        return max(cls.MIN_WAVELENGTH, min(cls.MAX_WAVELENGTH, val))
 
     @classmethod
     def _coerce_delta(cls, raw) -> float:
@@ -119,8 +119,11 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
             match_frame,
             min_val=self.MIN_WAVELENGTH,
             max_val=self.MAX_WAVELENGTH,
-            allow_float=False,
-            width=4,
+            allow_float=True,
+            increment=1.0,
+            min_step=0.1,
+            max_step=100.0,
+            width=6,
             initial=self._coerce_wavelength(self._data.get('wavelength', self.DEFAULT_WAVELENGTH)),
             on_change=self._change_cb,
         )
@@ -162,6 +165,6 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
         """Read current widget values into a state dict."""
         return {
             'mode': self._mode.get(),
-            'wavelength': self._wavelength_spinbox.get(),
+            'wavelength': float(self._wavelength_spinbox.get()),
             'delta': float(self._delta_spinbox.get()),
         }
