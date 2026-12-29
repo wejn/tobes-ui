@@ -1973,3 +1973,67 @@ def test_dark_subtraction_colorimetry_graphs():
         graph.update(dark_item.spectrum, [], current_item=dark_item, dark=dark_item)
         assert graph._last_data[0].spd[380] == pytest.approx(10.0)
         graph.destroy()
+
+
+def test_overlay_transform_modes_guides_and_dark_absorbance():
+    import numpy as np  # pylint: disable=import-outside-toplevel
+
+    wls = [400, 500, 600]
+    dark = CapturedSpectrum(spectrum=make_spectrum({w: 10.0 for w in wls}, name='D'), visible=False)
+    ref = CapturedSpectrum(spectrum=make_spectrum({w: 110.0 for w in wls}, name='R'), visible=True)
+    sig = CapturedSpectrum(
+        spectrum=make_spectrum({400: 110.0, 500: 20.0, 600: 210.0}, name='S'), visible=True
+    )
+    canvas = make_canvas()
+    ovl = GraphOverlay(canvas, sig.spectrum, [ref], current_item=sig, reference=ref, dark=dark)
+    try:
+        # Absorbance (OD) with Dark: (110-10)/(110-10)=1 -> 0, (20-10)/100=0.1 -> 1.0
+        ovl.apply_options('reference_scale', {'mode': 'absorbance', 'wavelength': 550, 'delta': 0})
+        y_od = list(ovl._line_pool.get(sig.uid).artist.get_ydata())
+        assert y_od == pytest.approx([0.0, 1.0, -np.log10(2.0)])
+        assert canvas.axis.get_ylabel() == 'Absorbance (OD)'
+        assert ovl._ratio_guide.get_visible() is True
+        assert list(ovl._ratio_guide.get_ydata()) == pytest.approx([0.0, 0.0])
+        assert ovl._match_band.get_visible() is False
+
+        # Difference (I - ref) + symlog Y renders cleanly under -W error
+        ovl.apply_options('y_axis', {'mode': 'auto', 'min': 0.0, 'max': 100.0, 'scale': 'log'})
+        ovl.apply_options('reference_scale', {'mode': 'difference', 'wavelength': 550, 'delta': 0})
+        assert list(ovl._line_pool.get(sig.uid).artist.get_ydata()) == pytest.approx(
+            [0.0, -90.0, 100.0]
+        )
+        assert canvas.axis.get_ylabel() == 'Counts (I − ref)'
+        assert list(ovl._ratio_guide.get_ydata()) == pytest.approx([0.0, 0.0])
+        assert canvas.axis.get_yscale() == 'symlog'
+        ovl.apply_options('y_axis', {'mode': 'auto', 'min': 0.0, 'max': 100.0, 'scale': 'linear'})
+
+        # Peak normalization works without reference and places guide at y = 1.0
+        ovl.update(sig.spectrum, [], current_item=sig, reference=None, dark=None)
+        ovl.apply_options('reference_scale', {'mode': 'peak', 'wavelength': 550, 'delta': 0})
+        assert list(ovl._line_pool.get(sig.uid).artist.get_ydata())[-1] == pytest.approx(1.0)
+        assert canvas.axis.get_ylabel() == 'Normalized intensity (peak = 1)'
+        assert ovl._ratio_guide.get_visible() is True
+        assert list(ovl._ratio_guide.get_ydata()) == pytest.approx([1.0, 1.0])
+
+        # Area normalization integrates to 1.0 and hides horizontal guide
+        ovl.apply_options('reference_scale', {'mode': 'area', 'wavelength': 550, 'delta': 0})
+        area_line = ovl._line_pool.get(sig.uid).artist
+        assert float(np.trapezoid(area_line.get_ydata(), area_line.get_xdata())) == pytest.approx(
+            1.0
+        )
+        assert canvas.axis.get_ylabel() == 'Normalized intensity (area = 1, nm⁻¹)'
+        assert ovl._ratio_guide.get_visible() is False
+
+        # Match @ λ ± Δλ shows _match_band and updates ylabel with ±Δλ
+        ovl.update(sig.spectrum, [ref], current_item=sig, reference=ref, dark=dark)
+        ovl.apply_options('reference_scale', {'mode': 'match', 'wavelength': 500, 'delta': 10.0})
+        assert ovl._match_guide.get_visible() is True
+        assert ovl._match_band.get_visible() is True
+        assert ovl._match_band.get_x() == pytest.approx(490.0)
+        assert ovl._match_band.get_width() == pytest.approx(20.0)
+        assert canvas.axis.get_ylabel() == 'Counts (matched @ 500±10 nm)'
+        ovl.apply_options('reference_scale', {'mode': 'match', 'wavelength': 500, 'delta': 0.0})
+        assert ovl._match_band.get_visible() is False
+        assert canvas.axis.get_ylabel() == 'Counts (matched @ 500 nm)'
+    finally:
+        ovl.destroy()

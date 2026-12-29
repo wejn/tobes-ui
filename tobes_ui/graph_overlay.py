@@ -4,6 +4,7 @@ import math
 
 from matplotlib.font_manager import FontProperties
 from matplotlib.lines import Line2D
+from matplotlib.patches import Rectangle
 import numpy as np
 
 from .app_settings import (
@@ -34,8 +35,9 @@ from .graph_base import (
 from .graph_options import OptionSpec
 from .reference_overlays import blackbody_normalized_at
 from .reference_scaling import (
+    REFERENCE_FREE_MODES,
     VALID_REFERENCE_MODES,
-    eval_at_wavelength,
+    eval_window_at_wavelength,
     scale_series_against_reference,
 )
 from .spectrometer import SpectrumSeries
@@ -66,10 +68,10 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         OptionSpec(
             key='reference_scale',
             control_cls=ReferenceScaleControl,
-            title='Reference',
+            title='Transform',
             shared=True,
-            managed_keys=frozenset({'mode', 'wavelength'}),
-            default={'mode': 'none', 'wavelength': 550},
+            managed_keys=frozenset({'mode', 'wavelength', 'delta'}),
+            default={'mode': 'none', 'wavelength': 550, 'delta': 0.0},
         ),
         show_log_y=True,
         show_include_ref=True,
@@ -108,6 +110,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._plotted_series: dict[object, SpectrumSeries] = {}
         self._ref_series: SpectrumSeries | None = None
         self._scale_ref_series: SpectrumSeries | None = None
+        self._scale_ref_base_series: SpectrumSeries | None = None
         self._ref_bounds = None
         self._legend = None
         self._legend_signature = None
@@ -118,6 +121,16 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._match_guide = self._axis.axvline(
             550.0, zorder=1, visible=False
         )
+        self._match_band = Rectangle(
+            (550.0, 0.0),
+            0.0,
+            1.0,
+            transform=self._axis.get_xaxis_transform(),
+            linewidth=0.0,
+            zorder=0,
+            visible=False,
+        )
+        self._axis.add_patch(self._match_band)
         self._apply_guide_style()
         if callable(getattr(canvas, 'mpl_connect', None)):
             self._resize_cid = canvas.mpl_connect('resize_event', self._on_resize)
@@ -128,6 +141,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     def _apply_guide_style(self) -> None:
         for guide in (self._ratio_guide, self._match_guide):
             apply_line_style(guide, self._guide_spec)
+        self._match_band.set_facecolor(self._guide_spec.color)
+        self._match_band.set_alpha(min(0.25, self._guide_spec.alpha * 0.3))
 
     def apply_app_settings(self, settings) -> bool:
         """Apply updated grid, blackbody, palette, line, reference, inactive, and guide styles."""
@@ -185,15 +200,27 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         return float(self._options.get('reference_scale', {}).get('wavelength', 550))
 
     @property
-    def _ref_option_sig(self) -> tuple[str, float | None]:
+    def _match_delta(self) -> float:
+        raw = self._options.get('reference_scale', {}).get('delta', 0.0)
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return 0.0
+        return max(0.0, val) if math.isfinite(val) else 0.0
+
+    @property
+    def _ref_option_sig(self) -> tuple[str, float | None, float | None]:
         mode = self._ref_mode
-        return (mode, self._match_wavelength if mode == 'match' else None)
+        if mode == 'match':
+            return (mode, self._match_wavelength, self._match_delta)
+        return (mode, None, None)
 
     def _reset_overlay_artists(self):
         self._line_pool.clear(remove_fn=self._remove_line)
         self._plotted_series.clear()
         self._ref_series = None
         self._scale_ref_series = None
+        self._scale_ref_base_series = None
         self._ref_bounds = None
         if self._legend is not None:
             self._legend.remove()
@@ -201,6 +228,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._legend_signature = None
         self._ratio_guide.set_visible(False)
         self._match_guide.set_visible(False)
+        self._match_band.set_visible(False)
 
     def _clear(self):
         """Clear overlay curves, legend, and reference guide lines."""
@@ -285,6 +313,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             payload['ref_series'],
             mode=payload['ref_mode'],
             match_wavelength=payload['match_wl'],
+            match_delta=payload['match_delta'],
         )
         self._plotted_series[entry.key] = scaled
         if scaled.empty:
@@ -346,15 +375,31 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     def _resolve_ylabel(self, visible_items, ref_spec, scaling_active) -> str:
         base_ylabel = self._resolve_base_ylabel(visible_items)
         ref_mode = self._ref_mode
-        if ref_mode == 'ratio' and scaling_active:
-            return 'Relative intensity (ref = 1.0)'
-        if ref_mode == 'match' and scaling_active and ref_spec is not None:
-            ref_unit = ref_spec.y_axis or self.DEFAULT_YLABEL
-            match_unit = base_ylabel if base_ylabel == ref_unit else self.MIXED_YLABEL
-            return f'{match_unit} (matched @ {self._match_wavelength:g} nm)'
-        if ref_mode != 'none' and not scaling_active:
-            return f'{base_ylabel} (no reference)'
-        return base_ylabel
+        if ref_mode == 'none':
+            return base_ylabel
+        if not scaling_active:
+            return (
+                base_ylabel
+                if ref_mode in REFERENCE_FREE_MODES
+                else f'{base_ylabel} (no reference)'
+            )
+        fixed_labels = {
+            'ratio': 'Relative intensity (ref = 1.0)',
+            'absorbance': 'Absorbance (OD)',
+            'peak': 'Normalized intensity (peak = 1)',
+            'area': 'Normalized intensity (area = 1, nm⁻¹)',
+        }
+        if ref_mode in fixed_labels:
+            return fixed_labels[ref_mode]
+        ref_unit = ref_spec.y_axis or self.DEFAULT_YLABEL if ref_spec is not None else base_ylabel
+        unit = base_ylabel if base_ylabel == ref_unit else self.MIXED_YLABEL
+        if ref_mode == 'difference':
+            return f'{unit} (I − ref)'
+        delta = self._match_delta
+        wl_str = f'{self._match_wavelength:g}±{delta:g}' if delta > 0.0 else (
+            f'{self._match_wavelength:g}'
+        )
+        return f'{unit} (matched @ {wl_str} nm)'
 
     def _compute_ref_series(
         self, ref_key, ref_base_series, ref_series
@@ -368,6 +413,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 ref_series,
                 mode=self._ref_mode,
                 match_wavelength=self._match_wavelength,
+                match_delta=self._match_delta,
             )
             return None if ref_scaled.empty else ref_scaled
         return None
@@ -393,6 +439,29 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return f'{self.DEFAULT_TITLE} ({n_curves} spectra, mixed exposures)'
         return f'{self.DEFAULT_TITLE} ({n_curves} spectra, {self._format_exposure_ms(times[0])})'
 
+    def _update_guides(self, ref_mode: str, scaling_active: bool, match_wl: float, delta: float):
+        if scaling_active and ref_mode in ('ratio', 'peak'):
+            self._ratio_guide.set_ydata([1.0, 1.0])
+            self._ratio_guide.set_visible(True)
+        elif scaling_active and ref_mode in ('absorbance', 'difference'):
+            self._ratio_guide.set_ydata([0.0, 0.0])
+            self._ratio_guide.set_visible(True)
+        else:
+            self._ratio_guide.set_visible(False)
+
+        if ref_mode == 'match' and scaling_active:
+            self._match_guide.set_xdata([match_wl, match_wl])
+            self._match_guide.set_visible(True)
+            if delta > 0.0:
+                self._match_band.set_x(match_wl - delta)
+                self._match_band.set_width(2.0 * delta)
+                self._match_band.set_visible(True)
+            else:
+                self._match_band.set_visible(False)
+        else:
+            self._match_guide.set_visible(False)
+            self._match_band.set_visible(False)
+
     def _update(self, spectrum, additional_items, *, update_x_limit: bool = True):  # pylint: disable=arguments-differ,too-many-locals
         """Update visible overlay lines, scaling guides, limits, and legend."""
         use_raw = self._use_raw
@@ -405,21 +474,23 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         explicit_ref_key = item_key(explicit_ref) if explicit_ref is not None else None
         explicit_ref_spec = extract_spectrum(explicit_ref) if explicit_ref is not None else None
         dark_key = item_key(self._dark) if self._dark is not None else None
-        if explicit_ref_spec is not None:
-            scale_ref_key = explicit_ref_key
-            scale_ref_spec = explicit_ref_spec
-        else:
-            scale_ref_key = self._primary_key(spectrum)
-            scale_ref_spec = spectrum
+        scale_ref_key, scale_ref_spec = (
+            (explicit_ref_key, explicit_ref_spec)
+            if explicit_ref_spec is not None
+            else (self._primary_key(spectrum), spectrum)
+        )
         ref_mode = self._ref_mode
         match_wl = self._match_wavelength
+        match_delta = self._match_delta
         explicit_ref_base = (
             explicit_ref_spec.series(raw=use_raw) if explicit_ref_spec is not None else None
         )
         scale_ref_base = (
             scale_ref_spec.series(raw=use_raw) if scale_ref_spec is not None else None
         )
-        ref_series = scale_ref_base if ref_mode != 'none' else None
+        self._scale_ref_base_series = scale_ref_base
+        needs_ref = ref_mode not in REFERENCE_FREE_MODES
+        ref_series = scale_ref_base if needs_ref else None
         ref_id = id(scale_ref_spec) if ref_series is not None else None
 
         entries = []
@@ -432,6 +503,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 ref_mode,
                 ref_id,
                 match_wl if ref_mode == 'match' else None,
+                match_delta if ref_mode == 'match' else None,
             )
             payload = {
                 'item': item,
@@ -441,6 +513,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 'ref_series': ref_series,
                 'ref_mode': ref_mode,
                 'match_wl': match_wl,
+                'match_delta': match_delta,
                 'is_current': is_current,
                 'is_ref': is_ref,
                 'is_dark': is_dark,
@@ -468,12 +541,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         )
         self._ref_bounds = self._ref_series.bounds if self._ref_series is not None else None
         scaling_active = any(e.meta.get('scaling_applied') for e in self._line_pool.values())
-        self._ratio_guide.set_visible(ref_mode == 'ratio' and scaling_active)
-        if ref_mode == 'match' and scaling_active:
-            self._match_guide.set_xdata([match_wl, match_wl])
-            self._match_guide.set_visible(True)
-        else:
-            self._match_guide.set_visible(False)
+        self._update_guides(ref_mode, scaling_active, match_wl, match_delta)
 
         self._axis.set_ylabel(self._resolve_ylabel(visible_items, scale_ref_spec, scaling_active))
         self._axis.set_title(self._resolve_title(visible_items))
@@ -486,12 +554,14 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._sync_legend()
 
     def _overlay_blackbody_scale(self, blackbody_temp: float) -> float:
-        """Anchor blackbody to Match @ λ when active, else post-scaled current peak."""
+        """Anchor blackbody to Match @ λ±Δλ when active, else post-scaled current peak."""
         ref_series = getattr(self, '_scale_ref_series', None) or getattr(
             self, '_ref_series', None
         )
         if self._ref_mode == 'match' and ref_series is not None:
-            ref_val = eval_at_wavelength(ref_series, self._match_wavelength)
+            ref_val = eval_window_at_wavelength(
+                ref_series, self._match_wavelength, self._match_delta
+            )
             if ref_val is not None and math.isfinite(ref_val) and ref_val > 0.0:
                 bb_norm = blackbody_normalized_at(
                     blackbody_temp, self._xlim[0], self._xlim[1], self._match_wavelength
@@ -597,7 +667,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             if 0 <= cand < wls.size and abs(float(wls[cand]) - wavelength) <= 1e-9:
                 val = float(vals[cand])
                 return val if math.isfinite(val) else None
-        val = eval_at_wavelength(series, wavelength)
+        val = eval_window_at_wavelength(series, wavelength, 0.0)
         if val is None or not math.isfinite(val):
             return None
         return float(val)
@@ -617,17 +687,39 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         return min(candidates)[1]
 
     @staticmethod
+    def _format_transmittance_suffix(od_val: float) -> str:
+        if od_val < -10.0:
+            return '(>999.9%T)'
+        if od_val > 10.0:
+            return '(<  0.1%T)'
+        t_pct = (10.0 ** (-od_val)) * 100.0
+        if t_pct > 999.9:
+            return '(>999.9%T)'
+        if t_pct < 0.1:
+            return '(<  0.1%T)'
+        return f'({t_pct:>6.1f}%T)'
+
+    @classmethod
     def _format_diff_suffix(
-        val: float | None, base_val: float | None, *, is_base: bool, has_ref: bool = True
+        cls,
+        val: float | None,
+        base_val: float | None,
+        *,
+        is_base: bool,
+        has_ref: bool = True,
+        ref_mode: str = 'none',
     ) -> str:
         if is_base:
             return '(   ref   )' if has_ref else '(baseline )'
-        if val is None or base_val is None or base_val == 0.0:
+        if val is None:
+            return '(   n/a   )'
+        if ref_mode == 'absorbance':
+            return cls._format_transmittance_suffix(val)
+        if base_val is None or base_val == 0.0:
             return '(   n/a   )'
         perc = (val / base_val - 1.0) * 100.0
-        if -1000.0 < perc < 1000.0:
-            return f'({perc:>+8.1f}%)'
-        return f'({perc:>+8.1e}%)'
+        fmt = f'{perc:>+8.1f}%' if -1000.0 < perc < 1000.0 else f'{perc:>+8.1e}%'
+        return f'({fmt})'
 
     def _format_diff_table(  # pylint: disable=too-many-arguments
         self,
@@ -638,6 +730,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         base_val: float | None,
         *,
         has_ref: bool = True,
+        diff_source: tuple[dict[object, float | None], float | None] | None = None,
     ) -> str:
         max_items = self._max_visible_rows(len(prioritized), extra_rows=1)
         if max_items == 0:
@@ -645,8 +738,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}\n'
                 f'({len(prioritized)} spectra)'
             )
-        shown = prioritized[:max_items]
-        hidden_count = max(0, len(prioritized) - max_items)
+        src = diff_source if diff_source is not None else (values_by_key, base_val)
         rows = [
             (
                 self._format_legend_label(entry, max_len=self.MAX_CURSOR_LABEL_LEN),
@@ -654,25 +746,42 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 if (val := values_by_key.get(entry.key)) is None
                 else format_cursor_value(val),
                 self._format_diff_suffix(
-                    val, base_val, is_base=entry.key == base_key, has_ref=has_ref
+                    src[0].get(entry.key),
+                    src[1],
+                    is_base=entry.key == base_key,
+                    has_ref=has_ref,
+                    ref_mode=self._ref_mode,
                 ),
             )
-            for entry in shown
+            for entry in prioritized[:max_items]
         ]
         max_label = max(len(lbl) for lbl, _v, _s in rows)
         max_val = max(len(vstr) for _l, vstr, _s in rows)
 
         lines = [f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}']
-        lines.extend(
-            f'{lbl:<{max_label}}  {vstr:>{max_val}} {suffix}'
-            for lbl, vstr, suffix in rows
-        )
-        if hidden_count > 0:
-            lines.append(f'+ {hidden_count} more')
+        lines.extend(f'{lbl:<{max_label}}  {vstr:>{max_val}} {sfx}' for lbl, vstr, sfx in rows)
+        if len(prioritized) > max_items:
+            lines.append(f'+ {len(prioritized) - max_items} more')
         return '\n'.join(lines)
 
+    def _difference_diff_source(
+        self, prioritized, snap_wl: float, base_key, has_ref: bool
+    ) -> tuple[dict[object, float | None], float | None]:
+        raw_vals = {
+            entry.key: self._eval_series_finite(
+                entry.meta['spec'].series(raw=self._use_raw), snap_wl
+            )
+            for entry in prioritized
+        }
+        raw_base = (
+            self._eval_series_finite(self._scale_ref_base_series, snap_wl)
+            if has_ref
+            else raw_vals.get(base_key)
+        )
+        return raw_vals, raw_base
+
     def _cursor_readout(self, x_pos: float) -> CursorReadout | None:
-        """Build multi-curve % diff CursorReadout snapped to visible wavelength."""
+        """Build multi-curve CursorReadout snapped to visible wavelength."""
         prioritized, current_entry = self._prioritized_entries()
         if not prioritized:
             return None
@@ -690,8 +799,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             base_key = item_key(self._reference)
             base_val = self._eval_series_finite(self._ref_series, snap_wl)
         else:
-            base_entry = current_entry if current_entry is not None else prioritized[0]
-            base_key = base_entry.key
+            base_key = (current_entry if current_entry is not None else prioritized[0]).key
             base_val = values_by_key.get(base_key)
 
         if len(prioritized) == 1 and not has_ref:
@@ -699,19 +807,23 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             text = f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}\nValue: {val_str}'
             monospace = False
         else:
+            diff_source = (
+                self._difference_diff_source(prioritized, snap_wl, base_key, has_ref)
+                if self._ref_mode == 'difference'
+                else None
+            )
             text = self._format_diff_table(
-                snap_wl, prioritized, values_by_key, base_key, base_val, has_ref=has_ref
+                snap_wl,
+                prioritized,
+                values_by_key,
+                base_key,
+                base_val,
+                has_ref=has_ref,
+                diff_source=diff_source,
             )
             monospace = True
 
-        dot_y = cur_val
-        return CursorReadout(
-            x=snap_wl,
-            y=dot_y,
-            text=text,
-            show_vline=True,
-            monospace=monospace,
-        )
+        return CursorReadout(x=snap_wl, y=cur_val, text=text, show_vline=True, monospace=monospace)
 
     def _sync_legend(self):
         prioritized, _ = self._prioritized_entries()

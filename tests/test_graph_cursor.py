@@ -847,3 +847,41 @@ def test_locus_graph_cursor_identifies_hovered_points_shadows_and_illuminants(
     assert graph.on_motion(_motion(ax, float(mix_d65_pt[0]), float(mix_d65_pt[1]))) is True
     assert 'Mix target: D65' in cur._annot.get_text()
     graph.destroy()
+
+
+def test_graph_overlay_cursor_absorbance_and_difference_readouts():
+    canvas = make_canvas()
+    ax = canvas.axis
+    ref = CapturedSpectrum(
+        spectrum=make_spectrum({400: 100.0, 500: 100.0, 600: 100.0}, name='ref'),
+        visible=True,
+    )
+    cur = CapturedSpectrum(
+        spectrum=make_spectrum({400: 100.0, 500: 10.0, 600: 200.0}, name='sample'),
+        visible=True,
+    )
+    graph = GraphOverlay(canvas, cur.spectrum, [ref], current_item=cur, reference=ref)
+    try:
+        # Absorbance shows transmittance %T instead of dividing by OD(ref)=0
+        graph.apply_options('reference_scale', {'mode': 'absorbance', 'wavelength': 550})
+        assert graph.on_motion(_motion(ax, 500.0)) is True
+        od_text = graph._cursor._annot.get_text()
+        assert '10.0%T' in od_text
+        assert '(   ref   )' in od_text
+
+        # Extreme values guard overflow/underflow cleanly
+        assert graph._format_diff_suffix(-20.0, 0.0, is_base=False, ref_mode='absorbance') == (
+            '(>999.9%T)'
+        )
+        assert graph._format_diff_suffix(20.0, 0.0, is_base=False, ref_mode='absorbance') == (
+            '(<  0.1%T)'
+        )
+
+        # Difference computes % diff from pre-transformed intensities (10 vs 100 -> -90.0%)
+        graph.apply_options('reference_scale', {'mode': 'difference', 'wavelength': 550})
+        diff_text = graph._cursor._annot.get_text()
+        assert '-90.0000' in diff_text
+        assert '(   -90.0%)' in diff_text
+        assert '(   ref   )' in diff_text
+    finally:
+        graph.destroy()

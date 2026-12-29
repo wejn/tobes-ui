@@ -244,30 +244,42 @@ def test_reference_scale_and_legend_display_controls_sync(tk_root):
         'raw_data': False, 'subtract_dark': True, 'show_shadows': True,
     }
 
-    # ReferenceScaleControl
-    events.clear()
+
+def test_transform_control_sync(tk_root):
+    # ReferenceScaleControl (renamed Transform, 4x2 compact layout, ±Δλ spinbox)
+    events = []
     ref_ctrl = ReferenceScaleControl(
         tk_root,
-        data={'mode': 'none', 'wavelength': 550},
+        data={'mode': 'none', 'wavelength': 550, 'delta': 0.0},
         on_change=events.append,
     )
     assert not events
-    assert ref_ctrl.controls_state == {'mode': 'none', 'wavelength': 550}
+    assert str(ref_ctrl.cget('text')) == 'Transform'
+    assert ref_ctrl.controls_state == {'mode': 'none', 'wavelength': 550, 'delta': 0.0}
     assert str(ref_ctrl._wavelength_spinbox.spinbox().cget('state')) == 'disabled'
+    assert str(ref_ctrl._delta_spinbox.spinbox().cget('state')) == 'disabled'
+    max_row = max(int(child.grid_info()['row']) for child in ref_ctrl.winfo_children())
+    assert max_row <= 3  # 4 rows max (0-indexed)
 
-    ref_ctrl._mode.set('ratio')
-    assert str(ref_ctrl._wavelength_spinbox.spinbox().cget('state')) == 'disabled'
-    assert events[-1] == {'mode': 'ratio', 'wavelength': 550}
+    for mode_val in ('ratio', 'absorbance', 'difference', 'peak', 'area'):
+        ref_ctrl._mode.set(mode_val)
+        assert str(ref_ctrl._wavelength_spinbox.spinbox().cget('state')) == 'disabled'
+        assert str(ref_ctrl._delta_spinbox.spinbox().cget('state')) == 'disabled'
+        assert events[-1] == {'mode': mode_val, 'wavelength': 550, 'delta': 0.0}
 
     ref_ctrl._mode.set('match')
     assert str(ref_ctrl._wavelength_spinbox.spinbox().cget('state')) == 'normal'
-    assert events[-1] == {'mode': 'match', 'wavelength': 550}
+    assert str(ref_ctrl._delta_spinbox.spinbox().cget('state')) == 'normal'
+    assert events[-1] == {'mode': 'match', 'wavelength': 550, 'delta': 0.0}
 
     ref_ctrl._wavelength_spinbox.set(620)
-    assert events[-1] == {'mode': 'match', 'wavelength': 620}
+    assert events[-1] == {'mode': 'match', 'wavelength': 620, 'delta': 0.0}
+    ref_ctrl._delta_spinbox._perform_step(1)
+    assert events[-1] == {'mode': 'match', 'wavelength': 620, 'delta': 0.5}
     ref_ctrl.on_change = None
     ref_ctrl._wavelength_spinbox.set(480)
-    assert ref_ctrl.controls_state == {'mode': 'match', 'wavelength': 480}
+    ref_ctrl._delta_spinbox.set(2.5)
+    assert ref_ctrl.controls_state == {'mode': 'match', 'wavelength': 480, 'delta': 2.5}
 
 
 def test_calibration_and_strong_lines_controls_sync(tk_root):
