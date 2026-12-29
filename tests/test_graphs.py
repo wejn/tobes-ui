@@ -415,11 +415,11 @@ def test_graph_overlay_scaling_falls_back_to_current():
 
     # All-zero explicit reference or all-zero current with no ref falls back cleanly
     graph.update(cur.spectrum, [], current_item=cur, reference=zero_spec)
-    assert canvas.axis.get_ylabel() == 'Counts (no reference)'
+    assert canvas.axis.get_ylabel() == 'Counts (invalid reference)'
     assert graph._ratio_guide.get_visible() is False
 
     graph.update(zero_spec.spectrum, [other], current_item=zero_spec, reference=None)
-    assert canvas.axis.get_ylabel() == 'Counts (no reference)'
+    assert canvas.axis.get_ylabel() == 'Counts (invalid reference)'
     assert graph._ratio_guide.get_visible() is False
 
 
@@ -933,14 +933,14 @@ def test_graph_overlay_ylabel_same_and_mixed_units():
     graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=c1)
     assert canvas.axis.get_ylabel() == 'mixed (matched @ 550 nm)'
 
-    # Inactive scaling (all-zero explicit reference) reports 'mixed (no reference)'
+    # Inactive scaling (all-zero explicit reference) reports 'mixed (invalid reference)'
     zero_ref = CapturedSpectrum(
         spectrum=make_spectrum({400: 0.0, 550: 0.0}, name='zero', y_axis='Irradiance'),
         visible=False,
     )
     graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
     graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=zero_ref)
-    assert canvas.axis.get_ylabel() == 'mixed (no reference)'
+    assert canvas.axis.get_ylabel() == 'mixed (invalid reference)'
 
     # Active ratio scaling replaces mixed label with relative intensity
     graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=hidden_diff)

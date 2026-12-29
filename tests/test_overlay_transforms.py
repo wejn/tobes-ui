@@ -751,3 +751,50 @@ def _sweep_gui_display_log_and_graph_types(gui, root, disp_ctrl):
         gui._graph._canvas.draw()
     gui.action_set_graph_type(GraphType.OVERLAY)
     root.update_idletasks()
+
+
+def test_cursor_ratio_baseline_negative_diff_and_inactive_ylabels():
+    canvas = make_canvas()
+    # Coarser ref with masked zero endpoint [0, 1000] at [500, 510]
+    ref_coarse = CapturedSpectrum(
+        spectrum=make_spectrum({500: 0.0, 510: 1000.0}, name='CoarseRef'), visible=True
+    )
+    sample_mid = CapturedSpectrum(
+        spectrum=make_spectrum({500: 100.0, 505: 250.0, 510: 500.0}, name='Sample'), visible=True
+    )
+    ovl = GraphOverlay(
+        canvas,
+        sample_mid.spectrum,
+        [ref_coarse],
+        options={'reference_scale': {'mode': 'ratio', 'wavelength': 550, 'delta': 0.0}},
+        current_item=sample_mid,
+        reference=ref_coarse,
+    )
+    try:
+        assert ovl.on_motion(_motion(canvas.axis, 505.0)) is True
+        txt = ovl._cursor._annot.get_text()
+        assert '0.5000' in txt and '-50.0%' in txt
+
+        # Negative baseline reports n/a instead of sign-flipped percentage
+        neg_ref = CapturedSpectrum(
+            spectrum=make_spectrum({500: -100.0, 550: -100.0}, name='NegRef'), visible=True
+        )
+        neg_sig = CapturedSpectrum(
+            spectrum=make_spectrum({500: -50.0, 550: -150.0}, name='NegSig'), visible=True
+        )
+        ovl.apply_options('reference_scale', {'mode': 'none', 'wavelength': 550, 'delta': 0.0})
+        ovl.update(neg_sig.spectrum, [neg_ref], current_item=neg_sig, reference=neg_ref)
+        ovl.on_motion(_motion(canvas.axis, 500.0))
+        assert ovl._cursor.visible is True
+        assert '(   n/a   )' in ovl._cursor._annot.get_text()
+
+        # Inactive Y-labels distinguish missing, out-of-range match, and invalid reference
+        ovl.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550, 'delta': 0.0})
+        assert canvas.axis.get_ylabel() == 'Counts (invalid reference)'
+        ovl.apply_options('reference_scale', {'mode': 'match', 'wavelength': 900, 'delta': 5.0})
+        assert canvas.axis.get_ylabel() == 'Counts (no ref @ 900±5 nm)'
+        empty_ref = CapturedSpectrum(spectrum=make_spectrum({}, name='Empty'), visible=False)
+        ovl.update(sample_mid.spectrum, [], current_item=sample_mid, reference=empty_ref)
+        assert canvas.axis.get_ylabel() == 'Counts (no reference)'
+    finally:
+        ovl.destroy()

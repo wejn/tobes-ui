@@ -389,7 +389,26 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return next(iter(units))
         return cls.MIXED_YLABEL
 
-    def _resolve_ylabel(self, visible_items, ref_spec, scaling_active) -> str:
+    def _format_match_wl(self) -> str:
+        delta = self._match_delta
+        if delta > 0.0:
+            return f'{self._match_wavelength:g}±{delta:g}'
+        return f'{self._match_wavelength:g}'
+
+    def _inactive_ylabel(
+        self, base_ylabel: str, ref_mode: str, ref_spec, ref_base_empty: bool
+    ) -> str:
+        if ref_mode in REFERENCE_FREE_MODES:
+            return base_ylabel
+        if ref_spec is None or ref_base_empty:
+            return f'{base_ylabel} (no reference)'
+        if ref_mode == 'match':
+            return f'{base_ylabel} (no ref @ {self._format_match_wl()} nm)'
+        return f'{base_ylabel} (invalid reference)'
+
+    def _resolve_ylabel(
+        self, visible_items, ref_spec, scaling_active, *, ref_base_empty: bool = False
+    ) -> str:
         base_ylabel = self._resolve_base_ylabel(visible_items)
         ref_mode = self._ref_mode
         if ref_mode == 'none':
@@ -397,11 +416,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         if self._inspecting_dark:
             return f'{base_ylabel} (inspecting dark)'
         if not scaling_active:
-            return (
-                base_ylabel
-                if ref_mode in REFERENCE_FREE_MODES
-                else f'{base_ylabel} (no reference)'
-            )
+            return self._inactive_ylabel(base_ylabel, ref_mode, ref_spec, ref_base_empty)
         fixed_labels = {
             'ratio': 'Relative intensity (ref = 1.0)',
             'absorbance': 'Absorbance (OD)',
@@ -412,13 +427,10 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return fixed_labels[ref_mode]
         ref_unit = ref_spec.y_axis or self.DEFAULT_YLABEL if ref_spec is not None else base_ylabel
         unit = base_ylabel if base_ylabel == ref_unit else self.MIXED_YLABEL
-        if ref_mode == 'difference':
-            return f'{unit} (I − ref)'
-        delta = self._match_delta
-        wl_str = f'{self._match_wavelength:g}±{delta:g}' if delta > 0.0 else (
-            f'{self._match_wavelength:g}'
+        suffix = '(I − ref)' if ref_mode == 'difference' else (
+            f'(matched @ {self._format_match_wl()} nm)'
         )
-        return f'{unit} (matched @ {wl_str} nm)'
+        return f'{unit} {suffix}'
 
     def _compute_ref_series(
         self, ref_key, ref_base_series, ref_series, *, mode: str | None = None
@@ -567,7 +579,14 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._scaling_active = scaling_active
         self._update_guides(effective_mode, scaling_active, match_wl, match_delta)
 
-        self._axis.set_ylabel(self._resolve_ylabel(visible_items, scale_ref_spec, scaling_active))
+        self._axis.set_ylabel(
+            self._resolve_ylabel(
+                visible_items,
+                scale_ref_spec,
+                scaling_active,
+                ref_base_empty=(scale_ref_base is None or scale_ref_base.empty),
+            )
+        )
         self._axis.set_title(self._resolve_title(visible_items))
 
         if update_x_limit:
@@ -743,7 +762,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return '(   n/a   )'
         if ref_mode == 'absorbance':
             return cls._format_transmittance_suffix(val)
-        if base_val is None or base_val == 0.0:
+        if base_val is None or base_val <= 0.0:
             return '(   n/a   )'
         perc = (val / base_val - 1.0) * 100.0
         fmt = f'{perc:>+8.1f}%' if -1000.0 < perc < 1000.0 else f'{perc:>+8.1e}%'
@@ -828,6 +847,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         else:
             base_key = (current_entry if current_entry is not None else prioritized[0]).key
             base_val = values_by_key.get(base_key)
+        if self._effective_ref_mode == 'ratio':
+            base_val = 1.0
 
         if len(prioritized) == 1 and not has_ref:
             dot_y = values_by_key.get(prioritized[0].key)
