@@ -90,9 +90,11 @@ description: >-
    ```
 2. Cover all 7 modes (`none`, `ratio`, `absorbance`, `difference`, `match` with
    `Δλ = 0` and `Δλ > 0`, `peak`, `area`) across dark states (none, hidden+SD,
-   hidden+no-SD, visible+SD, `current == dark`), ref states (unset, visible,
-   hidden, `current == ref`), `raw_data`, and `y_axis.scale` (`linear`/`log`
-   → `symlog`) with real `FigureCanvasAgg.draw()` calls.
+   hidden+no-SD, visible+SD where non-current Dark is omitted from Overlay,
+   visible+no-SD where Dark is tagged `[dark]`, and `current == dark` where
+   transforms are suspended), ref states (unset, visible, hidden,
+   `current == ref`), `raw_data`, and `y_axis.scale` (`linear`/`log` →
+   `symlog`) with real `FigureCanvasAgg.draw()` calls.
 3. Include adversarial variants: `ref_equals_dark` (`R - D == 0`),
    `ref_zero_trough`, `sample_all_neg`, `dark_spd_only` (1 nm-only dark in raw
    mode), `dark_partial` (partial wavelength overlap), offset non-uniform raw

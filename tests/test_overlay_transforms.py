@@ -182,10 +182,14 @@ def test_exact_math_guides_labels_all_modes_with_and_without_dark():
             warnings.simplefilter('error')
             _check_ref_dependent_modes(ovl, canvas, wls, ref_i.uid, sig_i.uid)
             _check_norm_and_match_modes(ovl, canvas, wls, ref_i.uid, sig_i.uid)
-            # Visible Dark curve stays tagged [dark] in the legend
+            # Non-current Dark is omitted when subtract_dark=True and tagged [dark] when off
             ovl.update(
                 sig_i.spectrum, [ref_i, dark_i],
                 current_item=sig_i, reference=ref_i, dark=dark_i,
+            )
+            assert ovl._line_pool.get(dark_i.uid) is None
+            ovl.apply_options(
+                'display', {'raw_data': False, 'subtract_dark': False, 'show_legend': True}
             )
             assert ovl._legend is not None
             assert any('[dark]' in t.get_text() for t in ovl._legend.get_texts())
@@ -326,6 +330,17 @@ def _select_role_combo(ref_cfg, dark_cfg, trio, sig2):
     return cur, extras, ref, dark
 
 
+def _assert_dark_combo_invariants(ovl, canvas, dark_cfg, dark_uid, mode):
+    if dark_cfg == 'vis':
+        assert ovl._line_pool.get(dark_uid) is None
+    elif dark_cfg == 'current':
+        assert ovl._scaling_active is False
+        assert ovl._ratio_guide.get_visible() is False
+        assert ovl._match_guide.get_visible() is False
+        if mode != 'none':
+            assert canvas.axis.get_ylabel() == 'Counts (inspecting dark)'
+
+
 def test_role_axis_scale_overlay_matrix_and_blackbody_xlim_sync():
     trio = _make_optical_trio()[1:]
     sig2 = CapturedSpectrum(
@@ -351,6 +366,7 @@ def test_role_axis_scale_overlay_matrix_and_blackbody_xlim_sync():
                             ovl.apply_options(
                                 'reference_scale', {'mode': mode, 'wavelength': 550, 'delta': 5.0}
                             )
+                            _assert_dark_combo_invariants(ovl, canvas, dark_cfg, trio[0].uid, mode)
                             ovl.on_motion(_motion(canvas.axis, 500.0))
                             ovl.on_leave()
             agg.draw()

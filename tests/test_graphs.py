@@ -1928,9 +1928,11 @@ def test_dark_subtraction_xy_and_overlay():
         assert list(graph._line.get_ydata())[0] == pytest.approx(50.0)
         graph.destroy()
 
-    # GraphOverlay subtracts dark from every visible curve & ref; Ratio == (I-D)/(R-D)
+    # GraphOverlay subtracts dark from every visible curve & ref; non-current Dark is omitted
+    # while subtract_dark=True and reappears tagged [dark] when subtract_dark=False
+    canvas = make_canvas()
     ovl = GraphOverlay(
-        make_canvas(),
+        canvas,
         sig_item.spectrum,
         [ref_item, dark_item],
         options={'reference_scale': {'mode': 'ratio', 'wavelength': 550}},
@@ -1941,15 +1943,30 @@ def test_dark_subtraction_xy_and_overlay():
     sig_y = list(ovl._line_pool.get(sig_item.uid).artist.get_ydata())
     assert sig_y[0] == pytest.approx(0.4)  # (50 - 10) / (110 - 10)
     assert sig_y[-1] == pytest.approx(2.0)  # (210 - 10) / (110 - 10)
-    dark_entry = ovl._line_pool.get(dark_item.uid)
-    assert ovl._format_legend_label(dark_entry) == 'Dark [dark]'
-    assert list(dark_entry.artist.get_ydata())[0] == pytest.approx(0.1)  # 10 / (110 - 10)
+    assert ovl._line_pool.get(dark_item.uid) is None
     ovl.apply_options(
         'display', {'raw_data': False, 'show_legend': True, 'subtract_dark': False}
     )
     assert list(ovl._line_pool.get(sig_item.uid).artist.get_ydata())[0] == pytest.approx(
         50.0 / 110.0
     )
+    dark_entry = ovl._line_pool.get(dark_item.uid)
+    assert dark_entry is not None
+    assert ovl._format_legend_label(dark_entry) == 'Dark [dark]'
+    assert list(dark_entry.artist.get_ydata())[0] == pytest.approx(10.0 / 110.0)
+
+    # Selecting Dark as current with subtract_dark=True suspends transforms
+    ovl.apply_options(
+        'display', {'raw_data': False, 'show_legend': True, 'subtract_dark': True}
+    )
+    ovl.update(
+        dark_item.spectrum, [sig_item], current_item=dark_item, reference=None, dark=dark_item
+    )
+    assert ovl._scaling_active is False
+    assert ovl._ratio_guide.get_visible() is False
+    assert canvas.axis.get_ylabel() == 'Counts (inspecting dark)'
+    assert list(ovl._line_pool.get(dark_item.uid).artist.get_ydata())[0] == pytest.approx(10.0)
+    assert list(ovl._line_pool.get(sig_item.uid).artist.get_ydata())[0] == pytest.approx(40.0)
     ovl.destroy()
 
 
