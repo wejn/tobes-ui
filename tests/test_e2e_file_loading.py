@@ -1,6 +1,5 @@
 """Live-Tk end-to-end tests loading real delimited and device files through PlotGUI."""
 
-from dataclasses import replace
 from pathlib import Path
 import tkinter as tk
 from tkinter import font as tkfont
@@ -232,9 +231,15 @@ def test_e2e_save_and_reload_delimited_json_roundtrip(tmp_path):
     ov_path.write_bytes(_oceanview_bytes())
     saved_json = tmp_path / 'oceanview_saved.json'
 
+    save_calls: list[dict] = []
+
+    def _ask_save(**kwargs):
+        save_calls.append(kwargs)
+        return str(saved_json)
+
     io = SpectrumIO(
         ask_open_paths=lambda **_kw: (str(ov_path),),
-        ask_save_path=lambda **_kw: str(saved_json),
+        ask_save_path=_ask_save,
     )
     root, gui = _make_live_gui(tmp_path, io)
     try:
@@ -243,15 +248,17 @@ def test_e2e_save_and_reload_delimited_json_roundtrip(tmp_path):
         root.update()
         orig_item = gui._state.history[0]
         orig_spec = orig_item.spectrum
+        assert orig_item.dirty is False
 
-        saved_paths: list[str] = []
-        status = io.save_items(
-            [(orig_item.uid, replace(orig_item, dirty=True))],
-            on_saved=lambda _uid, fname: saved_paths.append(fname),
-        )
-        assert status == f'Saved as: json:{saved_json}'
+        gui.action_save('current')
+        assert len(save_calls) == 1
         assert saved_json.is_file()
-        assert saved_paths == [f'json:{saved_json}']
+        assert orig_item.file_name == f'json:{saved_json}'
+        assert orig_item.dirty is False
+
+        # Second explicit save on the now-native JSON entry must not reopen the dialog
+        gui.action_save('current')
+        assert len(save_calls) == 1
 
         reloaded, canonical = Loader.load(str(saved_json))
         assert canonical == f'json:{saved_json}'

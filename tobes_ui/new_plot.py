@@ -1048,7 +1048,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             return
         self._apply_state_change(delta, 'reference change')
 
-    def action_save(self, uids: list[int] | Literal['current']):
+    def action_save(self, uids: list[int] | Literal['current'], *, only_dirty: bool = False):
         """Save given uids as raw tobes json."""
         uids = self._state.resolve_uids(uids, allow_current_live=True)
         LOGGER.debug("%s", uids)
@@ -1061,7 +1061,9 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             self._apply_state_change(delta, 'save')
 
         entries = [(uid, self._state.get_item(uid)) for uid in uids]
-        self._update_status(self._io.save_items(entries, on_saved=_on_saved))
+        self._update_status(
+            self._io.save_items(entries, on_saved=_on_saved, only_dirty=only_dirty)
+        )
 
     def action_plot_save(self):
         """Save current plot as png."""

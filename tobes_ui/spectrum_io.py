@@ -363,15 +363,21 @@ class SpectrumIO:  # pylint: disable=too-many-instance-attributes
         item: CapturedSpectrum | None,
         *,
         now: datetime | None = None,
+        only_dirty: bool = False,
     ) -> tuple[str, str | None, str | None]:
-        """Save one dirty item to JSON. Returns ``(outcome, file_name, error)``."""
+        """Save one item to JSON (dirty, or clean non-native file unless ``only_dirty``).
+
+        Returns ``(outcome, file_name, error)``.
+        """
         if item is None or item.spectrum is None:
             return 'invalid', None, None
-        if not item.dirty:
-            return 'not_dirty', None, None
 
         file_name = item.file_name
         type_, file_id = split_typed_name(file_name) if file_name else (None, '')
+        is_non_native_file = bool(file_name) and not item.live and type_ != 'json'
+        if not item.dirty and (only_dirty or not is_non_native_file):
+            return 'not_dirty', None, None
+
         if type_ != 'json':
             if not file_name:
                 path = self.path_from_template('json', item, with_graph_type=False, now=now)
@@ -415,6 +421,7 @@ class SpectrumIO:  # pylint: disable=too-many-instance-attributes
         *,
         on_saved: Callable[[int, str], None] | None = None,
         now: datetime | None = None,
+        only_dirty: bool = False,
     ) -> str:
         """Save ``(uid, item)`` entries to JSON, aborting immediately if a dialog is cancelled."""
         if not entries:
@@ -432,7 +439,7 @@ class SpectrumIO:  # pylint: disable=too-many-instance-attributes
         last_error: str | None = None
 
         for uid, item in entries:
-            outcome, file_name, error = self._save_one(item, now=now)
+            outcome, file_name, error = self._save_one(item, now=now, only_dirty=only_dirty)
             counts[outcome] += 1
             if outcome == 'saved' and file_name is not None:
                 last_saved_name = file_name
@@ -445,27 +452,33 @@ class SpectrumIO:  # pylint: disable=too-many-instance-attributes
                 break
 
         if len(entries) == 1:
-            single_messages = (
-                ('saved', f'Saved as: {last_saved_name}'),
-                ('error', f'Save failed: {last_error}'),
-                ('invalid', 'Not saved: invalid item.'),
-                ('no_filename', 'Not saved.'),
-                ('not_dirty', 'Not saved: not dirty.'),
-            )
             return next(
-                (msg for key, msg in single_messages if counts[key] > 0),
+                (
+                    msg
+                    for key, msg in (
+                        ('saved', f'Saved as: {last_saved_name}'),
+                        ('error', f'Save failed: {last_error}'),
+                        ('invalid', 'Not saved: invalid item.'),
+                        ('no_filename', 'Not saved.'),
+                        ('not_dirty', 'Not saved: not dirty.'),
+                    )
+                    if counts[key] > 0
+                ),
                 'Not saved: dunno why.',
             )
 
-        labels = (
-            ('saved', 'ok'),
-            ('not_dirty', 'not dirty'),
-            ('no_filename', 'no filename'),
-            ('invalid', 'invalid'),
-            ('error', 'error'),
-            ('skipped', 'skipped'),
-        )
-        reasons = [f'{label}={counts[key]}' for key, label in labels if counts[key] > 0]
+        reasons = [
+            f'{label}={counts[key]}'
+            for key, label in (
+                ('saved', 'ok'),
+                ('not_dirty', 'not dirty'),
+                ('no_filename', 'no filename'),
+                ('invalid', 'invalid'),
+                ('error', 'error'),
+                ('skipped', 'skipped'),
+            )
+            if counts[key] > 0
+        ]
         return (
             f'Multi-save {counts["saved"]}/{len(entries)}'
             f'{" (aborted)" if counts["no_filename"] else ""}: {", ".join(reasons)}'

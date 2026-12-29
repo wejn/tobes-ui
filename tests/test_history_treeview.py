@@ -478,7 +478,7 @@ def _make_context_menu_fixture(tk_root):
         on_locked_change=lambda uids, mode='toggle': calls.append(('lock', uids, mode)),
         on_reference_change=lambda uids, mode='toggle': calls.append(('ref', uids, mode)),
         on_dark_change=lambda uids, mode='toggle': calls.append(('dark', uids, mode)),
-        on_save=lambda uids: calls.append(('save', uids)),
+        on_save=lambda uids, only_dirty=False: calls.append(('save', uids, only_dirty)),
         on_rename=lambda uids: calls.append(('rename', uids)),
         on_delete=lambda uids: calls.append(('delete', uids)),
         on_add_files=lambda: calls.append(('add_files',)),
@@ -523,7 +523,7 @@ def test_history_treeview_single_and_multi_row_context_menu(tk_root):
         ('lock', [item_a.uid], 'toggle'),
         ('ref', [item_a.uid], 'toggle'),
         ('dark', [item_a.uid], 'toggle'),
-        ('save', [item_a.uid]),
+        ('save', [item_a.uid], False),
         ('rename', [item_a.uid]),
         ('delete', [item_a.uid]),
     ]
@@ -563,7 +563,7 @@ def test_history_treeview_single_and_multi_row_context_menu(tk_root):
         ('vis', both, 'unset'),
         ('lock', both, 'set'),
         ('lock', both, 'unset'),
-        ('save', both),
+        ('save', both, False),
         ('delete', both),
     ]
     multi.destroy()
@@ -585,7 +585,7 @@ def test_history_treeview_heading_and_empty_area_context_menus(tk_root):
     assert calls == [
         ('vis', both, 'unset'),
         ('lock', both, 'unset'),
-        ('save', both),
+        ('save', both, True),
     ]
     assert not popped
 
@@ -650,12 +650,33 @@ def test_history_treeview_heading_and_empty_area_context_menus(tk_root):
             ('vis', both, 'unset'),
             ('lock', both, 'set'),
             ('lock', both, 'unset'),
-            ('save', both),
+            ('save', both, True),
             ('ref', None, 'unset'),
             ('dark', None, 'unset'),
             ('add_files',),
         ]
     tv._destroy_context_menu()
+
+
+def test_history_treeview_unsaved_heading_vs_row_double_click(tk_root):
+    tv, item_a, item_b, _ref_uids, _dark_uids, calls = _make_context_menu_fixture(tk_root)
+    both = [item_a.uid, item_b.uid]
+    unsaved_x = tv._metrics.slot_center_x('unsaved')
+
+    # Heading click is "Save all unsaved" -> only_dirty=True
+    tv.identify_region = lambda _x, _y: 'heading'
+    tv.identify_column = lambda _x: '#0'
+    tv._on_click(SimpleNamespace(x=unsaved_x, y=5, num=1, x_root=10, y_root=10))
+    assert calls == [('save', both, True)]
+
+    # Row unsaved-badge double-click is explicit save -> only_dirty=False
+    calls.clear()
+    iid_a = tv._uid_to_iid[item_a.uid]
+    tv.identify_region = lambda _x, _y: 'tree'
+    tv.identify_row = lambda _y: iid_a
+    tv.bbox = lambda _iid, _col='#0': (0, 20, tv._metrics.column_width, 20)
+    tv._on_double_click(SimpleNamespace(x=unsaved_x, y=25, num=1, state=0))
+    assert calls == [('save', [item_a.uid], False)]
 
 
 def test_history_treeview_selection_swaps_and_preserves_selected_badges(tk_root):

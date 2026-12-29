@@ -198,7 +198,7 @@ class HistoryCallbacks:  # pylint: disable=too-many-instance-attributes
     on_locked_change: Callable[..., None] | None = None
     on_reference_change: Callable[..., None] | None = None
     on_dark_change: Callable[..., None] | None = None
-    on_save: Callable[[list[int]], None] | None = None
+    on_save: Callable[..., None] | None = None
     on_rename: Callable[[list[int]], None] | None = None
     on_delete: Callable[[list[int]], None] | None = None
     on_add_files: Callable[[], None] | None = None
@@ -677,7 +677,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
             ('Hide all in overlays', 'normal', cb.on_visibility_change, {'mode': 'unset'}),
             ('Lock all', 'normal', cb.on_locked_change, {'mode': 'set'}),
             ('Unlock all', 'normal', cb.on_locked_change, {'mode': 'unset'}),
-            ('Save all unsaved', 'normal', cb.on_save, {}),
+            ('Save all unsaved', 'normal', cb.on_save, {'only_dirty': True}),
         ), uids)
         role_entries = []
         if has_ref:
@@ -750,7 +750,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
             case 'locked':
                 self._invoke(cb.on_locked_change, uids, mode=num_to_mode[event.num])
             case 'unsaved':
-                self._invoke(cb.on_save, uids)
+                self._invoke(cb.on_save, uids, only_dirty=True)
             case 'role':
                 if event.num == 3:
                     if self._open_context_menu(event, 'heading', col_key, None):

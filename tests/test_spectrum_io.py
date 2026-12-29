@@ -682,3 +682,143 @@ def test_open_file_type_typevariable_honored_with_tk(monkeypatch):
         assert tk_io.last_open_file_type == 'ohs'
     finally:
         root.destroy()
+
+
+def test_save_items_clean_non_native_converts_to_json(tmp_path: Path):
+    spec = _make_spectrum('conv-lamp')
+    dialog_calls: list[dict] = []
+    out_idx = 0
+
+    def _ask_save(**kwargs):
+        nonlocal out_idx
+        dialog_calls.append(kwargs)
+        out_idx += 1
+        return str(tmp_path / f'out_{out_idx}.json')
+
+    io = SpectrumIO(file_template=str(tmp_path / '{name}'), ask_save_path=_ask_save)
+
+    for idx, (prefix, src_name) in enumerate(
+        (
+            ('csv:', 'sample.csv'),
+            ('ohs:', 'sample.ohs'),
+            ('txt:', 'sample.txt'),
+            ('csv=', 'sample_eq.csv'),
+        ),
+        start=1,
+    ):
+        saved_cb: list[tuple[int, str]] = []
+        src = tmp_path / src_name
+        status = io.save_items(
+            [(idx, CapturedSpectrum(spectrum=spec, file_name=f'{prefix}{src}', dirty=False))],
+            on_saved=lambda uid, fn, cb=saved_cb: cb.append((uid, fn)),
+        )
+        expected_out = tmp_path / f'out_{idx}.json'
+        assert dialog_calls[-1]['initialfile'] == f'{src_name}.json'
+        assert dialog_calls[-1]['initialdir'] == tmp_path
+        assert expected_out.read_text(encoding='utf-8') == spec.to_json()
+        assert saved_cb == [(idx, f'json:{expected_out}')]
+        assert status == f'Saved as: json:{expected_out}'
+
+
+def test_save_items_skips_clean_live_and_respects_only_dirty(tmp_path: Path):
+    spec = _make_spectrum('conv-lamp')
+    dialog_calls: list[dict] = []
+    chosen_live = tmp_path / 'live_out.json'
+
+    def _ask_save(**kwargs):
+        dialog_calls.append(kwargs)
+        return str(chosen_live)
+
+    io = SpectrumIO(file_template=str(tmp_path / '{name}'), ask_save_path=_ask_save)
+
+    # Clean native JSON, clean file_name=None, and clean live items are skipped with no dialog
+    skipped_items = (
+        CapturedSpectrum(
+            spectrum=spec, file_name=f'json:{tmp_path / "native.json"}', dirty=False
+        ),
+        CapturedSpectrum(spectrum=spec, file_name=None, dirty=False),
+        LiveCapturedSpectrum(spectrum_callable=lambda: spec, file_name=None, dirty=False),
+        LiveCapturedSpectrum(
+            spectrum_callable=lambda: spec, file_name=f'csv:{tmp_path / "live.csv"}', dirty=False
+        ),
+    )
+    for skipped in skipped_items:
+        assert io.save_items([(99, skipped)]) == 'Not saved: not dirty.'
+    assert not dialog_calls
+
+    # Dirty live spectrum still saves normally
+    live_dirty = LiveCapturedSpectrum(spectrum_callable=lambda: spec, file_name=None, dirty=True)
+    assert io.save_items([(50, live_dirty)]) == f'Saved as: json:{chosen_live}'
+    assert chosen_live.read_text(encoding='utf-8') == spec.to_json()
+    assert len(dialog_calls) == 1
+
+    # only_dirty=True skips clean non-native files while saving dirty items
+    dirty_json_path = tmp_path / 'dirty.json'
+    clean_csv = CapturedSpectrum(
+        spectrum=spec, file_name=f'csv:{tmp_path / "a.csv"}', dirty=False
+    )
+    dirty_json = CapturedSpectrum(spectrum=spec, file_name=f'json:{dirty_json_path}', dirty=True)
+    saved_batch: list[tuple[int, str]] = []
+    batch_status = io.save_items(
+        [(1, clean_csv), (2, dirty_json)],
+        on_saved=lambda uid, fn: saved_batch.append((uid, fn)),
+        only_dirty=True,
+    )
+    assert len(dialog_calls) == 1
+    assert saved_batch == [(2, f'json:{dirty_json_path}')]
+    assert dirty_json_path.read_text(encoding='utf-8') == spec.to_json()
+    assert batch_status == 'Multi-save 1/2: ok=1, not dirty=1'
+
+
+def test_plot_gui_action_save_clean_non_native_and_only_dirty(tmp_path: Path):
+    spec = _make_spectrum('gui-conv')
+    statuses: list[str] = []
+    dialogs: list[dict] = []
+
+    class _StatusLabel:
+        def config(self, **kwargs):
+            statuses.append(kwargs['text'])
+
+    converted_path = tmp_path / 'converted.json'
+    dirty_path = tmp_path / 'already_dirty.json'
+    gui = make_headless_plot_gui(
+        graph=None,
+        graph_type=GraphType.LINE,
+        history_size=5,
+        io=SpectrumIO(
+            file_template=str(tmp_path / '{name}'),
+            ask_save_path=lambda **kw: (dialogs.append(kw), str(converted_path))[1],
+        ),
+        status_bar=StatusBarWidgets(status_label=_StatusLabel()),
+    )
+
+    # Clean CSV loaded -> explicit action_save('current') converts to JSON
+    gui._state.add_loaded(f'csv:{tmp_path / "in.csv"}', spec, dirty=False)
+    csv_item = gui._state.current
+    assert csv_item is not None and csv_item.dirty is False
+
+    gui.action_save('current')
+    assert len(dialogs) == 1
+    assert csv_item.file_name == f'json:{converted_path}'
+    assert csv_item.dirty is False
+    assert converted_path.read_text(encoding='utf-8') == spec.to_json()
+    assert statuses[-1] == f'Saved as: json:{converted_path}'
+
+    # Repeating explicit save on the converted JSON item is rejected as not dirty
+    gui.action_save('current')
+    assert len(dialogs) == 1
+    assert statuses[-1] == 'Not saved: not dirty.'
+
+    # only_dirty=True skips a clean non-native file while saving a dirty item
+    gui._state.add_loaded(f'csv:{tmp_path / "ref.csv"}', spec, dirty=False)
+    ref_item = gui._state.current
+    gui._state.add_loaded(f'json:{dirty_path}', spec, dirty=True)
+    dirty_item = gui._state.current
+    assert ref_item is not None and dirty_item is not None
+
+    gui.action_save([ref_item.uid, dirty_item.uid], only_dirty=True)
+    assert len(dialogs) == 1
+    assert ref_item.file_name == f'csv:{tmp_path / "ref.csv"}'
+    assert dirty_item.dirty is False
+    assert dirty_path.read_text(encoding='utf-8') == spec.to_json()
+    assert statuses[-1] == 'Multi-save 1/2: ok=1, not dirty=1'
