@@ -10,7 +10,7 @@ description: >-
 # tobes-ui Development Runbooks
 
 ## 1. Verification & Test Suite
-1. Ensure a virtual X display is available for live-Tk tests:
+1. Run headlessly via `xvfb-run -a pytest -W error tests`, or start a reusable virtual X display for live-Tk tests:
    ```bash
    if ! DISPLAY=:99 python3 -c "import tkinter as tk; r = tk.Tk(); r.destroy()" 2>/dev/null; then
      Xvfb :99 -screen 0 1280x1024x24 >/dev/null 2>&1 &
@@ -82,3 +82,30 @@ description: >-
    (and respect CLI override precedence in `tobes_ui/main.py` if applicable).
 4. Add tests in `tests/test_app_settings.py`, `tests/test_app_options_dialog.py`,
    and `tests/test_main.py` (if CLI-overridable).
+
+## 5. Verifying Overlay Transforms & Dark Subtraction
+1. Run and extend the synthetic matrix suite under `-W error`:
+   ```bash
+   xvfb-run -a pytest -W error tests/test_transform_matrix.py
+   ```
+2. Cover all 7 modes (`none`, `ratio`, `absorbance`, `difference`, `match` with
+   `Δλ = 0` and `Δλ > 0`, `peak`, `area`) across dark states (none, hidden+SD,
+   hidden+no-SD, visible+SD, `current == dark`), ref states (unset, visible,
+   hidden, `current == ref`), `raw_data`, and `y_axis.scale` (`linear`/`log`
+   → `symlog`) with real `FigureCanvasAgg.draw()` calls.
+3. Include adversarial variants: `ref_equals_dark` (`R - D == 0`),
+   `ref_zero_trough`, `sample_all_neg`, `dark_spd_only` (1 nm-only dark in raw
+   mode), `dark_partial` (partial wavelength overlap), offset non-uniform raw
+   grids (allow ~`5e-3` tolerance for linear interpolation across narrow
+   features), and a single-point spike to verify `Match @ λ±Δλ` suppression.
+4. When asserting cursor readouts:
+   - Check `graph._cursor.visible` before reading `_annot.get_text()` (hiding
+     the cursor over a single-curve `NaN` gap preserves stale text on the
+     hidden artist).
+   - Verify inactive/fallback transforms (`_scaling_active is False`, e.g.,
+     `absorbance` with `ref_equals_dark`) omit transformed-unit suffixes like
+     `%T`.
+5. In `GraphOptionsStore` persistence round-trip tests, instantiate the
+   reloaded store, call `reloaded.load()` explicitly (the constructor does not
+   auto-load), and pass the `OptionSpec` instance (not its string key) to
+   `reloaded.get(graph_type, spec)`.

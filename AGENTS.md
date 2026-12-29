@@ -35,6 +35,11 @@
 ## UI, Matplotlib & Architecture Invariants
 - **Artist reuse:** Graphs must reuse Matplotlib artists across updates (`ArtistPool` or cached handles) rather than calling `axis.clear()` per frame. Hide/invalidate `GraphCursor` on data updates and clamp cursor annotations inside axes bounds so narrow windows never clip readouts.
 - **Symmetric log Y scale:** Keep the persisted option value `'scale': 'log'`, but render logarithmic Y axes with Matplotlib `'symlog'` (deriving adaptive `linthresh` from `max(|y|)` when crossing zero rather than `y_min_pos`, so interpolated zero-crossings do not blow up the scale). Keep cursor dots visible for `y <= 0`, and preserve/step across negative and zero fixed bounds in `AxisControl`/`ClampedSpinbox` (`allow_nonpositive=True`, `step_symlog`) instead of clamping positive.
+- **Dark (`D`) role & Overlay Transforms:**
+  - `D` and `R` roles are mutually exclusive in `PlotState` and clear on delete/eviction/resize/unlock/live-clear.
+  - Global dark subtraction runs in `Graph._refresh_effective_data()` (`_EffectiveItem` + unclipped `subtract_dark_spectrum`), never subtracts `D` from itself (`spec is dark_spec` or `key == dark_key`), and tags visible Dark as `[dark]` in `GraphOverlay`.
+  - Keep `peak` and `area` reference-free (`REFERENCE_FREE_MODES`). Always gate transformed-unit cursor readouts and guides (e.g., `%T` in `absorbance`, pre-transformed `% diff` in `difference`, reference guides) on `self._scaling_active` rather than `self._ref_mode` alone, so inactive/fallback states (such as `R - D == 0`) never format raw counts as transformed units.
+- **Compact option panels & persisted keys:** Keep `DisplayControl` at `<= 4` rows (`MAX_ROWS = 4`, switching to a 2-column grid when `> 4` toggles), and keep the Overlay `'Transform'` panel's `OptionSpec.key = 'reference_scale'` for `graph_options.json` backwards compatibility.
 - **Composition & separation:** Keep `PlotView` (typed Tk widgets, no `AttrDict`), `PlotState`, `AcquisitionRunner` / `SpectrumPipeline`, and `PlotGUI` cleanly decoupled; inject explicit callbacks instead of passing `plot_window=self`.
 - **Reentrant Tk guards:** Guard programmatic widget updates (e.g., `Scrollbar.set`, control refreshes) against reentrant callback loops that trigger duplicate redraws.
 - **Single sources of truth:**
