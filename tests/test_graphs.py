@@ -810,6 +810,7 @@ def test_overlay_apply_app_settings_live():
         guide_color='#333333',
         guide_style='--',
         guide_alpha=0.8,
+        guide_width=1.75,
         grid_alpha=0.0,
     )
     assert ovl.apply_app_settings(custom) is True
@@ -827,7 +828,15 @@ def test_overlay_apply_app_settings_live():
     assert ovl._ratio_guide.get_color() == '#333333'
     assert ovl._ratio_guide.get_linestyle() == '--'
     assert ovl._ratio_guide.get_alpha() == pytest.approx(0.8)
+    assert ovl._ratio_guide.get_linewidth() == pytest.approx(1.75)
+    assert ovl._match_guide.get_linewidth() == pytest.approx(1.75)
     assert ovl.apply_app_settings(custom) is False
+
+    # Width-only guide update triggers redraw and updates both guides
+    wider_guide = AppSettings.from_dict({**custom.to_dict(), 'guide_width': 2.5})
+    assert ovl.apply_app_settings(wider_guide) is True
+    assert ovl._ratio_guide.get_linewidth() == pytest.approx(2.5)
+    assert ovl._match_guide.get_linewidth() == pytest.approx(2.5)
     ovl.destroy()
 
 
@@ -1802,11 +1811,11 @@ def _gridline_props(axis, which: str) -> tuple[bool, str, str, float, float]:
     ],
 )
 def test_xy_grid_style_not_polluted_after_bar_charts(target_cls, source_cls, source_opts):
-    import matplotlib as mpl  # pylint: disable=import-outside-toplevel
     from tobes_ui.app_settings import (  # pylint: disable=import-outside-toplevel
         DEFAULT_GRID_ALPHA,
         DEFAULT_GRID_COLOR,
         DEFAULT_GRID_STYLE,
+        DEFAULT_GRID_WIDTH,
     )
 
     spec = make_spectrum({wl: 100.0 for wl in range(380, 781)}, name='flat')
@@ -1818,7 +1827,7 @@ def test_xy_grid_style_not_polluted_after_bar_charts(target_cls, source_cls, sou
         True,
         DEFAULT_GRID_COLOR,
         DEFAULT_GRID_STYLE,
-        float(mpl.rcParams['grid.linewidth']),
+        DEFAULT_GRID_WIDTH,
         DEFAULT_GRID_ALPHA,
     )
     target = target_cls(canvas, spec)
@@ -1834,11 +1843,11 @@ def test_custom_grid_style_isolated_across_cri_switch_and_live_updates():
     from tobes_ui.app_settings import AppSettings  # pylint: disable=import-outside-toplevel
 
     spec = make_spectrum({wl: 100.0 for wl in range(380, 781)}, name='flat')
-    custom = AppSettings(grid_color='#cc0000', grid_style=':', grid_alpha=0.7)
+    custom = AppSettings(grid_color='#cc0000', grid_style=':', grid_alpha=0.7, grid_width=0.5)
     canvas = make_canvas()
 
     line_graph = GraphLine(canvas, spec, app_settings=custom)
-    expected_custom = (True, '#cc0000', ':', float(mpl.rcParams['grid.linewidth']), 0.7)
+    expected_custom = (True, '#cc0000', ':', 0.5, 0.7)
     assert _gridline_props(canvas.axis, 'x') == pytest.approx(expected_custom)
     assert _gridline_props(canvas.axis, 'y') == pytest.approx(expected_custom)
     line_graph.destroy()
@@ -1857,16 +1866,25 @@ def test_custom_grid_style_isolated_across_cri_switch_and_live_updates():
         assert line_again.apply_app_settings(custom) is False
 
         # Live hide via grid_alpha=0.0
-        hidden = AppSettings(grid_color='#cc0000', grid_style=':', grid_alpha=0.0)
+        hidden = AppSettings(grid_color='#cc0000', grid_style=':', grid_alpha=0.0, grid_width=0.5)
         assert line_again.apply_app_settings(hidden) is True
         assert _gridline_props(canvas.axis, 'x')[0] is False
         assert _gridline_props(canvas.axis, 'y')[0] is False
 
-        # Live re-show with new color/style/alpha
-        updated = AppSettings(grid_color='#114488', grid_style='-.', grid_alpha=0.55)
+        # Live re-show with new color/style/alpha/width
+        updated = AppSettings(
+            grid_color='#114488', grid_style='-.', grid_alpha=0.55, grid_width=2.0
+        )
         assert line_again.apply_app_settings(updated) is True
-        expected_updated = (True, '#114488', '-.', float(mpl.rcParams['grid.linewidth']), 0.55)
+        expected_updated = (True, '#114488', '-.', 2.0, 0.55)
         assert _gridline_props(canvas.axis, 'x') == pytest.approx(expected_updated)
         assert _gridline_props(canvas.axis, 'y') == pytest.approx(expected_updated)
+
+        # Width-only live update triggers redraw and updates x/y gridlines
+        wider = AppSettings.from_dict({**updated.to_dict(), 'grid_width': 3.0})
+        assert line_again.apply_app_settings(wider) is True
+        expected_wider = (True, '#114488', '-.', 3.0, 0.55)
+        assert _gridline_props(canvas.axis, 'x') == pytest.approx(expected_wider)
+        assert _gridline_props(canvas.axis, 'y') == pytest.approx(expected_wider)
     finally:
         line_again.destroy()

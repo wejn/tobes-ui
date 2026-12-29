@@ -791,9 +791,11 @@ def test_app_options_dialog_unified_appearance_controls_and_palette_swatches(tk_
         guide_color='#444444',
         guide_style='--',
         guide_alpha=0.70,
+        guide_width=1.25,
         grid_color='#556677',
         grid_style='--',
         grid_alpha=0.20,
+        grid_width=0.5,
     )
     dlg = AppOptionsDialog(tk_root, initial)
     try:
@@ -814,9 +816,11 @@ def test_app_options_dialog_unified_appearance_controls_and_palette_swatches(tk_
         assert dlg._guide_color_var.get() == '#444444'
         assert dlg._guide_style_label_var.get() == 'Dashed'
         assert dlg._guide_alpha_var.get() == '0.70'
+        assert dlg._guide_width_var.get() == '1.25'
         assert dlg._grid_color_var.get() == '#556677'
         assert dlg._grid_style_label_var.get() == 'Dashed'
         assert dlg._grid_alpha_var.get() == '0.20'
+        assert dlg._grid_width_var.get() == '0.50'
 
         okabe = overlay_palette_colors('okabe_ito')
         assert [str(s.cget('background')).lower() for s in dlg._palette_swatches] == [
@@ -836,7 +840,9 @@ def test_app_options_dialog_unified_appearance_controls_and_palette_swatches(tk_
             ('_ref_line_width_var', '9.0'),
             ('_blackbody_color_var', 'bogus'),
             ('_guide_color_var', '#12345'),
+            ('_guide_width_var', '0.1'),
             ('_grid_color_var', '#12345'),
+            ('_grid_width_var', '9.0'),
             ('_overlay_inactive_width_var', 'wide'),
             ('_grid_alpha_var', '-0.1'),
         ):
@@ -848,6 +854,8 @@ def test_app_options_dialog_unified_appearance_controls_and_palette_swatches(tk_
         # Reset defaults restores defaults and tab10 swatches
         dlg._on_reset_defaults()
         assert dlg.build_settings() == AppSettings()
+        assert dlg._guide_width_var.get() == '1.00'
+        assert dlg._grid_width_var.get() == '0.80'
         tab10 = overlay_palette_colors('tab10')
         assert [str(s.cget('background')).lower() for s in dlg._palette_swatches] == [
             c.lower() for c in tab10[:8]
@@ -871,9 +879,11 @@ def test_app_options_dialog_unified_appearance_controls_and_palette_swatches(tk_
         dlg._guide_color_var.set('#333333')
         dlg._guide_style_label_var.set('Dash-dot')
         dlg._guide_alpha_var.set('0.80')
+        dlg._guide_width_var.set('1.50')
         dlg._grid_color_var.set('#223344')
         dlg._grid_style_label_var.set('Dotted')
         dlg._grid_alpha_var.set('0.00')
+        dlg._grid_width_var.set('0.50')
         dlg._on_apply_save()
         assert dlg.result == AppOptionsResult(
             settings=AppSettings(
@@ -894,9 +904,11 @@ def test_app_options_dialog_unified_appearance_controls_and_palette_swatches(tk_
                 guide_color='#333333',
                 guide_style='-.',
                 guide_alpha=0.80,
+                guide_width=1.50,
                 grid_color='#223344',
                 grid_style=':',
                 grid_alpha=0.0,
+                grid_width=0.50,
             ),
             persist=True,
         )
@@ -948,9 +960,11 @@ def test_plot_gui_apply_app_settings_updates_active_graph_overlay(tmp_path):
             guide_color='#222222',
             guide_style='--',
             guide_alpha=0.75,
+            guide_width=1.75,
             grid_color='#223344',
             grid_style=':',
             grid_alpha=0.45,
+            grid_width=0.5,
         )
         gui.apply_app_settings(updated, persist=False)
         okabe = overlay_palette_colors('okabe_ito')
@@ -962,18 +976,21 @@ def test_plot_gui_apply_app_settings_updates_active_graph_overlay(tmp_path):
         assert gui._graph._line_pool.get(c3.uid).artist.get_linestyle() == '--'
         assert gui._graph._ratio_guide.get_color() == '#222222'
         assert gui._graph._ratio_guide.get_linestyle() == '--'
+        assert gui._graph._ratio_guide.get_linewidth() == pytest.approx(1.75)
+        assert gui._graph._match_guide.get_linewidth() == pytest.approx(1.75)
         assert gui._graph._blackbody_style[0] == '#880000'
-        assert gui._graph._grid_style == ('#223344', ':', 0.45)
+        assert gui._graph._grid_style == ('#223344', ':', 0.45, 0.5)
         for gridline in (*canvas.axis.get_xgridlines()[:1], *canvas.axis.get_ygridlines()[:1]):
             assert gridline.get_visible() is True
             assert gridline.get_color() == '#223344'
             assert gridline.get_linestyle() == ':'
+            assert gridline.get_linewidth() == pytest.approx(0.5)
             assert gridline.get_alpha() == pytest.approx(0.45)
         assert canvas.draw_idle_calls == 1
 
         hidden_grid = AppSettings.from_dict({**updated.to_dict(), 'grid_alpha': 0.0})
         gui.apply_app_settings(hidden_grid, persist=False)
-        assert gui._graph._grid_style == ('#223344', ':', 0.0)
+        assert gui._graph._grid_style == ('#223344', ':', 0.0, 0.5)
         for gridline in (*canvas.axis.get_xgridlines()[:1], *canvas.axis.get_ygridlines()[:1]):
             assert gridline.get_visible() is False
         assert canvas.draw_idle_calls == 2

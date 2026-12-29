@@ -124,9 +124,11 @@ DEFAULT_OVERLAY_INACTIVE_WIDTH = 1.0
 DEFAULT_GUIDE_COLOR = '#808080'
 DEFAULT_GUIDE_STYLE = ':'
 DEFAULT_GUIDE_ALPHA = 0.6
+DEFAULT_GUIDE_WIDTH = 1.0
 DEFAULT_GRID_COLOR = '#b0b0b0'
 DEFAULT_GRID_STYLE = '-'
 DEFAULT_GRID_ALPHA = 0.3
+DEFAULT_GRID_WIDTH = 0.8
 MIN_LINE_ALPHA = 0.05
 MAX_LINE_ALPHA = 1.0
 MIN_LINE_WIDTH = 0.5
@@ -357,6 +359,18 @@ DEFAULT_INACTIVE_SPEC = LineStyleSpec(
     DEFAULT_OVERLAY_INACTIVE_ALPHA,
     DEFAULT_OVERLAY_INACTIVE_WIDTH,
 )
+DEFAULT_GUIDE_SPEC = LineStyleSpec(
+    DEFAULT_GUIDE_COLOR,
+    DEFAULT_GUIDE_STYLE,
+    DEFAULT_GUIDE_ALPHA,
+    DEFAULT_GUIDE_WIDTH,
+)
+DEFAULT_GRID_SPEC = LineStyleSpec(
+    DEFAULT_GRID_COLOR,
+    DEFAULT_GRID_STYLE,
+    DEFAULT_GRID_ALPHA,
+    DEFAULT_GRID_WIDTH,
+)
 
 
 def _coerce_appearance_fields(raw: Mapping[str, Any], defaults: 'AppSettings') -> dict[str, Any]:
@@ -445,6 +459,9 @@ def _coerce_appearance_fields(raw: Mapping[str, Any], defaults: 'AppSettings') -
         'guide_alpha': _coerce_field(
             raw, 'guide_alpha', alpha('Guide alpha'), defaults.guide_alpha
         ),
+        'guide_width': _coerce_field(
+            raw, 'guide_width', width('Guide width'), defaults.guide_width
+        ),
         'grid_color': _coerce_field(
             raw, 'grid_color', lambda v: normalize_color(v, 'Grid color'),
             defaults.grid_color,
@@ -456,6 +473,9 @@ def _coerce_appearance_fields(raw: Mapping[str, Any], defaults: 'AppSettings') -
         'grid_alpha': _coerce_field(
             raw, 'grid_alpha', alpha('Grid alpha', MIN_GRID_ALPHA, MAX_GRID_ALPHA),
             defaults.grid_alpha,
+        ),
+        'grid_width': _coerce_field(
+            raw, 'grid_width', width('Grid width'), defaults.grid_width
         ),
     }
 
@@ -505,9 +525,11 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
     guide_color: str = DEFAULT_GUIDE_COLOR
     guide_style: str = DEFAULT_GUIDE_STYLE
     guide_alpha: float = DEFAULT_GUIDE_ALPHA
+    guide_width: float = DEFAULT_GUIDE_WIDTH
     grid_color: str = DEFAULT_GRID_COLOR
     grid_style: str = DEFAULT_GRID_STYLE
     grid_alpha: float = DEFAULT_GRID_ALPHA
+    grid_width: float = DEFAULT_GRID_WIDTH
 
     @property
     def line_spec(self) -> LineStyleSpec:
@@ -551,6 +573,20 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             self.overlay_inactive_width,
         )
 
+    @property
+    def guide_spec(self) -> LineStyleSpec:
+        """Overlay guide line style specification."""
+        return LineStyleSpec(
+            self.guide_color, self.guide_style, self.guide_alpha, self.guide_width
+        )
+
+    @property
+    def grid_spec(self) -> LineStyleSpec:
+        """XY graph grid line style specification."""
+        return LineStyleSpec(
+            self.grid_color, self.grid_style, self.grid_alpha, self.grid_width
+        )
+
     def _validate_appearance(self) -> None:
         for label, color in (
             ('Line color', self.line_color),
@@ -586,6 +622,8 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             ('Shadow width', self.line_shadow_width),
             ('Blackbody width', self.blackbody_width),
             ('Inactive width', self.overlay_inactive_width),
+            ('Guide width', self.guide_width),
+            ('Grid width', self.grid_width),
         ):
             _validate_float_range(label, val, MIN_LINE_WIDTH, MAX_LINE_WIDTH)
         _validate_overlay_palette(self.overlay_palette)
@@ -665,9 +703,11 @@ class AppSettings:  # pylint: disable=too-many-instance-attributes
             'guide_color': self.guide_color,
             'guide_style': self.guide_style,
             'guide_alpha': self.guide_alpha,
+            'guide_width': self.guide_width,
             'grid_color': self.grid_color,
             'grid_style': self.grid_style,
             'grid_alpha': self.grid_alpha,
+            'grid_width': self.grid_width,
         }
 
     @classmethod

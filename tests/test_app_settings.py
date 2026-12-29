@@ -327,9 +327,11 @@ def test_app_settings_extended_appearance_options():
     assert defaults.guide_color == app_cfg.DEFAULT_GUIDE_COLOR == '#808080'
     assert defaults.guide_style == app_cfg.DEFAULT_GUIDE_STYLE == ':'
     assert defaults.guide_alpha == pytest.approx(app_cfg.DEFAULT_GUIDE_ALPHA)
+    assert defaults.guide_width == pytest.approx(app_cfg.DEFAULT_GUIDE_WIDTH) == pytest.approx(1.0)
     assert defaults.grid_color == app_cfg.DEFAULT_GRID_COLOR == '#b0b0b0'
     assert defaults.grid_style == app_cfg.DEFAULT_GRID_STYLE == '-'
     assert defaults.grid_alpha == pytest.approx(app_cfg.DEFAULT_GRID_ALPHA)
+    assert defaults.grid_width == pytest.approx(app_cfg.DEFAULT_GRID_WIDTH) == pytest.approx(0.8)
 
     custom = AppSettings(
         line_width=2.0,
@@ -349,9 +351,11 @@ def test_app_settings_extended_appearance_options():
         guide_color='#444444',
         guide_style='--',
         guide_alpha=0.4,
+        guide_width=1.5,
         grid_color='#667788',
         grid_style=':',
         grid_alpha=0.0,
+        grid_width=0.5,
     )
     assert AppSettings.from_dict(custom.to_dict()) == custom
     assert custom.line_spec.linewidth == pytest.approx(2.0)
@@ -359,10 +363,16 @@ def test_app_settings_extended_appearance_options():
     assert custom.shadow_spec.linewidth == pytest.approx(0.75)
     assert custom.blackbody_spec.linestyle == ':'
     assert custom.overlay_inactive_spec.alpha == pytest.approx(0.35)
+    assert custom.guide_spec.linewidth == pytest.approx(1.5)
+    assert custom.grid_spec.linewidth == pytest.approx(0.5)
 
     for bad_w in (app_cfg.MIN_LINE_WIDTH - 0.1, app_cfg.MAX_LINE_WIDTH + 0.1, True, '1.0'):
         with pytest.raises(ValueError, match='Line width'):
             AppSettings(line_width=bad_w)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match='Guide width'):
+            AppSettings(guide_width=bad_w)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match='Grid width'):
+            AppSettings(grid_width=bad_w)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match='Overlay palette'):
         AppSettings(overlay_palette='rainbow_unicorn')
     with pytest.raises(ValueError, match='Grid color'):
@@ -377,6 +387,8 @@ def test_app_settings_extended_appearance_options():
         'grid_color': 'bogus',
         'grid_style': 'bogus',
         'grid_alpha': -0.1,
+        'grid_width': 99.0,
+        'guide_width': 0.1,
         'ref_line_color': 'Navy',
         'blackbody_width': 99.0,
     })
@@ -384,6 +396,8 @@ def test_app_settings_extended_appearance_options():
     assert parsed.grid_color == app_cfg.DEFAULT_GRID_COLOR
     assert parsed.grid_style == app_cfg.DEFAULT_GRID_STYLE
     assert parsed.grid_alpha == pytest.approx(app_cfg.DEFAULT_GRID_ALPHA)
+    assert parsed.grid_width == pytest.approx(app_cfg.DEFAULT_GRID_WIDTH)
+    assert parsed.guide_width == pytest.approx(app_cfg.DEFAULT_GUIDE_WIDTH)
     assert parsed.ref_line_color == '#000080'
     assert parsed.blackbody_width == pytest.approx(app_cfg.DEFAULT_BLACKBODY_WIDTH)
 
@@ -394,6 +408,8 @@ def test_app_settings_extended_appearance_options():
     assert legacy.grid_color == app_cfg.DEFAULT_GRID_COLOR
     assert legacy.grid_style == app_cfg.DEFAULT_GRID_STYLE
     assert legacy.grid_alpha == pytest.approx(0.5)
+    assert legacy.grid_width == pytest.approx(app_cfg.DEFAULT_GRID_WIDTH)
+    assert legacy.guide_width == pytest.approx(app_cfg.DEFAULT_GUIDE_WIDTH)
 
 
 def test_app_settings_store_round_trip_corrupt_recovery_and_paths(tmp_path, monkeypatch):

@@ -78,39 +78,36 @@ class _StyleGroupSpec:
     label: str
     default_style: str
     has_color: bool = True
-    has_width: bool = True
     picker_title: str = ''
     alpha_range: tuple[float, float] = (MIN_LINE_ALPHA, MAX_LINE_ALPHA)
 
 
 _STYLE_GROUPS: tuple[_StyleGroupSpec, ...] = (
-    _StyleGroupSpec('line', 'Line', DEFAULT_LINE_STYLE, True, True, 'Select line color'),
+    _StyleGroupSpec('line', 'Line', DEFAULT_LINE_STYLE, True, 'Select line color'),
     _StyleGroupSpec(
-        'ref_line', 'Reference', DEFAULT_REF_LINE_STYLE, True, True, 'Select reference color'
+        'ref_line', 'Reference', DEFAULT_REF_LINE_STYLE, True, 'Select reference color'
     ),
     _StyleGroupSpec(
-        'line_shadow', 'Shadow', DEFAULT_LINE_SHADOW_STYLE, True, True, 'Select shadow color'
+        'line_shadow', 'Shadow', DEFAULT_LINE_SHADOW_STYLE, True, 'Select shadow color'
     ),
     _StyleGroupSpec(
         'blackbody',
         'Blackbody',
         DEFAULT_BLACKBODY_STYLE,
         True,
-        True,
         'Select blackbody curve color',
     ),
     _StyleGroupSpec(
-        'overlay_inactive', 'Inactive overlay', DEFAULT_OVERLAY_INACTIVE_STYLE, False, True
+        'overlay_inactive', 'Inactive overlay', DEFAULT_OVERLAY_INACTIVE_STYLE, False
     ),
     _StyleGroupSpec(
-        'guide', 'Guide', DEFAULT_GUIDE_STYLE, True, False, 'Select overlay guide color'
+        'guide', 'Guide', DEFAULT_GUIDE_STYLE, True, 'Select overlay guide color'
     ),
     _StyleGroupSpec(
         'grid',
         'Grid',
         DEFAULT_GRID_STYLE,
         True,
-        False,
         'Select grid color',
         (MIN_GRID_ALPHA, MAX_GRID_ALPHA),
     ),
@@ -212,9 +209,8 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             )
             alpha = getattr(settings, f'{spec.prefix}_alpha')
             setattr(self, f'_{spec.prefix}_alpha_var', tk.StringVar(value=f'{alpha:.2f}'))
-            if spec.has_width:
-                width = getattr(settings, f'{spec.prefix}_width')
-                setattr(self, f'_{spec.prefix}_width_var', tk.StringVar(value=f'{width:.2f}'))
+            width = getattr(settings, f'{spec.prefix}_width')
+            setattr(self, f'_{spec.prefix}_width_var', tk.StringVar(value=f'{width:.2f}'))
         self._overlay_palette_label_var = tk.StringVar(
             value=_PALETTE_TO_LABEL.get(
                 settings.overlay_palette, _PALETTE_TO_LABEL[DEFAULT_OVERLAY_PALETTE]
@@ -586,7 +582,7 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             textvariable=getattr(self, f'_{spec.prefix}_alpha_var'),
             width=5,
         )
-        alpha_spin.grid(row=0, column=col + 3, sticky='w', padx=(0, 10) if spec.has_width else 0)
+        alpha_spin.grid(row=0, column=col + 3, sticky='w', padx=(0, 10))
         ToolTip(
             alpha_spin,
             f"Opacity ({spec.alpha_range[0]}..{spec.alpha_range[1]}; 0 hides {target})"
@@ -594,20 +590,19 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             else f"Opacity ({spec.alpha_range[0]}..{spec.alpha_range[1]})",
         )
 
-        if spec.has_width:
-            ttk.Label(controls, text="Width:").grid(
-                row=0, column=col + 4, sticky='w', padx=(0, 4)
-            )
-            width_spin = ttk.Spinbox(
-                controls,
-                from_=MIN_LINE_WIDTH,
-                to=MAX_LINE_WIDTH,
-                increment=0.25,
-                textvariable=getattr(self, f'_{spec.prefix}_width_var'),
-                width=5,
-            )
-            width_spin.grid(row=0, column=col + 5, sticky='w')
-            ToolTip(width_spin, f"Line width ({MIN_LINE_WIDTH}..{MAX_LINE_WIDTH})")
+        ttk.Label(controls, text="Width:").grid(
+            row=0, column=col + 4, sticky='w', padx=(0, 4)
+        )
+        width_spin = ttk.Spinbox(
+            controls,
+            from_=MIN_LINE_WIDTH,
+            to=MAX_LINE_WIDTH,
+            increment=0.25,
+            textvariable=getattr(self, f'_{spec.prefix}_width_var'),
+            width=5,
+        )
+        width_spin.grid(row=0, column=col + 5, sticky='w')
+        ToolTip(width_spin, f"Line width ({MIN_LINE_WIDTH}..{MAX_LINE_WIDTH})")
 
     def _build_graph_lines_section(self, parent: ttk.Frame) -> ttk.LabelFrame:
         section = ttk.LabelFrame(parent, text="Graph Lines", padding=8)
@@ -853,11 +848,10 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             result[f'{spec.prefix}_color'] = normalize_color(
                 color_var.get(), f'{spec.label} color'
             )
-        if spec.has_width:
-            width_var = getattr(self, f'_{spec.prefix}_width_var')
-            result[f'{spec.prefix}_width'] = self._parse_float(
-                width_var.get(), f'{spec.label} width'
-            )
+        width_var = getattr(self, f'_{spec.prefix}_width_var')
+        result[f'{spec.prefix}_width'] = self._parse_float(
+            width_var.get(), f'{spec.label} width'
+        )
         return result
 
     def _parse_appearance_fields(self) -> dict:
@@ -931,10 +925,9 @@ class AppOptionsDialog(tk.Toplevel):  # pylint: disable=too-many-ancestors,too-m
             getattr(self, f'_{spec.prefix}_alpha_var').set(
                 f'{getattr(defaults, f"{spec.prefix}_alpha"):.2f}'
             )
-            if spec.has_width:
-                getattr(self, f'_{spec.prefix}_width_var').set(
-                    f'{getattr(defaults, f"{spec.prefix}_width"):.2f}'
-                )
+            getattr(self, f'_{spec.prefix}_width_var').set(
+                f'{getattr(defaults, f"{spec.prefix}_width"):.2f}'
+            )
         self._overlay_palette_label_var.set(_PALETTE_TO_LABEL[defaults.overlay_palette])
 
     def _on_reset_defaults(self) -> None:

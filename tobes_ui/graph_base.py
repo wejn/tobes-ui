@@ -18,6 +18,7 @@ from .app_settings import (
     DEFAULT_GRID_ALPHA,
     DEFAULT_GRID_COLOR,
     DEFAULT_GRID_STYLE,
+    DEFAULT_GRID_WIDTH,
 )
 from .controls.axis_control import AxisControl
 from .controls.overlays import OverlaysControl
@@ -302,9 +303,15 @@ class XYGraph(Graph, ABC):
                 app_settings.grid_color,
                 app_settings.grid_style,
                 float(app_settings.grid_alpha),
+                float(app_settings.grid_width),
             )
             if app_settings is not None
-            else (DEFAULT_GRID_COLOR, DEFAULT_GRID_STYLE, DEFAULT_GRID_ALPHA)
+            else (
+                DEFAULT_GRID_COLOR,
+                DEFAULT_GRID_STYLE,
+                DEFAULT_GRID_ALPHA,
+                DEFAULT_GRID_WIDTH,
+            )
         )
         self._blackbody_style = (
             (
@@ -331,7 +338,7 @@ class XYGraph(Graph, ABC):
         self._sync_reference_overlays()
 
     def _apply_grid_style(self) -> None:
-        color, linestyle, alpha = self._grid_style
+        color, linestyle, alpha, linewidth = self._grid_style
         if alpha <= 0.0:
             self._axis.grid(False)
         else:
@@ -339,7 +346,7 @@ class XYGraph(Graph, ABC):
                 True,
                 color=color,
                 linestyle=linestyle,
-                linewidth=mpl.rcParams['grid.linewidth'],
+                linewidth=linewidth,
                 alpha=alpha,
             )
 
@@ -349,6 +356,7 @@ class XYGraph(Graph, ABC):
             settings.grid_color,
             settings.grid_style,
             float(settings.grid_alpha),
+            float(settings.grid_width),
         )
         new_bb_style = (
             settings.blackbody_color,

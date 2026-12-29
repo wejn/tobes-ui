@@ -7,9 +7,7 @@ from matplotlib.lines import Line2D
 import numpy as np
 
 from .app_settings import (
-    DEFAULT_GUIDE_ALPHA,
-    DEFAULT_GUIDE_COLOR,
-    DEFAULT_GUIDE_STYLE,
+    DEFAULT_GUIDE_SPEC,
     DEFAULT_INACTIVE_SPEC,
     DEFAULT_LINE_SPEC,
     DEFAULT_REF_LINE_SPEC,
@@ -103,10 +101,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             if app_settings is not None
             else DEFAULT_INACTIVE_SPEC
         )
-        self._guide_style = (
-            (app_settings.guide_color, app_settings.guide_style, app_settings.guide_alpha)
-            if app_settings is not None
-            else (DEFAULT_GUIDE_COLOR, DEFAULT_GUIDE_STYLE, DEFAULT_GUIDE_ALPHA)
+        self._guide_spec = (
+            app_settings.guide_spec if app_settings is not None else DEFAULT_GUIDE_SPEC
         )
         self._plotted_series: dict[object, SpectrumSeries] = {}
         self._ref_series: SpectrumSeries | None = None
@@ -116,10 +112,10 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._legend_signature = None
         self._resize_cid = None
         self._ratio_guide = self._axis.axhline(
-            1.0, linewidth=1.0, zorder=1, visible=False
+            1.0, zorder=1, visible=False
         )
         self._match_guide = self._axis.axvline(
-            550.0, linewidth=1.0, zorder=1, visible=False
+            550.0, zorder=1, visible=False
         )
         self._apply_guide_style()
         if callable(getattr(canvas, 'mpl_connect', None)):
@@ -127,18 +123,14 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self.update(spectrum, additional_items, current_item=current_item, reference=reference)
 
     def _apply_guide_style(self) -> None:
-        color, linestyle, alpha = self._guide_style
         for guide in (self._ratio_guide, self._match_guide):
-            guide.set_color(color)
-            guide.set_linestyle(linestyle)
-            guide.set_alpha(alpha)
+            apply_line_style(guide, self._guide_spec)
 
     def apply_app_settings(self, settings) -> bool:
         """Apply updated grid, blackbody, palette, line, reference, inactive, and guide styles."""
         changed = super().apply_app_settings(settings)
-        new_guide = (settings.guide_color, settings.guide_style, settings.guide_alpha)
-        if new_guide != self._guide_style:
-            self._guide_style = new_guide
+        if settings.guide_spec != self._guide_spec:
+            self._guide_spec = settings.guide_spec
             self._apply_guide_style()
             changed = True
 
