@@ -47,9 +47,9 @@ DEFAULT_LOG_LEVEL = LogLevel.WARN.name.lower()
 OPEN_FILE_TYPE_MODES: tuple[tuple[str, str], ...] = (
     ('last', 'Remember last used'),
     ('json', 'JSON files (*.json)'),
-    ('csv', 'CSV files (*.csv)'),
+    ('csv', 'CSV / Text files (*.csv, *.tsv, *.txt)'),
     ('ohs', 'OHS files (*.ohs)'),
-    ('supported', 'Supported files (*.json, *.csv, *.ohs)'),
+    ('supported', 'Supported files (*.json, *.csv, *.tsv, *.txt, *.ohs)'),
     ('all', 'All files (*.*)'),
 )
 DEFAULT_OPEN_FILE_TYPE = 'last'

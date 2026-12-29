@@ -143,7 +143,7 @@ def test_app_options_dialog_validation_reset_cancel_and_apply_save(tk_root, tmp_
         dlg._export_width_var.set('1280')
         dlg._export_height_var.set('720')
         dlg._log_level_var.set('DEBUG')
-        dlg._open_file_type_label_var.set('CSV files (*.csv)')
+        dlg._open_file_type_label_var.set('CSV / Text files (*.csv, *.tsv, *.txt)')
         dlg._save_graph_options_var.set(True)
         dlg._icon_size_var.set('small')
         dlg._window_geometry_mode_var.set('size')

@@ -10,7 +10,9 @@ It also supports visualization of data in several formats:
 -  `csv` or `ohs` from another Chinese spectrometer family (Hopoocolor HPCS-320,
 HPCS-330P);
 - `csv` from the `HPCS-310` colorimeter
-- plain `csv` containing `<wavelength>,<counts>` pairs.
+- plain delimited `csv`/`tsv`/`txt` containing `<wavelength> <counts>` pairs
+  (`,`, `;`, tab, or whitespace separators; optional European decimal commas,
+  `#` comments, and arbitrary header/trailer lines).
 
 ## Install
 
@@ -65,7 +67,7 @@ options:
   -d, --data [DATA ...]
                         File(s) (or type:file / type=file) to load for viewing (disables
                         data refresh); (loaders: hpcs, hpcs-csv, hpcs310, hpcs310-csv, json,
-                        ohs, hopoo-ohs, csv)
+                        ohs, hopoo-ohs, csv, tsv, txt)
   -s, --history-size HISTORY_SIZE
                         Size of the measurement history (default: 50)
   -l, --log-level LOG_LEVEL

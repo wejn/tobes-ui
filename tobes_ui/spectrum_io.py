@@ -107,14 +107,20 @@ def _unique_path(path: Path) -> Path:
 
 OPEN_FILETYPE_MAP: tuple[tuple[str, tuple[str, str]], ...] = (
     ('json', ('JSON files', '*.json')),
-    ('csv', ('CSV files', '*.csv')),
+    ('csv', ('CSV / Text files', '*.csv *.tsv *.txt')),
     ('ohs', ('OHS files', '*.ohs')),
-    ('supported', ('Supported files', '*.json *.csv *.ohs')),
+    ('supported', ('Supported files', '*.json *.csv *.tsv *.txt *.ohs')),
     ('all', ('All files', '*.*')),
 )
 OPEN_FILETYPES = [entry for _key, entry in OPEN_FILETYPE_MAP]
 _OPEN_LABEL_TO_KEY = {label: key for key, (label, _pat) in OPEN_FILETYPE_MAP}
-_OPEN_EXT_TO_KEY = {'.json': 'json', '.csv': 'csv', '.ohs': 'ohs'}
+_OPEN_EXT_TO_KEY = {
+    '.json': 'json',
+    '.csv': 'csv',
+    '.tsv': 'csv',
+    '.txt': 'csv',
+    '.ohs': 'ohs',
+}
 
 
 def ordered_open_filetypes(preferred: str = 'json') -> list[tuple[str, str]]:

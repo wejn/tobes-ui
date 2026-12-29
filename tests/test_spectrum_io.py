@@ -582,11 +582,11 @@ def test_open_file_type_ordering_remembering_and_fixed_mode():
     )
 
     assert ordered_open_filetypes('json') == OPEN_FILETYPES
-    assert ordered_open_filetypes('csv')[0] == ('CSV files', '*.csv')
+    assert ordered_open_filetypes('csv')[0] == ('CSV / Text files', '*.csv *.tsv *.txt')
     assert ordered_open_filetypes('ohs')[0] == ('OHS files', '*.ohs')
     assert ordered_open_filetypes('supported')[0] == (
         'Supported files',
-        '*.json *.csv *.ohs',
+        '*.json *.csv *.tsv *.txt *.ohs',
     )
     assert ordered_open_filetypes('all')[0] == ('All files', '*.*')
     assert ordered_open_filetypes('unknown') == OPEN_FILETYPES
@@ -615,7 +615,9 @@ def test_open_file_type_ordering_remembering_and_fixed_mode():
         (),  # cancel must NOT overwrite last_open_file_type
         ('/tmp/b.ohs',),
         ('/tmp/c.json', '/tmp/d.csv'),
-        ('/tmp/e.txt',),
+        ('/tmp/e.dat',),
+        ('/tmp/sample.txt',),
+        ('/tmp/sample.tsv',),
     ])
 
     io.prompt_and_load_files()
@@ -623,11 +625,11 @@ def test_open_file_type_ordering_remembering_and_fixed_mode():
     assert io.last_open_file_type == 'csv'
 
     assert io.prompt_and_load_files() is None
-    assert calls[-1]['filetypes'][0] == ('CSV files', '*.csv')
+    assert calls[-1]['filetypes'][0] == ('CSV / Text files', '*.csv *.tsv *.txt')
     assert io.last_open_file_type == 'csv'
 
     io.prompt_and_load_files()
-    assert calls[-1]['filetypes'][0] == ('CSV files', '*.csv')
+    assert calls[-1]['filetypes'][0] == ('CSV / Text files', '*.csv *.tsv *.txt')
     assert io.last_open_file_type == 'ohs'
 
     io.prompt_and_load_files()
@@ -635,17 +637,23 @@ def test_open_file_type_ordering_remembering_and_fixed_mode():
     assert io.last_open_file_type == 'supported'
 
     io.prompt_and_load_files()
-    assert calls[-1]['filetypes'][0] == ('Supported files', '*.json *.csv *.ohs')
+    assert calls[-1]['filetypes'][0] == ('Supported files', '*.json *.csv *.tsv *.txt *.ohs')
     assert io.last_open_file_type == 'all'
+
+    io.prompt_and_load_files()
+    assert io.last_open_file_type == 'csv'
+
+    io.prompt_and_load_files()
+    assert io.last_open_file_type == 'csv'
 
     # Fixed mode always keeps the configured filter first
     io.open_file_type = 'csv'
     responses.append(('/tmp/f.json',))
     io.prompt_and_load_files()
-    assert calls[-1]['filetypes'][0] == ('CSV files', '*.csv')
+    assert calls[-1]['filetypes'][0] == ('CSV / Text files', '*.csv *.tsv *.txt')
     responses.append(('/tmp/g.ohs',))
     io.prompt_and_load_files()
-    assert calls[-1]['filetypes'][0] == ('CSV files', '*.csv')
+    assert calls[-1]['filetypes'][0] == ('CSV / Text files', '*.csv *.tsv *.txt')
 
 
 def test_open_file_type_typevariable_honored_with_tk(monkeypatch):
