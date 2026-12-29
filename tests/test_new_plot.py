@@ -743,6 +743,72 @@ def test_plot_gui_redraw_passes_live_and_history_reference_to_locus():
     assert tv_stub._badge_state_for(h1).role is None
 
 
+def test_plot_gui_dark_role_and_exposure_warning():
+    canvas = make_canvas()
+    overlay = GraphOverlay(canvas)
+    ht = _HistoryTableStub()
+    gui = make_headless_plot_gui(
+        graph=overlay,
+        graph_type=GraphType.OVERLAY,
+        history_size=5,
+        history=HistoryWidgets(table=ht),
+        status_bar=StatusBarWidgets(
+            status_label=_LabelStub(),
+            history_label=_LabelStub(),
+            acquisition_label=_LabelStub(),
+            integration_label=_LabelStub(),
+        ),
+    )
+
+    s_dark_diff = replace(
+        make_spectrum({wl: 10.0 for wl in range(380, 781, 20)}, name='dark_10ms'),
+        time=10.0,
+    )
+    s_cur = replace(
+        make_spectrum({wl: 100.0 for wl in range(380, 781, 20)}, name='cur_50ms'),
+        time=50.0,
+    )
+    gui._apply_state_change(
+        gui._state.add_loaded_many([('json:d.json', s_dark_diff), ('json:c.json', s_cur)]),
+        'seed',
+    )
+    h_dark, h_cur = gui._state.history[0], gui._state.history[1]
+
+    # Multi-UID, empty live, bogus mode edge cases
+    gui.action_dark_change([h_dark.uid, h_cur.uid], mode='toggle')
+    assert gui._view.status_bar.status_label.text == 'Need exactly one item for dark, got 2'
+    gui.action_dark_change([gui._state.live_item.uid], mode='set')
+    assert gui._view.status_bar.status_label.text == 'No valid spectrum for dark.'
+    gui.action_dark_change([h_dark.uid], mode='bogus')  # type: ignore[arg-type]
+    assert gui._state.dark is None
+
+    # Set dark with mismatched exposure -> status warning note
+    gui.action_dark_change([h_dark.uid], mode='set')
+    assert gui._state.dark is h_dark
+    assert gui._state.is_dark(h_dark.uid) is True
+    assert 'exposure differs' in gui._view.status_bar.status_label.text
+
+    # HistoryTreeview badge reflects dark role and enables dark support
+    tv_stub = HistoryTreeview.__new__(HistoryTreeview)
+    tv_stub._callbacks = gui._make_history_callbacks()
+    assert tv_stub._has_dark_support() is True
+    assert tv_stub._badge_state_for(h_dark).role == 'dark'
+    assert tv_stub._badge_state_for(h_cur).role is None
+
+    # Mutual exclusion with reference
+    gui.action_reference_change([h_dark.uid], mode='set')
+    assert gui._state.reference is h_dark
+    assert gui._state.dark is None
+    assert tv_stub._badge_state_for(h_dark).role == 'reference'
+
+    # Set dark again, then clear via empty list + mode='unset'
+    gui.action_dark_change([h_dark.uid], mode='set')
+    assert gui._state.dark is h_dark
+    assert gui._state.reference is None
+    gui.action_dark_change([], mode='unset')
+    assert gui._state.dark is None
+
+
 def test_history_treeview_dirty_heading_click_and_save_abort_on_cancel(tmp_path):
     from tobes_ui.spectrum_io import SpectrumIO  # pylint: disable=import-outside-toplevel
 

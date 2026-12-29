@@ -5,7 +5,7 @@ import pytest
 from tobes_ui.plot_state import PlotState
 from tests.test_graph_options import make_spectrum
 
-# pylint: disable=missing-function-docstring
+# pylint: disable=missing-function-docstring,too-many-lines
 
 
 def _spec(name: str, peak: float = 100.0):
@@ -971,3 +971,130 @@ def test_plot_state_dirty_count_tracks_history_entries():
 
     state.delete(a_uid)
     assert state.dirty_count == 0
+
+
+def test_dark_role_lifecycle_and_mutual_exclusion():
+    state = PlotState(history_size=2, auto_capture=False)
+    assert state.dark_uid is None
+    assert state.dark is None
+    assert state.dark_spectrum is None
+
+    # Unknown UID and None when empty
+    assert state.set_dark(None, mode='unset').dark_changed is False
+    assert state.set_dark(None, mode='set').dark_changed is False
+    assert state.set_dark(999999, mode='set').reason == 'not_found'
+    with pytest.raises(ValueError, match='invalid mode'):
+        state.set_dark(1, mode='bad')  # type: ignore[arg-type]
+
+    state.add_loaded_many([('json:a.json', _spec('a')), ('json:b.json', _spec('b'))])
+    a, b = state.history[0], state.history[1]
+
+    # Set a as dark
+    d_set = state.set_dark(a.uid, mode='set')
+    assert d_set.ok is True
+    assert d_set.dark_changed is True
+    assert d_set.reference_changed is False
+    assert d_set.redraw is True
+    assert state.dark_uid == a.uid
+    assert state.dark is a
+    assert state.dark_spectrum is a.spectrum
+    assert state.is_dark(a.uid) is True
+    assert state.is_dark(b.uid) is False
+
+    # Idempotent re-set
+    assert state.set_dark(a.uid, mode='set').dark_changed is False
+
+    # Switching dark to b updates both entries
+    d_swap = state.set_dark(b.uid, mode='set')
+    assert d_swap.dark_changed is True
+    assert {e.uid for e in d_swap.updated} == {a.uid, b.uid}
+    assert state.dark is b
+    assert state.is_dark(a.uid) is False
+
+    # Mutual exclusion: setting dark item b as reference clears dark
+    d_ref = state.set_reference(b.uid, mode='set')
+    assert d_ref.reference_changed is True
+    assert d_ref.dark_changed is True
+    assert state.reference is b
+    assert state.dark is None
+    assert state.is_dark(b.uid) is False
+
+    # Mutual exclusion: setting reference item b as dark clears reference
+    d_dark = state.set_dark(b.uid, mode='set')
+    assert d_dark.dark_changed is True
+    assert d_dark.reference_changed is True
+    assert state.dark is b
+    assert state.reference is None
+    assert state.is_reference(b.uid) is False
+
+    # Toggle off clears dark
+    d_off = state.set_dark(b.uid, mode='toggle')
+    assert d_off.dark_changed is True
+    assert state.dark is None
+
+    # Set a dark, then delete clears dark
+    state.set_dark(a.uid, mode='set')
+    d_del = state.delete(a.uid)
+    assert d_del.dark_changed is True
+    assert d_del.redraw is True
+    assert state.dark is None
+
+
+def test_dark_role_eviction():
+    state = PlotState(history_size=2, auto_capture=False)
+    state.add_loaded('json:x.json', _spec('x'), locked=False)
+    state.add_loaded('json:y.json', _spec('y'), locked=False)
+    x, _y = state.history[0], state.history[1]
+    state.set_dark(x.uid, mode='set')
+
+    # Shrinking history evicts dark entry x and reports dark_changed
+    d_resize = state.set_history_size(1)
+    assert d_resize.removed == (x,)
+    assert d_resize.dark_changed is True
+    assert d_resize.redraw is True
+    assert state.dark is None
+
+    # Unlock-triggered eviction clears dark
+    state2 = PlotState(history_size=1, auto_capture=False)
+    d1 = state2.add_loaded('json:d1.json', _spec('d1'), locked=True)
+    d2 = state2.add_loaded('json:d2.json', _spec('d2'), locked=True)
+    old_dark = d1.added[0]
+    state2.set_dark(old_dark.uid, mode='set')
+    d_unlock = state2.set_locked(old_dark.uid, mode='unset')
+    assert d_unlock.removed == (old_dark,)
+    assert d_unlock.dark_changed is True
+    assert state2.dark is None
+    assert d2.added[0] in state2.history
+
+    # Eviction via auto-capture record_live clears dark
+    state3 = PlotState(history_size=1, auto_capture=True)
+    d_init = state3.add_loaded('json:dark.json', _spec('dark'), locked=False)
+    state3.set_dark(d_init.added[0].uid, mode='set')
+    d_rec = state3.record_live(_spec('live'))
+    assert d_rec.dark_changed is True
+    assert state3.dark is None
+
+
+def test_dark_role_live_and_rename():
+    # Hidden live dark triggers redraw on update/rename and clears when live becomes None
+    state4 = PlotState(history_size=5, auto_capture=False)
+    state4.add_loaded('json:h.json', _spec('h'))
+    h = state4.history[0]
+    state4.record_live(_spec('live1'))
+    state4.select_uid(h.uid)
+    state4.set_visibility(state4.live_item.uid, 'unset')
+    state4.set_dark(state4.live_item.uid, mode='set')
+    assert state4.dark is state4.live_item
+
+    d_upd = state4.set_live_spectrum(_spec('live2'))
+    assert d_upd.redraw is True
+    assert d_upd.dark_changed is False
+
+    d_ren = state4.rename(state4.live_item.uid, 'Live Dark')
+    assert d_ren.redraw is True
+
+    d_clr = state4.set_live_spectrum(None)
+    assert d_clr.dark_changed is True
+    assert d_clr.redraw is True
+    assert state4.dark is None
+    assert state4.live_item in d_clr.updated

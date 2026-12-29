@@ -22,6 +22,7 @@ class StateChange:  # pylint: disable=too-many-instance-attributes
     updated: tuple[CapturedSpectrum, ...] = ()
     current_changed: bool = False
     reference_changed: bool = False
+    dark_changed: bool = False
     redraw: bool = False
     reason: str | None = None
 
@@ -41,7 +42,7 @@ def _apply_toggle(current: bool, mode: ToggleMode) -> bool:
     raise ValueError(f"invalid mode: {mode!r}")
 
 
-class PlotState:  # pylint: disable=too-many-public-methods
+class PlotState:  # pylint: disable=too-many-public-methods,too-many-instance-attributes
     """Single source of truth for plot history, live capture, and selection.
 
     All mutations return a :class:`StateChange` delta so the UI can apply
@@ -60,6 +61,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
         self._auto_capture = auto_capture
         self._current: CapturedSpectrum | None = None
         self._reference_uid: int | None = None
+        self._dark_uid: int | None = None
 
     # ---- read-only queries --------------------------------------------------
 
@@ -113,17 +115,20 @@ class PlotState:  # pylint: disable=too-many-public-methods
         """UID of the designated reference entry, or None."""
         return self._reference_uid
 
-    @property
-    def reference(self) -> CapturedSpectrum | None:
-        """Designated reference entry if available and backed by live data when live."""
-        if self._reference_uid is None:
+    def _resolve_role_item(self, uid: int | None) -> CapturedSpectrum | None:
+        if uid is None:
             return None
-        item = self.get_item(self._reference_uid)
+        item = self.get_item(uid)
         if item is None:
             return None
         if item.live and not self.has_live:
             return None
         return item
+
+    @property
+    def reference(self) -> CapturedSpectrum | None:
+        """Designated reference entry if available and backed by live data when live."""
+        return self._resolve_role_item(self._reference_uid)
 
     @property
     def reference_spectrum(self) -> Spectrum | None:
@@ -134,6 +139,26 @@ class PlotState:  # pylint: disable=too-many-public-methods
     def is_reference(self, uid: int) -> bool:
         """Return True if uid is currently designated as the reference spectrum."""
         return self._reference_uid is not None and self._reference_uid == uid
+
+    @property
+    def dark_uid(self) -> int | None:
+        """UID of the designated dark entry, or None."""
+        return self._dark_uid
+
+    @property
+    def dark(self) -> CapturedSpectrum | None:
+        """Designated dark entry if available and backed by live data when live."""
+        return self._resolve_role_item(self._dark_uid)
+
+    @property
+    def dark_spectrum(self) -> Spectrum | None:
+        """Spectrum of the designated dark entry, or None."""
+        dark = self.dark
+        return dark.spectrum if dark is not None else None
+
+    def is_dark(self, uid: int) -> bool:
+        """Return True if uid is currently designated as the dark spectrum."""
+        return self._dark_uid is not None and self._dark_uid == uid
 
     @property
     def is_live_current(self) -> bool:
@@ -283,6 +308,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
                 updated=tuple(updated),
                 current_changed=delta.current_changed,
                 reference_changed=delta.reference_changed,
+                dark_changed=delta.dark_changed,
                 redraw=True,
             )
 
@@ -316,7 +342,8 @@ class PlotState:  # pylint: disable=too-many-public-methods
 
         updated: list[CapturedSpectrum] = []
         reference_changed = False
-        ref_redraw = False
+        dark_changed = False
+        role_redraw = False
         if spectrum is None:
             self._live_item.file_name = None
             if self._live_item.dirty:
@@ -326,22 +353,27 @@ class PlotState:  # pylint: disable=too-many-public-methods
             if self._reference_uid == self._live_item.uid:
                 self._reference_uid = None
                 reference_changed = True
+            if self._dark_uid == self._live_item.uid:
+                self._dark_uid = None
+                dark_changed = True
+            if reference_changed or dark_changed:
                 if self._live_registered and self._live_item not in updated:
                     updated.append(self._live_item)
-                ref_redraw = self._current is not None
+                role_redraw = self._current is not None
         elif prev is not None and spectrum is not prev:
             self._live_item.file_name = None
             if not self._live_item.dirty:
                 self._live_item.dirty = True
                 if self._live_registered:
                     updated.append(self._live_item)
-            if self._reference_uid == self._live_item.uid:
-                ref_redraw = self._current is not None
+            if self._live_item.uid in (self._reference_uid, self._dark_uid):
+                role_redraw = self._current is not None
 
-        redraw = self.is_live_current or self._live_item.visible or ref_redraw
+        redraw = self.is_live_current or self._live_item.visible or role_redraw
         return StateChange(
             updated=tuple(updated),
             reference_changed=reference_changed,
+            dark_changed=dark_changed,
             redraw=redraw,
         )
 
@@ -463,14 +495,70 @@ class PlotState:  # pylint: disable=too-many-public-methods
         redraw = any(not item.live or self.has_live for item in updated)
         return StateChange(updated=tuple(updated), redraw=redraw)
 
-    def _clear_current_reference(self) -> StateChange:
-        if self._reference_uid is None:
+    def _clear_role(self, role: Literal['reference', 'dark']) -> StateChange:
+        attr = '_reference_uid' if role == 'reference' else '_dark_uid'
+        uid = getattr(self, attr)
+        if uid is None:
             return StateChange()
-        prev = self.get_item(self._reference_uid)
-        self._reference_uid = None
+        prev = self.get_item(uid)
+        setattr(self, attr, None)
         return StateChange(
             updated=(prev,) if prev is not None else (),
-            reference_changed=True,
+            reference_changed=(role == 'reference'),
+            dark_changed=(role == 'dark'),
+            redraw=self._current is not None,
+        )
+
+    def _clear_current_reference(self) -> StateChange:
+        return self._clear_role('reference')
+
+    def _clear_current_dark(self) -> StateChange:
+        return self._clear_role('dark')
+
+    def _set_role(
+        self,
+        role: Literal['reference', 'dark'],
+        uid: int | None,
+        mode: ToggleMode = 'toggle',
+    ) -> StateChange:
+        if mode not in _VALID_MODES:
+            raise ValueError(f"invalid mode: {mode!r}")
+
+        if uid is None:
+            return (
+                self._clear_role(role)
+                if mode in ('unset', 'toggle')
+                else StateChange()
+            )
+
+        item = self.get_item(uid)
+        if item is None or item.spectrum is None:
+            return StateChange(reason='not_found')
+
+        attr = '_reference_uid' if role == 'reference' else '_dark_uid'
+        other_attr = '_dark_uid' if role == 'reference' else '_reference_uid'
+        cur_uid = getattr(self, attr)
+        new_active = _apply_toggle(cur_uid == uid, mode)
+        if not new_active:
+            return self._clear_role(role) if cur_uid == uid else StateChange()
+
+        if cur_uid == uid:
+            return StateChange()
+
+        updated: list[CapturedSpectrum] = []
+        if cur_uid is not None:
+            prev = self.get_item(cur_uid)
+            if prev is not None:
+                updated.append(prev)
+        other_cleared = getattr(self, other_attr) == uid
+        if other_cleared:
+            setattr(self, other_attr, None)
+        setattr(self, attr, uid)
+        updated.append(item)
+        return StateChange(
+            updated=tuple(updated),
+            reference_changed=(role == 'reference') or other_cleared,
+            dark_changed=(role == 'dark') or other_cleared,
             redraw=self._current is not None,
         )
 
@@ -480,42 +568,37 @@ class PlotState:  # pylint: disable=too-many-public-methods
         mode: ToggleMode = 'toggle',
     ) -> StateChange:
         """Designate or clear the reference spectrum entry."""
-        if mode not in _VALID_MODES:
-            raise ValueError(f"invalid mode: {mode!r}")
+        return self._set_role('reference', uid, mode)
 
-        if uid is None:
-            return (
-                self._clear_current_reference()
-                if mode in ('unset', 'toggle')
-                else StateChange()
-            )
+    def set_dark(
+        self,
+        uid: int | None,
+        mode: ToggleMode = 'toggle',
+    ) -> StateChange:
+        """Designate or clear the dark spectrum entry."""
+        return self._set_role('dark', uid, mode)
 
-        item = self.get_item(uid)
-        if item is None or item.spectrum is None:
-            return StateChange(reason='not_found')
-
-        new_is_ref = _apply_toggle(self._reference_uid == uid, mode)
-        if not new_is_ref:
-            return (
-                self._clear_current_reference()
-                if self._reference_uid == uid
-                else StateChange()
-            )
-
-        if self._reference_uid == uid:
-            return StateChange()
-
-        updated: list[CapturedSpectrum] = []
-        if self._reference_uid is not None:
-            prev = self.get_item(self._reference_uid)
-            if prev is not None:
-                updated.append(prev)
-        self._reference_uid = uid
-        updated.append(item)
+    def _removal_change(
+        self,
+        removed: tuple[CapturedSpectrum, ...],
+        updated: list[CapturedSpectrum],
+        current_changed: bool,
+        prev_current: CapturedSpectrum | None,
+    ) -> StateChange:
+        ref_cleared, dark_cleared = self._clear_roles_if_removed(removed)
+        has_display = self._current is not None or prev_current is not None
+        redraw = (
+            current_changed
+            or any(e.visible for e in removed)
+            or ((ref_cleared or dark_cleared) and has_display)
+        )
         return StateChange(
+            removed=removed,
             updated=tuple(updated),
-            reference_changed=True,
-            redraw=self._current is not None,
+            current_changed=current_changed,
+            reference_changed=ref_cleared,
+            dark_changed=dark_cleared,
+            redraw=redraw,
         )
 
     def set_history_size(self, value: int) -> StateChange:
@@ -530,21 +613,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
         current_changed = False
         if self._current is not None and self._current.uid in evicted_uids:
             current_changed = self._fallback_after_removal(updated)
-
-        ref_cleared = self._clear_reference_if_removed(evicted)
-        has_display = self._current is not None or prev_current is not None
-        redraw = (
-            current_changed
-            or any(e.visible for e in evicted)
-            or (ref_cleared and has_display)
-        )
-        return StateChange(
-            removed=tuple(evicted),
-            updated=tuple(updated),
-            current_changed=current_changed,
-            reference_changed=ref_cleared,
-            redraw=redraw,
-        )
+        return self._removal_change(tuple(evicted), updated, current_changed, prev_current)
 
     def set_locked(
         self,
@@ -578,19 +647,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
             if (self._current is not None and self._current.uid in evicted_uids)
             else False
         )
-        ref_cleared = self._clear_reference_if_removed(evicted_all)
-        redraw = (
-            current_changed
-            or any(e.visible for e in evicted_all)
-            or (ref_cleared and (self._current is not None or prev_current is not None))
-        )
-        return StateChange(
-            removed=tuple(evicted_all),
-            updated=tuple(updated),
-            current_changed=current_changed,
-            reference_changed=ref_cleared,
-            redraw=redraw,
-        )
+        return self._removal_change(tuple(evicted_all), updated, current_changed, prev_current)
 
     def delete(
         self,
@@ -611,29 +668,13 @@ class PlotState:  # pylint: disable=too-many-public-methods
             self._history.remove(idx, force=True)
 
         removed = tuple(entry for _idx, entry in matched)
-        removed_uids = {entry.uid for entry in removed}
-
         updated: list[CapturedSpectrum] = []
-        if self.is_live_current:
-            current_changed = False
-            redraw = any(e.visible for e in removed)
-        elif self._current is None or self._current.uid in removed_uids:
+        current_changed = False
+        if not self.is_live_current and (
+            self._current is None or self._current.uid in {e.uid for e in removed}
+        ):
             current_changed = self._fallback_after_removal(updated)
-            redraw = current_changed or any(e.visible for e in removed)
-        else:
-            current_changed = False
-            redraw = any(e.visible for e in removed)
-
-        ref_cleared = self._clear_reference_if_removed(removed)
-        has_display = self._current is not None or prev_current is not None
-        redraw = redraw or (ref_cleared and has_display)
-        return StateChange(
-            removed=removed,
-            updated=tuple(updated),
-            current_changed=current_changed,
-            reference_changed=ref_cleared,
-            redraw=redraw,
-        )
+        return self._removal_change(removed, updated, current_changed, prev_current)
 
     def rename(self, uid: int, new_name: str) -> StateChange:
         """Rename the spectrum for uid and mark it dirty."""
@@ -647,7 +688,9 @@ class PlotState:  # pylint: disable=too-many-public-methods
         else:
             item.spectrum = renamed
         item.dirty = True
-        redraw = item.visible or (uid == self._reference_uid and self._current is not None)
+        redraw = item.visible or (
+            uid in (self._reference_uid, self._dark_uid) and self._current is not None
+        )
         return StateChange(updated=(item,), redraw=redraw)
 
     def mark_saved(self, uid: int, file_name: str | None = None) -> StateChange:
@@ -666,16 +709,19 @@ class PlotState:  # pylint: disable=too-many-public-methods
     def _get_live_data(self) -> Spectrum | None:
         return self._live_data
 
-    def _clear_reference_if_removed(
+    def _clear_roles_if_removed(
         self, removed: Iterable[CapturedSpectrum]
-    ) -> bool:
-        if self._reference_uid is None:
-            return False
-        for entry in removed:
-            if entry.uid == self._reference_uid:
-                self._reference_uid = None
-                return True
-        return False
+    ) -> tuple[bool, bool]:
+        if self._reference_uid is None and self._dark_uid is None:
+            return False, False
+        removed_uids = {entry.uid for entry in removed}
+        ref_cleared = self._reference_uid in removed_uids
+        dark_cleared = self._dark_uid in removed_uids
+        if ref_cleared:
+            self._reference_uid = None
+        if dark_cleared:
+            self._dark_uid = None
+        return ref_cleared, dark_cleared
 
     def _add_entries(
         self,
@@ -705,7 +751,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
         else:
             current_changed = False
 
-        ref_cleared = self._clear_reference_if_removed(net_removed)
+        ref_cleared, dark_cleared = self._clear_roles_if_removed(net_removed)
         redraw = current_changed or (
             (self._current is not None or prev_current is not None)
             and (
@@ -713,6 +759,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
                 or any(e.visible for e in net_removed)
                 or bool(updated)
                 or ref_cleared
+                or dark_cleared
             )
         )
         return StateChange(
@@ -721,6 +768,7 @@ class PlotState:  # pylint: disable=too-many-public-methods
             updated=tuple(updated),
             current_changed=current_changed,
             reference_changed=ref_cleared,
+            dark_changed=dark_cleared,
             redraw=redraw,
         )
 

@@ -6,6 +6,7 @@
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
+import math
 import sys
 from tkinter import messagebox, simpledialog
 from typing import Any, Literal
@@ -273,12 +274,14 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             on_visibility_change=self.action_visibility_change,
             on_locked_change=self.action_locked_change,
             on_reference_change=self.action_reference_change,
+            on_dark_change=self.action_dark_change,
             on_save=self.action_save,
             on_rename=self.action_rename,
             on_delete=self.action_delete,
             on_add_files=self.action_add_more_saved_files,
             get_item=self._state.get_item,
             is_reference=self._state.is_reference,
+            is_dark=self._state.is_dark,
         )
 
     def _navigation_action_specs(self) -> list[ActionSpec]:
@@ -1022,6 +1025,33 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             return
         self._apply_state_change(delta, 'lock change')
 
+    def _apply_role_change(
+        self,
+        role: Literal['reference', 'dark'],
+        uids: list[int] | Literal['current'] | None,
+        mode: Literal['set', 'toggle', 'unset'] = 'toggle',
+    ) -> StateChange | None:
+        setter = self._state.set_reference if role == 'reference' else self._state.set_dark
+        try:
+            if uids is None or (isinstance(uids, list) and not uids and mode == 'unset'):
+                delta = setter(None, mode=mode)
+            else:
+                resolved = self._state.resolve_uids(uids, allow_current_live=True)
+                if len(resolved) != 1:
+                    self._update_status(
+                        f'Need exactly one item for {role}, got {len(resolved)}'
+                    )
+                    return None
+                delta = setter(resolved[0], mode=mode)
+                if not delta.ok:
+                    self._update_status(f'No valid spectrum for {role}.')
+                    return None
+        except ValueError:
+            LOGGER.debug('bug: unhandled mode %s', mode)
+            return None
+        self._apply_state_change(delta, f'{role} change')
+        return delta
+
     def action_reference_change(
         self,
         uids: list[int] | Literal['current'] | None,
@@ -1029,24 +1059,29 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
     ):
         """Designate or clear the reference spectrum."""
         LOGGER.debug("%s, %s", mode, uids)
-        try:
-            if uids is None or (isinstance(uids, list) and not uids and mode == 'unset'):
-                delta = self._state.set_reference(None, mode=mode)
-            else:
-                resolved = self._state.resolve_uids(uids, allow_current_live=True)
-                if len(resolved) != 1:
-                    self._update_status(
-                        f'Need exactly one item for reference, got {len(resolved)}'
-                    )
-                    return
-                delta = self._state.set_reference(resolved[0], mode=mode)
-                if not delta.ok:
-                    self._update_status('No valid spectrum for reference.')
-                    return
-        except ValueError:
-            LOGGER.debug('bug: unhandled mode %s', mode)
-            return
-        self._apply_state_change(delta, 'reference change')
+        self._apply_role_change('reference', uids, mode)
+
+    @staticmethod
+    def _exposures_differ(spec_a, spec_b) -> bool:
+        if spec_a is None or spec_b is None or spec_a.time is None or spec_b.time is None:
+            return False
+        t_a, t_b = float(spec_a.time), float(spec_b.time)
+        return math.isfinite(t_a) and math.isfinite(t_b) and abs(t_a - t_b) > 1e-4
+
+    def action_dark_change(
+        self,
+        uids: list[int] | Literal['current'] | None,
+        mode: Literal['set', 'toggle', 'unset'] = 'toggle',
+    ):
+        """Designate or clear the dark spectrum."""
+        LOGGER.debug("%s, %s", mode, uids)
+        delta = self._apply_role_change('dark', uids, mode)
+        if (
+            delta is not None
+            and delta.dark_changed
+            and self._exposures_differ(self._state.dark_spectrum, self._state.current_spectrum)
+        ):
+            self._update_status('Dark set (note: exposure differs from current spectrum)')
 
     def action_save(self, uids: list[int] | Literal['current'], *, only_dirty: bool = False):
         """Save given uids as raw tobes json."""

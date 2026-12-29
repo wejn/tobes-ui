@@ -89,7 +89,15 @@ def test_history_treeview_tooltip_text_for_all_regions_and_flags():
 
     # Empty / nothing region explains icons, double-click/Ctrl+O loading, and keybindings
     empty_tip = tv.tooltip_text_for('nothing', None, None)
-    for token in ('Eye=Visible', 'Lock=Locked', 'Unsaved (U)', 'Ref (R)', 'Ctrl+O', 'Enter=Select'):
+    for token in (
+        'Eye=Visible',
+        'Lock=Locked',
+        'Unsaved (U)',
+        'Role (R/D)',
+        'D=Dark',
+        'Ctrl+O',
+        'Enter=Select',
+    ):
         assert token in empty_tip
 
     # All 4 badge slots + name heading return distinct descriptions + keybindings
@@ -97,7 +105,7 @@ def test_history_treeview_tooltip_text_for_all_regions_and_flags():
         ('visible', 'Visible'),
         ('locked', 'Locked'),
         ('unsaved', 'Unsaved (U)'),
-        ('role', 'Role (R)'),
+        ('role', 'Role (R/D)'),
         ('name', 'Name:'),
     ):
         tip = tv.tooltip_text_for('heading', col_key, None)
