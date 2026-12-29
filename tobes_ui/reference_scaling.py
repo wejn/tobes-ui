@@ -1,6 +1,7 @@
 """Pure NumPy reference-spectrum scaling helpers."""
 
 from dataclasses import replace
+import math
 from typing import Literal
 
 import numpy as np
@@ -14,6 +15,16 @@ VALID_REFERENCE_MODES: tuple[str, ...] = (
     'none', 'ratio', 'absorbance', 'difference', 'match', 'peak', 'area'
 )
 REFERENCE_FREE_MODES: frozenset[str] = frozenset({'none', 'peak', 'area'})
+
+_TINY = 1e-300
+_REL_ZERO = 1e-12
+_REF_REL_EPS = 1e-6
+
+
+def _max_abs_finite(values: np.ndarray) -> float:
+    """Return max(|v|) over finite entries of values, or 0.0 if none."""
+    finite = np.isfinite(values)
+    return float(np.max(np.abs(values[finite]))) if np.any(finite) else 0.0
 
 
 def _trapezoid(ys: np.ndarray, xs: np.ndarray) -> float:
@@ -240,19 +251,19 @@ def _scale_ratio(
     series: SpectrumSeries,
     ref_series: SpectrumSeries,
 ) -> tuple[SpectrumSeries, bool]:
-    """Divide series by ref_series (interpolated if needed) with zero masking."""
+    """Divide series by positive ref_series (interpolated if needed) with zero masking."""
     finite_ref = ref_series.values[np.isfinite(ref_series.values)]
-    max_abs_ref = float(np.max(np.abs(finite_ref))) if finite_ref.size else 0.0
-    if not np.isfinite(max_abs_ref) or max_abs_ref == 0.0:
+    max_pos_ref = float(np.max(finite_ref)) if finite_ref.size else 0.0
+    if not np.isfinite(max_pos_ref) or max_pos_ref <= _TINY:
         return (series, False)
 
     ref_aligned = align_series(series.wavelengths, ref_series)
 
-    eps = max(1e-12, 1e-6 * max_abs_ref)
+    eps = _REF_REL_EPS * max_pos_ref
     valid = (
         np.isfinite(series.values)
         & np.isfinite(ref_aligned)
-        & (np.abs(ref_aligned) > eps)
+        & (ref_aligned > eps)
     )
     scaled = np.full(series.values.shape, np.nan, dtype=np.float64)
     scaled[valid] = series.values[valid] / ref_aligned[valid]
@@ -266,11 +277,11 @@ def _scale_absorbance(
     """Compute absorbance OD = -log10(I / R) with positive/noise floor masking."""
     finite_ref = ref_series.values[np.isfinite(ref_series.values)]
     max_pos_ref = float(np.max(finite_ref)) if finite_ref.size else 0.0
-    if not np.isfinite(max_pos_ref) or max_pos_ref <= 0.0:
+    if not np.isfinite(max_pos_ref) or max_pos_ref <= _TINY:
         return (series, False)
 
     ref_aligned = align_series(series.wavelengths, ref_series)
-    ref_eps = max(1e-12, 1e-6 * max_pos_ref)
+    ref_eps = _REF_REL_EPS * max_pos_ref
     valid = (
         np.isfinite(ref_aligned)
         & (ref_aligned > ref_eps)
@@ -303,7 +314,8 @@ def _scale_peak(series: SpectrumSeries) -> tuple[SpectrumSeries, bool]:
     finite = np.isfinite(series.values)
     finite_vals = series.values[finite]
     peak = float(np.max(finite_vals)) if finite_vals.size else 0.0
-    if not np.isfinite(peak) or peak <= 1e-12:
+    max_abs = float(np.max(np.abs(finite_vals))) if finite_vals.size else 0.0
+    if not np.isfinite(peak) or peak <= max(_TINY, _REL_ZERO * max_abs):
         return (build_scaled_series(np.empty(0), np.empty(0)), True)
     scaled = np.full(series.values.shape, np.nan, dtype=np.float64)
     scaled[finite] = series.values[finite] / peak
@@ -313,12 +325,83 @@ def _scale_peak(series: SpectrumSeries) -> tuple[SpectrumSeries, bool]:
 def _scale_area(series: SpectrumSeries) -> tuple[SpectrumSeries, bool]:
     """Normalize series so its trapezoidal area over wavelength equals 1.0 (reference-free)."""
     area, span = _finite_trapezoid(series.values, series.wavelengths)
-    if span <= 0.0 or not np.isfinite(area) or area <= 1e-12:
-        return (build_scaled_series(np.empty(0), np.empty(0)), True)
     finite = np.isfinite(series.wavelengths) & np.isfinite(series.values)
+    max_abs = float(np.max(np.abs(series.values[finite]))) if np.any(finite) else 0.0
+    if span <= 0.0 or not np.isfinite(area) or area <= max(_TINY, _REL_ZERO * max_abs * span):
+        return (build_scaled_series(np.empty(0), np.empty(0)), True)
     scaled = np.full(series.values.shape, np.nan, dtype=np.float64)
     scaled[finite] = series.values[finite] / area
     return (build_scaled_series(series.wavelengths, scaled), True)
+
+
+def _clamped_finite_runs(
+    series: SpectrumSeries, lo_req: float, hi_req: float
+) -> list[tuple[float, float, np.ndarray, np.ndarray]]:
+    """Return contiguous finite runs of series intersected with [lo_req, hi_req]."""
+    finite = np.isfinite(series.wavelengths) & np.isfinite(series.values)
+    if not np.any(finite):
+        return []
+    padded = np.concatenate(([False], finite, [False]))
+    runs: list[tuple[float, float, np.ndarray, np.ndarray]] = []
+    for start, stop in zip(
+        np.flatnonzero(~padded[:-1] & padded[1:]),
+        np.flatnonzero(padded[:-1] & ~padded[1:]),
+    ):
+        run_wls = series.wavelengths[start:stop]
+        seg_lo = max(lo_req, float(run_wls[0]))
+        seg_hi = min(hi_req, float(run_wls[-1]))
+        if seg_hi >= seg_lo:
+            runs.append((seg_lo, seg_hi, run_wls, series.values[start:stop]))
+    return runs
+
+
+def _iter_run_overlaps(ref_runs, spec_runs):
+    """Yield (ov_lo, ov_hi, ref_run, spec_run) for overlapping sorted finite runs."""
+    i = 0
+    j = 0
+    while i < len(ref_runs) and j < len(spec_runs):
+        r_run = ref_runs[i]
+        s_run = spec_runs[j]
+        ov_lo = max(r_run[0], s_run[0])
+        ov_hi = min(r_run[1], s_run[1])
+        if ov_hi >= ov_lo:
+            yield (ov_lo, ov_hi, r_run, s_run)
+        if r_run[1] < s_run[1]:
+            i += 1
+        else:
+            j += 1
+
+
+def _eval_common_window(
+    series: SpectrumSeries,
+    ref_series: SpectrumSeries,
+    wavelength: float,
+    delta: float,
+) -> tuple[float | None, float | None]:
+    """Return (ref_mean, spec_mean) over the common finite overlap in [wavelength±delta]."""
+    ref_runs = _clamped_finite_runs(ref_series, wavelength - delta, wavelength + delta)
+    spec_runs = _clamped_finite_runs(series, wavelength - delta, wavelength + delta)
+    ref_area = spec_area = total_len = 0.0
+    pts: list[tuple[float, float]] = []
+
+    for ov_lo, ov_hi, r_run, s_run in _iter_run_overlaps(ref_runs, spec_runs):
+        if ov_hi > ov_lo:
+            ref_area += _integrate_window_segment(r_run[2], r_run[3], ov_lo, ov_hi)
+            spec_area += _integrate_window_segment(s_run[2], s_run[3], ov_lo, ov_hi)
+            total_len += ov_hi - ov_lo
+        else:
+            pair = (
+                float(np.interp(ov_lo, r_run[2], r_run[3])),
+                float(np.interp(ov_lo, s_run[2], s_run[3])),
+            )
+            if math.isfinite(pair[0]) and math.isfinite(pair[1]):
+                pts.append(pair)
+
+    if total_len > 0.0:
+        return (ref_area / total_len, spec_area / total_len)
+    if pts:
+        return (float(np.mean([p[0] for p in pts])), float(np.mean([p[1] for p in pts])))
+    return (None, None)
 
 
 def _scale_match(
@@ -327,20 +410,39 @@ def _scale_match(
     match_wavelength: float | None,
     match_delta: float = 0.0,
 ) -> tuple[SpectrumSeries, bool]:
-    """Scale series to match ref_series mean intensity over match_wavelength ± match_delta."""
-    if match_wavelength is None:
+    """Scale series to match ref_series mean intensity over common overlap in λ ± Δλ."""
+    if (
+        match_wavelength is None
+        or not np.isfinite(match_wavelength)
+        or not np.isfinite(match_delta)
+    ):
         return (series, False)
 
-    ref_val = eval_window_at_wavelength(ref_series, float(match_wavelength), match_delta)
-    if ref_val is None or not np.isfinite(ref_val) or ref_val <= 1e-12:
+    wl = float(match_wavelength)
+    eff_delta = max(0.0, float(match_delta))
+    ref_full = eval_window_at_wavelength(ref_series, wl, eff_delta)
+    ref_floor = max(_TINY, _REL_ZERO * _max_abs_finite(ref_series.values))
+    if ref_full is None or not np.isfinite(ref_full) or ref_full <= ref_floor:
         return (series, False)
 
-    spec_val = eval_window_at_wavelength(series, float(match_wavelength), match_delta)
-    eps = max(1e-12, 1e-9 * ref_val)
-    if spec_val is None or not np.isfinite(spec_val) or spec_val <= eps:
+    if eff_delta == 0.0:
+        ref_val, spec_val = ref_full, eval_at_wavelength(series, wl)
+    else:
+        ref_val, spec_val = _eval_common_window(series, ref_series, wl, eff_delta)
+
+    spec_floor = max(_TINY, _REL_ZERO * _max_abs_finite(series.values))
+    if (
+        ref_val is None
+        or spec_val is None
+        or not (np.isfinite(ref_val) and np.isfinite(spec_val))
+        or ref_val <= ref_floor
+        or spec_val <= spec_floor
+    ):
         return (build_scaled_series(np.empty(0), np.empty(0)), True)
 
     factor = ref_val / spec_val
+    if not math.isfinite(factor):
+        return (build_scaled_series(np.empty(0), np.empty(0)), True)
     finite = np.isfinite(series.values)
     scaled = np.full(series.values.shape, np.nan, dtype=np.float64)
     scaled[finite] = series.values[finite] * factor

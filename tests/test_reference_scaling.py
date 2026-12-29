@@ -428,3 +428,84 @@ def test_inf_sanitization_and_safe_subtract_no_warnings():
         assert d_out.values[0] == pytest.approx(5.0)
         assert np.isnan(d_out.values[1])
         assert d_out.values[2] == pytest.approx(-10.0)
+
+
+def test_scale_ratio_rejects_negative_ref_and_masks_negative_wings():
+    sig = _series([400.0, 450.0, 500.0, 550.0], [100.0, 100.0, 100.0, 100.0])
+    neg_wing_ref = _series([400.0, 450.0, 500.0, 550.0], [-0.4, 0.0, -5.0, 1000.0])
+    out, applied = scale_series_against_reference(sig, neg_wing_ref, mode='ratio')
+    assert applied is True
+    assert np.all(np.isnan(out.values[:3]))
+    assert out.values[3] == pytest.approx(0.1)
+
+    all_neg_ref = _series([400.0, 450.0, 500.0], [-100.0, -50.0, -20.0])
+    assert scale_series_against_reference(sig, all_neg_ref, mode='ratio') == (sig, False)
+
+
+def test_scale_match_common_window_partial_and_gapped_overlap():
+    # Identical sloped curves where sample starts at 545 nm inside [540, 560] window
+    w_ref = np.arange(380.0, 781.0, 1.0)
+    w_edge = np.arange(545.0, 781.0, 1.0)
+    ref = build_scaled_series(w_ref, 100.0 + 10.0 * (w_ref - 540.0))
+    edge = build_scaled_series(w_edge, 100.0 + 10.0 * (w_edge - 540.0))
+    matched, ok = scale_series_against_reference(
+        edge, ref, mode='match', match_wavelength=550.0, match_delta=10.0
+    )
+    assert ok is True
+    assert matched.values == pytest.approx(edge.values, rel=1e-12)
+
+    # Scaled by 3.0 with interior NaN gap in sample inside the match window
+    gapped_vals = 3.0 * (100.0 + 10.0 * (w_ref - 540.0))
+    gapped_vals[(w_ref >= 546.0) & (w_ref <= 552.0)] = np.nan
+    gapped_sample = build_scaled_series(w_ref, gapped_vals)
+    m_gap, ok_gap = scale_series_against_reference(
+        gapped_sample, ref, mode='match', match_wavelength=550.0, match_delta=10.0
+    )
+    assert ok_gap is True
+    finite = np.isfinite(m_gap.values)
+    assert m_gap.values[finite] == pytest.approx(ref.values[finite], rel=1e-12)
+
+    # Single shared boundary point overlap at 540 nm
+    left_only = _series([500.0, 540.0], [100.0, 200.0])
+    right_only = _series([540.0, 580.0], [400.0, 800.0])
+    m_pt, ok_pt = scale_series_against_reference(
+        right_only, left_only, mode='match', match_wavelength=540.0, match_delta=10.0
+    )
+    assert ok_pt is True
+    assert m_pt.values[0] == pytest.approx(200.0)
+
+
+def test_scale_invariant_tiny_irradiance():
+    wls = np.array([400.0, 500.0, 600.0])
+    tiny_ref = build_scaled_series(wls, np.array([1e-14, 2e-14, 1e-14]))
+    tiny_sig = build_scaled_series(wls, np.array([0.5e-14, 1e-14, 0.5e-14]))
+
+    r_out, r_ok = scale_series_against_reference(tiny_sig, tiny_ref, mode='ratio')
+    assert r_ok is True and r_out.values == pytest.approx([0.5, 0.5, 0.5], rel=1e-12)
+
+    a_out, a_ok = scale_series_against_reference(tiny_sig, tiny_ref, mode='absorbance')
+    assert a_ok is True and a_out.values == pytest.approx([np.log10(2.0)] * 3, rel=1e-12)
+
+    m_out, m_ok = scale_series_against_reference(
+        tiny_sig, tiny_ref, mode='match', match_wavelength=500.0, match_delta=10.0
+    )
+    assert m_ok is True and m_out.values == pytest.approx(tiny_ref.values, rel=1e-12)
+
+    p_out, p_ok = scale_series_against_reference(tiny_sig, None, mode='peak')
+    assert p_ok is True and p_out.values == pytest.approx([0.5, 1.0, 0.5], rel=1e-12)
+
+    ar_out, ar_ok = scale_series_against_reference(tiny_sig, None, mode='area')
+    assert ar_ok is True
+    assert float(np.trapezoid(ar_out.values, wls)) == pytest.approx(1.0, rel=1e-12)
+
+
+def test_cancellation_residue_rejected():
+    # Large negative curve with tiny positive float-cancellation residue is still rejected
+    wls = np.array([400.0, 500.0, 600.0])
+    neg_residue = build_scaled_series(wls, np.array([-1000.0, 1e-13, -1000.0]))
+    p_bad, p_bad_ok = scale_series_against_reference(neg_residue, None, mode='peak')
+    assert p_bad_ok is True and p_bad.empty
+
+    cancel_area = build_scaled_series(wls, np.array([-1000.0, 1000.0 + 1e-13, -1000.0]))
+    ar_bad, ar_bad_ok = scale_series_against_reference(cancel_area, None, mode='area')
+    assert ar_bad_ok is True and ar_bad.empty
