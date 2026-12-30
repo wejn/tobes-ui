@@ -1043,6 +1043,40 @@ def test_load_app_icon_photos_returns_descending_hidpi_sizes():
         root.destroy()
 
 
+def test_load_app_icon_photos_uses_optical_small_icon(monkeypatch):
+    from tobes_ui import ui_elements  # pylint: disable=import-outside-toplevel
+
+    calls: list[tuple[str, int]] = []
+    real_icon_bytes = ui_elements._icon_png_bytes
+
+    def _spy(name: str, size: int) -> bytes:
+        calls.append((name, size))
+        return real_icon_bytes(name, size)
+
+    monkeypatch.setattr(ui_elements, '_icon_png_bytes', _spy)
+    monkeypatch.setattr(
+        tk,
+        'PhotoImage',
+        lambda data, master=None: (len(data), master),
+    )
+
+    sentinel = object()
+    ui_elements.load_app_icon_photos(sentinel)
+    assert calls == [
+        (
+            ui_elements.APP_ICON_SMALL_NAME
+            if size <= ui_elements.APP_ICON_SMALL_MAX_SIZE
+            else ui_elements.APP_ICON_NAME,
+            size,
+        )
+        for size in ui_elements.APP_ICON_SIZES
+    ]
+
+    calls.clear()
+    ui_elements.load_app_icon_photos(sentinel, name='line_graph')
+    assert calls == [('line_graph', size) for size in ui_elements.APP_ICON_SIZES]
+
+
 def test_icon_pixel_size_scales_with_dpi_and_falls_back_cleanly(monkeypatch):
     from tobes_ui.ui_elements import (  # pylint: disable=import-outside-toplevel
         get_icon_size,

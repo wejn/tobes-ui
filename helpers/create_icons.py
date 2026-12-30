@@ -18,6 +18,8 @@ SIZE = 192
 OUT_SIZE = 96
 APP_ICON_SIZE = 256
 APP_ICON_SUPERSAMPLE = 512
+APP_ICON_CURVE_WIDTH = 5.0
+APP_ICON_AXES_WIDTH = 6.0
 CENTER = SIZE / 2.0
 
 Color = tuple[int, int, int, int]
@@ -385,16 +387,23 @@ def _build_line_graph(canvas: _Canvas) -> None:
     canvas.polyline(pts, fill=BLUE, width=14)
 
 
-def _build_spectrum_graph(canvas: _Canvas) -> None:
+def _build_spectrum_graph(
+    canvas: _Canvas,
+    *,
+    curve_width: float = 10.0,
+    axes_width: float = 11.0,
+    flush_bottom: bool = False,
+) -> None:
     """GraphType: smooth spectral curve filled underneath with rainbow strip."""
     scale = canvas.size / SIZE
     box = (24.0 * scale, 26.0 * scale, 166.0 * scale, 164.0 * scale)
-    steps = max(64, int(round(64 * scale)))
+    bottom = 160.0 if flush_bottom else 154.0
     pts = _spectrum_curve_pts(
-        (34.0 * scale, 28.0 * scale, 164.0 * scale, 154.0 * scale),
-        steps=steps,
+        (34.0 * scale, 28.0 * scale, 164.0 * scale, bottom * scale),
+        steps=max(64, int(round(64 * scale))),
     )
-    poly = [(34.0 * scale, 158.0 * scale), *pts, (164.0 * scale, 158.0 * scale)]
+    poly_y = (bottom + 4.0) * scale
+    poly = [(34.0 * scale, poly_y), *pts, (164.0 * scale, poly_y)]
 
     mask = Image.new('L', (canvas.size, canvas.size), 0)
     ImageDraw.Draw(mask).polygon(poly, fill=255)
@@ -408,8 +417,8 @@ def _build_spectrum_graph(canvas: _Canvas) -> None:
     canvas.img = Image.alpha_composite(canvas.img, filled)
     canvas.draw = ImageDraw.Draw(canvas.img)
 
-    canvas.polyline(pts, fill=INK, width=max(1, round(10 * scale)))
-    _axes(canvas, box, width=max(1, round(11 * scale)), fill=INK)
+    canvas.polyline(pts, fill=INK, width=max(1, round(curve_width * scale)))
+    _axes(canvas, box, width=max(1, round(axes_width * scale)), fill=INK)
 
 
 def _gamut_fill_rgb(xyz: np.ndarray) -> np.ndarray:
@@ -653,7 +662,12 @@ def main() -> None:
         builder(canvas)
         canvas.save(ICON_DIR / f'{name}.png')
     app_canvas = _Canvas(APP_ICON_SUPERSAMPLE)
-    _build_spectrum_graph(app_canvas)
+    _build_spectrum_graph(
+        app_canvas,
+        curve_width=APP_ICON_CURVE_WIDTH,
+        axes_width=APP_ICON_AXES_WIDTH,
+        flush_bottom=True,
+    )
     app_canvas.save(ICON_DIR / 'app_icon.png', out_size=APP_ICON_SIZE)
 
 

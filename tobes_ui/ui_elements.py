@@ -23,6 +23,8 @@ ICON_BASE_SIZES: dict[str, int] = {
 }
 BASE_ICON_SIZE = ICON_BASE_SIZES['normal']
 APP_ICON_NAME = 'app_icon'
+APP_ICON_SMALL_NAME = 'spectrum_graph'
+APP_ICON_SMALL_MAX_SIZE = 24
 APP_ICON_SIZES: tuple[int, ...] = (256, 128, 96, 64, 48, 32, 24, 16)
 _ICON_STATE = {'size': 'normal'}
 
@@ -86,10 +88,25 @@ def load_app_icon_photos(
     *,
     name: str = APP_ICON_NAME,
     sizes: Iterable[int] = APP_ICON_SIZES,
+    small_name: str | None = None,
+    small_max_size: int = APP_ICON_SMALL_MAX_SIZE,
 ) -> tuple[tk.PhotoImage, ...]:
     """Load multi-resolution RGBA app icon PhotoImages (largest first) for ``master``."""
+    resolved_small = (
+        APP_ICON_SMALL_NAME
+        if small_name is None and name == APP_ICON_NAME
+        else small_name
+    )
     return tuple(
-        tk.PhotoImage(data=_icon_png_bytes(name, size), master=master)
+        tk.PhotoImage(
+            data=_icon_png_bytes(
+                resolved_small
+                if resolved_small is not None and size <= small_max_size
+                else name,
+                size,
+            ),
+            master=master,
+        )
         for size in sizes
     )
 
