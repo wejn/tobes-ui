@@ -1,4 +1,4 @@
-.PHONY: all help examples lint lintmod screenshots
+.PHONY: all help examples lint lintmod screenshots dpi-check
 
 all:
 	python3 -m tobes_ui.main /dev/ttyUSB0 -e auto -o
@@ -19,7 +19,21 @@ examples:
 	python3 -m tobes_ui.main -d examples/*.json
 
 screenshots:
-	xvfb-run -a -s "-screen 0 1600x1200x24 -dpi 120" python3 helpers/gen_screenshots.py $(ARGS)
+	xvfb-run -a -s "-screen 0 1600x1200x24 -dpi 120 -noreset" python3 helpers/gen_screenshots.py $(ARGS)
+
+DPI_CHECK_DIR ?= /tmp/tobes-dpi-check
+dpi-check:
+	@mkdir -p $(DPI_CHECK_DIR)
+	@for spec in 96:1280:960 120:1280:960 144:1536:1152 192:2048:1536; do \
+		dpi=$${spec%%:*}; rest=$${spec#*:}; w=$${rest%%:*}; h=$${rest#*:}; \
+		echo "=== DPI $$dpi ($${w}x$${h}) ==="; \
+		xvfb-run -a -s "-screen 0 2560x1600x24 -dpi $$dpi -noreset" \
+			python3 helpers/gen_screenshots.py \
+			--output-dir $(DPI_CHECK_DIR) \
+			--only overlay capture-tools ces-swatch wlc-bigger \
+			--width $$w --height $$h --dpi $$dpi \
+			--static-only --suffix _dpi$$dpi; \
+	done
 
 lint:
 	pylint *.py helpers/*.py tobes_ui/*.py tobes_ui/*/*.py

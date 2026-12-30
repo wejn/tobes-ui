@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import tkinter as tk
+from tkinter import font as tkfont
 from types import SimpleNamespace
 from typing import Any
 import warnings
@@ -55,10 +56,29 @@ DEFAULT_WIDTH = 1280
 DEFAULT_HEIGHT = 960
 DEFAULT_DPI = 120
 DEFAULT_HISTORY_SASH = 280
+DEFAULT_FONT_FAMILY = 'DejaVu Sans'
+DEFAULT_FONT_SIZE = 10
+DEFAULT_MONO_FONT_FAMILY = 'DejaVu Sans Mono'
 DEFAULT_DURATION_MS = 2200
 CAPTURE_DURATION_MS = 2000
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'screenshots'
 EXAMPLES_DIR = REPO_ROOT / 'examples'
+
+_UI_NAMED_FONTS = (
+    'TkDefaultFont',
+    'TkTextFont',
+    'TkHeadingFont',
+    'TkMenuFont',
+    'TkCaptionFont',
+    'TkSmallCaptionFont',
+    'TkIconFont',
+    'TkTooltipFont',
+)
+
+
+def history_sash_for_dpi(dpi: int) -> int:
+    """Compute a DPI-proportional History sidebar sash width (280 px at 120 DPI)."""
+    return int(round(224 * dpi / 96.0))
 
 _Z_PIXMAP = 2
 _ALL_PLANES = 0xFFFFFFFF
@@ -423,9 +443,33 @@ def _apply_xft_dpi(dpi: int) -> None:
         pass
 
 
-def create_screenshot_root(width: int, height: int) -> tk.Tk:
-    """Create an undecorated fixed-geometry Tk root window for deterministic grabs."""
+def configure_screenshot_fonts(
+    root: tk.Tk,
+    family: str = DEFAULT_FONT_FAMILY,
+    size: int = DEFAULT_FONT_SIZE,
+) -> None:
+    """Pin standard Tk named fonts for cross-host screenshot reproducibility."""
+    available = set(tkfont.names(root))
+    for name in _UI_NAMED_FONTS:
+        if name in available:
+            tkfont.nametofont(name, root=root).configure(family=family, size=size)
+    if 'TkFixedFont' in available:
+        tkfont.nametofont('TkFixedFont', root=root).configure(
+            family=DEFAULT_MONO_FONT_FAMILY,
+            size=size,
+        )
+
+
+def create_screenshot_root(
+    width: int,
+    height: int,
+    *,
+    font_family: str = DEFAULT_FONT_FAMILY,
+    font_size: int = DEFAULT_FONT_SIZE,
+) -> tk.Tk:
+    """Create an undecorated fixed-geometry Tk root window with pinned fonts."""
     root = create_hidpi_root()
+    configure_screenshot_fonts(root, font_family, font_size)
     root.overrideredirect(True)
     root.geometry(f'{width}x{height}+0+0')
     root.update_idletasks()
@@ -558,6 +602,9 @@ class ShotContext:
     width: int
     height: int
     examples: Mapping[str, Spectrum]
+    font_family: str = DEFAULT_FONT_FAMILY
+    font_size: int = DEFAULT_FONT_SIZE
+    history_sash: int = DEFAULT_HISTORY_SASH
 
 
 @dataclass(frozen=True)
@@ -587,7 +634,12 @@ def _run_plot_shot(
     live: tuple[Mapping[str, Spectrum], Spectrometer] | None = None,
 ) -> list[Image.Image]:
     """Create an isolated PlotGUI window, run ``configure``, and clean up."""
-    root = create_screenshot_root(ctx.width, ctx.height)
+    root = create_screenshot_root(
+        ctx.width,
+        ctx.height,
+        font_family=ctx.font_family,
+        font_size=ctx.font_size,
+    )
     if live is None:
         initial_data = ctx.examples
         spectrometer = None
@@ -621,7 +673,7 @@ def _shot_spectrum(ctx: ShotContext) -> list[Image.Image]:
 
 def _shot_cie1976ucs(ctx: ShotContext) -> list[Image.Image]:
     def _cfg(root: tk.Tk, gui: PlotGUI) -> list[Image.Image]:
-        open_history_panel(root, gui)
+        open_history_panel(root, gui, ctx.history_sash)
         gui.action_select([find_uid_by_name(gui, 'early sunset')])
         gui._update_status('File load: success=17, invalid=0')
         settle_plot_gui(root, gui)
@@ -632,7 +684,7 @@ def _shot_cie1976ucs(ctx: ShotContext) -> list[Image.Image]:
 
 def _shot_cie1931_shadows(ctx: ShotContext) -> list[Image.Image]:
     def _cfg(root: tk.Tk, gui: PlotGUI) -> list[Image.Image]:
-        open_history_panel(root, gui)
+        open_history_panel(root, gui, ctx.history_sash)
         apply_graph_options(
             gui,
             GraphType.CIE1931,
@@ -654,7 +706,7 @@ def _shot_cie1931_shadows(ctx: ShotContext) -> list[Image.Image]:
 
 def _shot_cie1931_analytical(ctx: ShotContext) -> list[Image.Image]:
     def _cfg(root: tk.Tk, gui: PlotGUI) -> list[Image.Image]:
-        open_history_panel(root, gui)
+        open_history_panel(root, gui, ctx.history_sash)
         gui.action_show_graph_options_panel(True)
         set_only_visible(
             gui,
@@ -711,7 +763,7 @@ def _shot_cie1931_analytical(ctx: ShotContext) -> list[Image.Image]:
 
 def _shot_cri(ctx: ShotContext) -> list[Image.Image]:
     def _cfg(root: tk.Tk, gui: PlotGUI) -> list[Image.Image]:
-        open_history_panel(root, gui)
+        open_history_panel(root, gui, ctx.history_sash)
         gui.action_select([find_uid_by_name(gui, 'early sunset')])
         gui._update_status('File load: success=17, invalid=0')
         settle_plot_gui(root, gui)
@@ -722,7 +774,7 @@ def _shot_cri(ctx: ShotContext) -> list[Image.Image]:
 
 def _shot_tm30(ctx: ShotContext) -> list[Image.Image]:
     def _cfg(root: tk.Tk, gui: PlotGUI) -> list[Image.Image]:
-        open_history_panel(root, gui)
+        open_history_panel(root, gui, ctx.history_sash)
         gui.action_select([find_uid_by_name(gui, 'early sunset')])
         gui._update_status('File load: success=17, invalid=0')
         settle_plot_gui(root, gui)
@@ -731,8 +783,8 @@ def _shot_tm30(ctx: ShotContext) -> list[Image.Image]:
     return _run_plot_shot(ctx, graph_type=GraphType.TM30, configure=_cfg)
 
 
-def _prepare_ces(root: tk.Tk, gui: PlotGUI) -> None:
-    open_history_panel(root, gui)
+def _prepare_ces(root: tk.Tk, gui: PlotGUI, history_sash: int) -> None:
+    open_history_panel(root, gui, history_sash)
     gui.action_show_graph_options_panel(True)
     gui.action_reference_change([find_uid_by_name(gui, 'overcast flame-s-vis-nir-es')], 'set')
     gui.action_select([find_uid_by_name(gui, 'random sun spectra 330P')])
@@ -741,7 +793,7 @@ def _prepare_ces(root: tk.Tk, gui: PlotGUI) -> None:
 
 def _shot_ces_swatch(ctx: ShotContext) -> list[Image.Image]:
     def _cfg(root: tk.Tk, gui: PlotGUI) -> list[Image.Image]:
-        _prepare_ces(root, gui)
+        _prepare_ces(root, gui, ctx.history_sash)
         frames: list[Image.Image] = []
         refs = (
             {'ref_mode': 'blackbody', 'blackbody_temp': 2026, 'adapt': True},
@@ -762,7 +814,7 @@ def _shot_ces_swatch(ctx: ShotContext) -> list[Image.Image]:
 
 def _shot_ces_bars(ctx: ShotContext) -> list[Image.Image]:
     def _cfg(root: tk.Tk, gui: PlotGUI) -> list[Image.Image]:
-        _prepare_ces(root, gui)
+        _prepare_ces(root, gui, ctx.history_sash)
         apply_graph_options(
             gui,
             GraphType.CES,
@@ -783,7 +835,7 @@ def _shot_ces_bars(ctx: ShotContext) -> list[Image.Image]:
 
 def _shot_overlay_noref_log(ctx: ShotContext) -> list[Image.Image]:
     def _cfg(root: tk.Tk, gui: PlotGUI) -> list[Image.Image]:
-        open_history_panel(root, gui)
+        open_history_panel(root, gui, ctx.history_sash)
         set_only_visible(
             gui,
             ('early sunset', 'halogen light', 'lcd screen'),
@@ -803,7 +855,7 @@ def _shot_overlay_noref_log(ctx: ShotContext) -> list[Image.Image]:
 
 def _shot_overlay(ctx: ShotContext) -> list[Image.Image]:
     def _cfg(root: tk.Tk, gui: PlotGUI) -> list[Image.Image]:
-        open_history_panel(root, gui)
+        open_history_panel(root, gui, ctx.history_sash)
         gui.action_show_graph_options_panel(True)
         set_only_visible(
             gui,
@@ -846,7 +898,7 @@ def _shot_capture_tools(ctx: ShotContext) -> list[Image.Image]:
     spectrometer = DemoLiveSpectrometer()
 
     def _cfg(root: tk.Tk, gui: PlotGUI) -> list[Image.Image]:
-        open_history_panel(root, gui)
+        open_history_panel(root, gui, ctx.history_sash)
         gui.action_show_capture_options_panel(True)
         apply_graph_options(gui, GraphType.LINE, {'display': {'show_shadows': True}})
         sampling = gui._view.capture.sampling_control
@@ -886,7 +938,12 @@ def _shot_wlc_bigger(ctx: ShotContext) -> list[Image.Image]:
         ts=datetime(2026, 10, 9, 20, 56, 28, 233365),
     )
 
-    root = create_screenshot_root(ctx.width, ctx.height)
+    root = create_screenshot_root(
+        ctx.width,
+        ctx.height,
+        font_family=ctx.font_family,
+        font_size=ctx.font_size,
+    )
     gui = WavelengthCalibrationGUI(
         root,
         spectrometer,
@@ -1095,6 +1152,27 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help=f'Xft DPI to apply via xrdb (default: {DEFAULT_DPI})',
     )
     parser.add_argument(
+        '--font-family',
+        default=DEFAULT_FONT_FAMILY,
+        help=f'Tk UI font family to pin (default: {DEFAULT_FONT_FAMILY!r})',
+    )
+    parser.add_argument(
+        '--font-size',
+        type=int,
+        default=DEFAULT_FONT_SIZE,
+        help=f'Tk UI font size in points (default: {DEFAULT_FONT_SIZE})',
+    )
+    parser.add_argument(
+        '--static-only',
+        action='store_true',
+        help='Save only the first frame of multi-frame APNG shots',
+    )
+    parser.add_argument(
+        '--suffix',
+        default='',
+        help='Suffix inserted before .png in output filenames (e.g. _dpi144)',
+    )
+    parser.add_argument(
         '--strict-warnings',
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -1116,25 +1194,43 @@ def _select_shots(only: Sequence[str] | None) -> list[ShotSpec]:
 
 
 @dataclass(frozen=True)
-class RenderConfig:
-    """Window geometry, DPI, and warning policy for screenshot generation."""
+class RenderConfig:  # pylint: disable=too-many-instance-attributes
+    """Window geometry, DPI, font, and output policy for screenshot generation."""
 
     width: int = DEFAULT_WIDTH
     height: int = DEFAULT_HEIGHT
     dpi: int = DEFAULT_DPI
+    font_family: str = DEFAULT_FONT_FAMILY
+    font_size: int = DEFAULT_FONT_SIZE
+    static_only: bool = False
+    suffix: str = ''
     strict_warnings: bool = True
 
 
-def _render_single_shot(spec: ShotSpec, ctx: ShotContext, output_dir: Path) -> Path:
+def _output_filename(filename: str, suffix: str) -> str:
+    if not suffix:
+        return filename
+    path = Path(filename)
+    return f'{path.stem}{suffix}{path.suffix}'
+
+
+def _render_single_shot(
+    spec: ShotSpec,
+    ctx: ShotContext,
+    output_dir: Path,
+    cfg: RenderConfig,
+) -> Path:
     t0 = time.monotonic()
     frames = spec.runner(ctx)
-    out_path = output_dir / spec.filename
+    if cfg.static_only:
+        frames = frames[:1]
+    out_path = output_dir / _output_filename(spec.filename, cfg.suffix)
     save_frames(out_path, frames, spec.durations_ms)
     elapsed = time.monotonic() - t0
     kind = 'APNG' if len(frames) > 1 else 'PNG'
     size_kb = out_path.stat().st_size / 1024.0
     print(
-        f"Wrote {out_path.name:24s} [{kind}, {len(frames)}f, "
+        f"Wrote {out_path.name:28s} [{kind}, {len(frames)}f, "
         f"{size_kb:6.1f} KiB, {elapsed:4.2f}s]"
     )
     return out_path
@@ -1148,20 +1244,24 @@ def generate_shots(
     """Generate the requested screenshots into ``output_dir`` and return written paths."""
     cfg = RenderConfig() if config is None else config
     matplotlib.use('TkAgg')
-    _apply_xft_dpi(cfg.dpi)
     examples = _load_examples()
     with warnings.catch_warnings():
         if cfg.strict_warnings:
             warnings.simplefilter('error', UserWarning)
             warnings.simplefilter('error', RuntimeWarning)
         with X11WindowGrabber() as grabber:
+            # Apply Xft.dpi while an X11 client is connected so Xvfb does not reset it.
+            _apply_xft_dpi(cfg.dpi)
             ctx = ShotContext(
                 grabber=grabber,
                 width=cfg.width,
                 height=cfg.height,
                 examples=examples,
+                font_family=cfg.font_family,
+                font_size=cfg.font_size,
+                history_sash=history_sash_for_dpi(cfg.dpi),
             )
-            return [_render_single_shot(spec, ctx, output_dir) for spec in shots]
+            return [_render_single_shot(spec, ctx, output_dir, cfg) for spec in shots]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1180,6 +1280,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             width=args.width,
             height=args.height,
             dpi=args.dpi,
+            font_family=args.font_family,
+            font_size=args.font_size,
+            static_only=args.static_only,
+            suffix=args.suffix,
             strict_warnings=args.strict_warnings,
         ),
     )

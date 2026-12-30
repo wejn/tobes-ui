@@ -127,3 +127,63 @@ def test_isolated_settings_uses_small_icons() -> None:
     settings = gen_screenshots._isolated_settings()  # pylint: disable=protected-access
     assert settings.icon_size == 'small'
     assert gen_screenshots.DEFAULT_DPI == 120
+
+
+def test_history_sash_for_dpi_scales_monotonically() -> None:
+    """History sidebar sash width scales monotonically with DPI and keeps 280 px at 120 DPI."""
+    widths = [gen_screenshots.history_sash_for_dpi(dpi) for dpi in (96, 120, 144, 192)]
+    assert widths == sorted(widths)
+    assert len(set(widths)) == 4
+    assert widths[1] == 280
+
+
+def test_parse_args_supports_font_and_dpi_audit_flags() -> None:
+    """CLI parses --font-family, --font-size, --static-only, and --suffix cleanly."""
+    args = gen_screenshots.parse_args(
+        [
+            '--font-family',
+            'Liberation Sans',
+            '--font-size',
+            '11',
+            '--static-only',
+            '--suffix',
+            '_dpi144',
+        ]
+    )
+    assert args.font_family == 'Liberation Sans'
+    assert args.font_size == 11
+    assert args.static_only is True
+    assert args.suffix == '_dpi144'
+    assert gen_screenshots._output_filename('overlay.png', args.suffix) == 'overlay_dpi144.png'  # pylint: disable=protected-access
+
+
+@pytest.mark.skipif(not os.environ.get('DISPLAY'), reason='Requires X11 DISPLAY (xvfb-run)')
+def test_xft_dpi_persists_while_grabber_open_and_fonts_pinned() -> None:
+    """Applying Xft.dpi while X11WindowGrabber holds a display persists in xrdb, and fonts pin."""
+    import subprocess  # pylint: disable=import-outside-toplevel
+    import tkinter as tk  # pylint: disable=import-outside-toplevel
+    from tkinter import font as tkfont  # pylint: disable=import-outside-toplevel
+
+    with gen_screenshots.X11WindowGrabber():
+        gen_screenshots._apply_xft_dpi(120)  # pylint: disable=protected-access
+        queried = subprocess.run(
+            ['xrdb', '-query'],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=2.0,
+        ).stdout
+        assert 'Xft.dpi:\t120' in queried or 'Xft.dpi: 120' in queried
+
+        root = tk.Tk()
+        try:
+            gen_screenshots.configure_screenshot_fonts(root, 'DejaVu Sans', 11)
+            default_font = tkfont.nametofont('TkDefaultFont', root=root)
+            heading_font = tkfont.nametofont('TkHeadingFont', root=root)
+            assert default_font.cget('family') == 'DejaVu Sans'
+            assert int(default_font.cget('size')) == 11
+            assert heading_font.cget('family') == 'DejaVu Sans'
+            assert int(heading_font.cget('size')) == 11
+            assert heading_font.cget('weight') == 'bold'
+        finally:
+            root.destroy()
