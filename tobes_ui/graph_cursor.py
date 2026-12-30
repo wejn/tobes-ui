@@ -222,6 +222,7 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
         self._preferred_side: tuple[int, int] | None = None
         self.visible = False
         self.hover_x: float | None = None
+        self.hover_y: float | None = None
         self.state_token = None
         if self._blit_enabled:
             self._canvas_cids.append(
@@ -549,6 +550,7 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
         """Hide cursor artists; return True if cursor was previously visible."""
         if clear_hover:
             self.hover_x = None
+            self.hover_y = None
         self.state_token = None
         self._last_readout = None
         self._preferred_side = None
@@ -589,6 +591,7 @@ class GraphCursor:  # pylint: disable=too-many-instance-attributes
             self._rich_box = None
         self.visible = False
         self.hover_x = None
+        self.hover_y = None
         self.state_token = None
         self._last_readout = None
         self._last_log_y = False

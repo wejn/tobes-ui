@@ -649,6 +649,12 @@ class XYGraph(Graph, ABC):
         if event is None or event.inaxes is not self._axis or event.xdata is None:
             return self.on_leave(event)
         self._cursor.hover_x = float(event.xdata)
+        ydata = getattr(event, 'ydata', None)
+        if ydata is not None:
+            y_val = float(ydata)
+            self._cursor.hover_y = y_val if math.isfinite(y_val) else None
+        else:
+            self._cursor.hover_y = None
         return self._refresh_cursor()
 
     def on_leave(self, event=None) -> bool:

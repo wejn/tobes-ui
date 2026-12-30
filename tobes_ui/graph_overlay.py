@@ -58,6 +58,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     MAX_LEGEND_ITEMS = 10
     MAX_LABEL_LEN = 32
     MAX_CURSOR_LABEL_LEN = 20
+    HOVER_HIT_RADIUS_PT = 12.0
     LINE_WIDTH = 1.0
     DIMMED_ALPHA = 0.5
     REFERENCE_COLOR = '#111111'
@@ -902,6 +903,84 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         fmt = f'{perc:>+8.1f}%' if -1000.0 < perc < 1000.0 else f'{perc:>+8.1e}%'
         return f'({fmt})'
 
+    @staticmethod
+    def _point_to_polyline_dist_px(pts: np.ndarray, px: float, py: float) -> float | None:
+        """Return minimum 2D display-pixel distance from (px, py) to finite segments of pts."""
+        if pts.shape[0] == 0:
+            return None
+        finite = np.isfinite(pts[:, 0]) & np.isfinite(pts[:, 1])
+        if not np.any(finite):
+            return None
+        target = np.array([px, py], dtype=float)
+        diff_pts = pts[finite] - target
+        best_sq = float(np.min(np.sum(diff_pts * diff_pts, axis=1)))
+        if pts.shape[0] >= 2:
+            seg_valid = finite[:-1] & finite[1:]
+            if np.any(seg_valid):
+                seg_a = pts[:-1][seg_valid]
+                seg_ab = pts[1:][seg_valid] - seg_a
+                len_sq = np.sum(seg_ab * seg_ab, axis=1)
+                t = np.clip(
+                    np.sum((target - seg_a) * seg_ab, axis=1) / np.where(len_sq > 0.0, len_sq, 1.0),
+                    0.0,
+                    1.0,
+                )
+                delta = (seg_a + seg_ab * t[:, np.newaxis]) - target
+                best_sq = min(best_sq, float(np.min(np.sum(delta * delta, axis=1))))
+        return math.sqrt(best_sq) if math.isfinite(best_sq) else None
+
+    def _hover_x_window(
+        self, x_pos: float, y_pos: float | None
+    ) -> tuple[float, float, float, float, float] | None:
+        if y_pos is None or not math.isfinite(y_pos):
+            return None
+        dpi = float(getattr(self._fig, 'dpi', 0.0) or 0.0)
+        if not (math.isfinite(dpi) and dpi > 0.0):
+            return None
+        radius_px = self.HOVER_HIT_RADIUS_PT * (dpi / 72.0)
+        px, py = self._axis.transData.transform((x_pos, y_pos))
+        if not (math.isfinite(px) and math.isfinite(py)):
+            return None
+        try:
+            inv = self._axis.transData.inverted()
+            x_lo = float(inv.transform((px - radius_px, py))[0])
+            x_hi = float(inv.transform((px + radius_px, py))[0])
+        except (ValueError, np.linalg.LinAlgError):
+            return None
+        if not (math.isfinite(x_lo) and math.isfinite(x_hi)):
+            return None
+        return (min(x_lo, x_hi), max(x_lo, x_hi), float(px), float(py), radius_px)
+
+    def _entry_hover_dist_px(
+        self, entry, window: tuple[float, float, float, float, float]
+    ) -> float | None:
+        series = self._plotted_series.get(entry.key)
+        if series is None or series.empty:
+            return None
+        x_lo, x_hi, px, py, _radius_px = window
+        wls = series.wavelengths
+        lo_idx = max(0, int(np.searchsorted(wls, x_lo, side='left')) - 1)
+        hi_idx = min(wls.size, int(np.searchsorted(wls, x_hi, side='right')) + 1)
+        if lo_idx >= hi_idx:
+            return None
+        xy = np.column_stack((wls[lo_idx:hi_idx], series.values[lo_idx:hi_idx]))
+        return self._point_to_polyline_dist_px(self._axis.transData.transform(xy), px, py)
+
+    def _nearest_hovered_entry(self, entries, x_pos: float, y_pos: float | None):
+        """Return the prioritized entry closest to (x_pos, y_pos) within HOVER_HIT_RADIUS_PT."""
+        window = self._hover_x_window(x_pos, y_pos) if entries else None
+        if window is None:
+            return None
+        radius_px = window[4]
+        best_entry = None
+        best_dist = radius_px
+        for entry in entries:
+            dist = self._entry_hover_dist_px(entry, window)
+            if dist is not None and dist <= radius_px and (best_entry is None or dist < best_dist):
+                best_dist = dist
+                best_entry = entry
+        return best_entry
+
     def _format_diff_table(  # pylint: disable=too-many-arguments,too-many-locals
         self,
         snap_wl: float,
@@ -912,6 +991,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         *,
         has_ref: bool = True,
         diff_source: tuple[dict[object, float | None], float | None] | None = None,
+        highlighted_key=None,
     ) -> tuple[str, str, tuple[CursorRow, ...], str | None]:
         header = f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}'
         max_items = self._max_visible_rows(len(prioritized), extra_rows=1)
@@ -919,7 +999,13 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             footer = f'({len(prioritized)} spectra)'
             return f'{header}\n{footer}', header, (), footer
         src = diff_source if diff_source is not None else (values_by_key, base_val)
-        shown = prioritized[:max_items]
+        shown = list(prioritized[:max_items])
+        if highlighted_key is not None and all(e.key != highlighted_key for e in shown):
+            promoted = next(
+                (e for e in prioritized[max_items:] if e.key == highlighted_key), None
+            )
+            if promoted is not None:
+                shown[-1] = promoted
         formatted = [
             (
                 entry,
@@ -945,6 +1031,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 text=f'{lbl:<{max_label}}  {vstr:>{max_val}} {sfx}',
                 color=mcolors.to_hex(entry.artist.get_color()),
                 linestyle=entry.artist.get_linestyle(),
+                highlighted=(highlighted_key is not None and entry.key == highlighted_key),
             )
             for entry, lbl, vstr, sfx in formatted
         )
@@ -970,7 +1057,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         )
         return raw_vals, raw_base
 
-    def _cursor_readout(self, x_pos: float) -> CursorReadout | None:
+    def _cursor_readout(  # pylint: disable=arguments-differ,too-many-locals
+        self, x_pos: float, y_pos: float | None = None
+    ) -> CursorReadout | None:
         """Build multi-curve CursorReadout snapped to visible wavelength."""
         prioritized, current_entry = self._prioritized_entries()
         if not prioritized:
@@ -1001,6 +1090,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             )
             return CursorReadout(x=snap_wl, y=dot_y, text=text, show_vline=True, monospace=False)
 
+        eff_y = self._cursor.hover_y if y_pos is None else y_pos
+        hovered_entry = self._nearest_hovered_entry(prioritized, x_pos, eff_y)
+        highlighted_key = hovered_entry.key if hovered_entry is not None else None
         diff_source = (
             self._difference_diff_source(prioritized, snap_wl, base_key, has_ref)
             if self._effective_ref_mode == 'difference'
@@ -1014,17 +1106,20 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             base_val,
             has_ref=has_ref,
             diff_source=diff_source,
+            highlighted_key=highlighted_key,
         )
+        if hovered_entry is not None and values_by_key.get(hovered_entry.key) is not None:
+            dot_entry = hovered_entry
+        else:
+            dot_entry = current_entry
         return CursorReadout(
             x=snap_wl,
-            y=values_by_key.get(current_entry.key) if current_entry is not None else None,
+            y=values_by_key.get(dot_entry.key) if dot_entry is not None else None,
             text=text,
             show_vline=True,
             monospace=True,
             dot_color=(
-                mcolors.to_hex(current_entry.artist.get_color())
-                if current_entry is not None
-                else 'black'
+                mcolors.to_hex(dot_entry.artist.get_color()) if dot_entry is not None else 'black'
             ),
             rows=rows,
             header=header,

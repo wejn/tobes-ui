@@ -1,5 +1,7 @@
 """Unit tests for Graph-owned interactive cursors and PlotGUI pointer delegation."""
 
+# pylint: disable=too-many-lines
+
 from datetime import datetime
 import io
 import tkinter as tk
@@ -291,11 +293,18 @@ def test_graph_overlay_cursor_scaling_gaps_and_row_cap():
     graph.on_leave()
     graph.apply_options('reference_scale', {'mode': 'none', 'wavelength': 550})
     graph.update(cur_partial.spectrum, [c2], current_item=cur_partial)
-    assert graph.on_motion(_motion(ax, 400.0)) is True
+    assert graph.on_motion(_motion(ax, 400.0, ydata=10.0)) is True
     gap_lines = graph._cursor.tooltip_text().splitlines()
     assert 'n/a' in gap_lines[1] and '(baseline )' in gap_lines[1]
     assert '100.0000' in gap_lines[2] and '(   n/a   )' in gap_lines[2]
     assert graph._cursor._dot.get_visible() is False
+    # Directly hovering c2 at 400.0 nm snaps dot to c2 with c2's color
+    import matplotlib.colors as mcolors  # pylint: disable=import-outside-toplevel
+    c2_hex = mcolors.to_hex(graph._line_pool.get(c2.uid).artist.get_color())
+    assert graph.on_motion(_motion(ax, 400.0, ydata=100.0)) is True
+    assert graph._cursor._dot.get_visible() is True
+    assert list(graph._cursor._dot.get_ydata()) == pytest.approx([100.0])
+    assert mcolors.to_hex(graph._cursor._dot.get_markerfacecolor()) == c2_hex
 
     # 2. Match scaling uses matched values cleanly
     graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
@@ -998,3 +1007,103 @@ def test_graph_overlay_rich_tooltip_swatches_palette_blit_resize_and_destroy():
         assert graph._cursor._rich_box is None
         if rich_artist is not None:
             assert rich_artist not in ax.artists
+
+
+def test_graph_overlay_nearest_curve_highlight():
+    import matplotlib.colors as mcolors  # pylint: disable=import-outside-toplevel
+
+    fig = Figure(figsize=(6.0, 4.0), dpi=100)
+    ax = fig.add_subplot(111)
+    canvas = FigureCanvasAgg(fig)
+    cur = CapturedSpectrum(
+        spectrum=make_spectrum({400: 100.0, 550: 100.0, 700: 100.0}, name='cur'),
+        visible=True,
+    )
+    high = CapturedSpectrum(
+        spectrum=make_spectrum({400: 500.0, 550: 500.0, 700: 500.0}, name='high'),
+        visible=True,
+    )
+    spike = CapturedSpectrum(
+        spectrum=make_spectrum({400: 0.0, 599: 0.0, 600: 800.0, 601: 0.0, 700: 0.0}, name='spike'),
+        visible=True,
+    )
+    graph = GraphOverlay(canvas, cur.spectrum, [high, spike], current_item=cur)
+    try:
+        canvas.draw()
+        cur_hex = mcolors.to_hex(graph._line_pool.get(cur.uid).artist.get_color())
+        high_hex = mcolors.to_hex(graph._line_pool.get(high.uid).artist.get_color())
+        spike_hex = mcolors.to_hex(graph._line_pool.get(spike.uid).artist.get_color())
+
+        # Vertical hover switch at same wavelength moves highlight (▸ + bold) and colored dot
+        assert graph.on_motion(_motion(ax, 550.0, ydata=500.0)) is True
+        rows = graph._cursor._last_readout.rows
+        rich_check = graph._cursor._rich_box
+        assert [r.highlighted for r in rows] == [False, True, False]
+        assert rich_check._row_pool[1][2].get_visible() is True
+        assert rich_check._row_pool[1][4]._text.get_fontweight() == 'bold'
+        assert rich_check._row_pool[0][2].get_visible() is False
+        assert list(graph._cursor._dot.get_ydata()) == pytest.approx([500.0])
+        assert mcolors.to_hex(graph._cursor._dot.get_markerfacecolor()) == high_hex
+
+        # Empty space far from curves clears highlight and returns dot to current
+        assert graph.on_motion(_motion(ax, 550.0, ydata=300.0)) is True
+        assert all(not r.highlighted for r in graph._cursor._last_readout.rows)
+        assert list(graph._cursor._dot.get_ydata()) == pytest.approx([100.0])
+        assert mcolors.to_hex(graph._cursor._dot.get_markerfacecolor()) == cur_hex
+
+        # Steep narrow peak edge: 2D segment hit works even far vertically from vertex
+        px_edge, py_edge = ax.transData.transform((600.0, 400.0))
+        x_near, y_near = ax.transData.inverted().transform((px_edge + 3.0, py_edge))
+        assert graph.on_motion(_motion(ax, x_near, ydata=y_near)) is True
+        assert [r.highlighted for r in graph._cursor._last_readout.rows] == [False, False, True]
+        assert mcolors.to_hex(graph._cursor._dot.get_markerfacecolor()) == spike_hex
+
+        # Works in symlog Y scale without warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})
+            canvas.draw()
+            assert graph.on_motion(_motion(ax, 550.0, ydata=500.0)) is True
+            assert [r.highlighted for r in graph._cursor._last_readout.rows] == [False, True, False]
+    finally:
+        graph.destroy()
+
+
+def test_graph_overlay_nearest_curve_truncation_promotion():
+    fig = Figure(figsize=(6.0, 4.0), dpi=100)
+    ax = fig.add_subplot(111)
+    canvas = FigureCanvasAgg(fig)
+    cur = CapturedSpectrum(
+        spectrum=make_spectrum({400: 0.0, 550: 0.0, 700: 0.0}, name='cur'),
+        visible=True,
+    )
+    extras = [
+        CapturedSpectrum(
+            spectrum=make_spectrum({400: 10.0 * i, 550: 10.0 * i, 700: 10.0 * i}, name=f'x{i}'),
+            visible=True,
+        )
+        for i in range(1, 14)
+    ]
+    target = extras[-1]
+    graph = GraphOverlay(canvas, cur.spectrum, extras, current_item=cur)
+    try:
+        canvas.draw()
+        assert graph.on_motion(_motion(ax, 550.0, ydata=130.0)) is True
+        promoted_rows = graph._cursor._last_readout.rows
+        assert len(promoted_rows) == GraphOverlay.MAX_LEGEND_ITEMS
+        assert promoted_rows[-1].highlighted is True
+        assert target.spectrum.name in promoted_rows[-1].text
+        assert graph._cursor._last_readout.footer == '+ 4 more'
+    finally:
+        graph.destroy()
+
+
+def test_graph_overlay_empty_state_motion_is_safe():
+    canvas = make_canvas()
+    graph = GraphOverlay(canvas)
+    try:
+        assert graph.item_colors() == {}
+        assert graph.on_motion(_motion(canvas.axis, 550.0, ydata=10.0)) is False
+        assert graph._cursor.visible is False
+    finally:
+        graph.destroy()
