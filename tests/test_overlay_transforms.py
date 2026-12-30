@@ -994,3 +994,105 @@ def test_overlay_option_panels_order():
     assert tuple(s.key for s in GraphOverlay.OPTION_PANELS) == (
         'x_axis', 'y_axis', 'reference_scale', 'display', 'overlays'
     )
+
+
+def test_implicit_current_baseline_lone_curve_and_mixed_unit_labels():
+    c1 = CapturedSpectrum(
+        spectrum=make_spectrum({400: 100.0, 550: 200.0, 700: 150.0}, name='Lamp', y_axis='Counts'),
+        visible=True,
+    )
+    c2 = CapturedSpectrum(
+        spectrum=make_spectrum({400: 50.0, 550: 100.0, 700: 75.0}, name='Sample', y_axis='Counts'),
+        visible=True,
+    )
+    irr = CapturedSpectrum(
+        spectrum=make_spectrum({400: 1.0, 550: 2.0, 700: 1.5}, name='Irr', y_axis='W/m²/nm'),
+        visible=True,
+    )
+    canvas = make_canvas()
+    ovl = GraphOverlay(canvas)
+    try:
+        # Lone curve with no explicit ref is NOT self-transformed in reference-based modes
+        for mode in ('ratio', 'absorbance', 'difference', 'match'):
+            ovl.apply_options('reference_scale', {'mode': mode, 'wavelength': 550, 'delta': 0.0})
+            ovl.update(c1.spectrum, [], current_item=c1, reference=None)
+            assert ovl._scaling_active is False
+            assert canvas.axis.get_ylabel() == 'Counts (no reference)'
+            assert np.allclose(
+                ovl._plotted_series[c1.uid].values, c1.spectrum.series(raw=False).values
+            )
+
+        # >= 2 curves with no explicit ref tag current as [baseline] in legend & label ylabel
+        expected_labels = {
+            'ratio': 'Relative intensity (current = 1.0)',
+            'absorbance': 'Absorbance (OD, ref = current)',
+            'difference': 'Counts (I − current)',
+            'match': 'Counts (matched to current @ 550 nm)',
+        }
+        for mode, exp_ylabel in expected_labels.items():
+            ovl.apply_options('reference_scale', {'mode': mode, 'wavelength': 550, 'delta': 0.0})
+            ovl.update(c1.spectrum, [c2], current_item=c1, reference=None)
+            assert ovl._scaling_active is True
+            assert canvas.axis.get_ylabel() == exp_ylabel
+            leg_labels = [t.get_text() for t in ovl._legend.get_texts()]
+            assert leg_labels[0] == 'Lamp [baseline]'
+            assert leg_labels[1] == 'Sample'
+            ovl.on_motion(_motion(canvas.axis, 550.0))
+            assert ovl._cursor.visible is True
+            cursor_txt = ovl._cursor._annot.get_text()
+            assert '[baseline]' not in cursor_txt
+            assert '(baseline )' in cursor_txt
+
+        # Mixed units flagged in ratio and absorbance modes
+        ovl.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550, 'delta': 0.0})
+        ovl.update(c1.spectrum, [irr], current_item=c1, reference=irr)
+        assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0, mixed units)'
+        ovl.apply_options('reference_scale', {'mode': 'absorbance', 'wavelength': 550, 'delta': 0.0})
+        assert canvas.axis.get_ylabel() == 'Absorbance (OD, mixed units)'
+        ovl.update(c1.spectrum, [irr], current_item=c1, reference=None)
+        assert canvas.axis.get_ylabel() == 'Absorbance (OD, ref = current, mixed units)'
+    finally:
+        ovl.destroy()
+
+
+def test_overlay_auto_ylim_expands_when_current_is_scaling_ref():
+    ref = CapturedSpectrum(
+        spectrum=make_spectrum({400: 100.0, 550: 1000.0, 700: 500.0}, name='Ref'),
+        visible=True,
+    )
+    sample = CapturedSpectrum(
+        spectrum=make_spectrum({400: 10.0, 550: 100.0, 700: 1000.0}, name='Sample'),
+        visible=True,
+    )
+    quarter = CapturedSpectrum(
+        spectrum=make_spectrum({400: 25.0, 550: 250.0, 700: 125.0}, name='Quarter'),
+        visible=True,
+    )
+    canvas = make_canvas()
+    ovl = GraphOverlay(canvas)
+    try:
+        # Difference + current==Ref + Auto (linear & symlog) expands to frame sample
+        ovl.apply_options('reference_scale', {'mode': 'difference', 'wavelength': 550, 'delta': 0})
+        ovl.update(ref.spectrum, [sample], current_item=ref, reference=ref)
+        assert ovl.ylim[0] < -900.0 and ovl.ylim[1] > 500.0
+
+        ovl.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})
+        assert ovl.ylim[0] < -900.0 and ovl.ylim[1] > 500.0
+
+        # Absorbance + current==Ref + Auto (linear) expands to frame sample (OD 1.0 & -0.301)
+        ovl.apply_options('y_axis', {'mode': 'auto', 'scale': 'linear'})
+        ovl.apply_options('reference_scale', {'mode': 'absorbance', 'wavelength': 550, 'delta': 0})
+        ovl.update(ref.spectrum, [sample], current_item=ref, reference=ref)
+        assert ovl.ylim[0] < -0.30 and ovl.ylim[1] > 1.0
+
+        # Implicit current baseline (no explicit ref) also expands Auto Y
+        ovl.update(ref.spectrum, [sample], current_item=ref, reference=None)
+        assert ovl.ylim[0] < -0.30 and ovl.ylim[1] > 1.0
+
+        # Non-ref flat ND filter (0.25x ref) keeps its own Auto Y bounds
+        ovl.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550, 'delta': 0})
+        ovl.update(quarter.spectrum, [ref, sample], current_item=quarter, reference=ref)
+        assert ovl.ylim == pytest.approx((0.0, 0.5))
+    finally:
+        ovl.destroy()
+

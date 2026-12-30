@@ -1,5 +1,7 @@
 """Overlay graph supporting multi-spectrum rendering and reference scaling."""
 
+# pylint: disable=too-many-lines
+
 import math
 
 from matplotlib.font_manager import FontProperties
@@ -107,8 +109,10 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._ref_series: SpectrumSeries | None = None
         self._scale_ref_series: SpectrumSeries | None = None
         self._scale_ref_base_series: SpectrumSeries | None = None
+        self._scale_ref_key = None
         self._ref_bounds = None
         self._scaling_active: bool = False
+        self._using_current_ref: bool = False
         self._inspecting_dark: bool = False
         self._legend = None
         self._legend_signature = None
@@ -219,8 +223,10 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._ref_series = None
         self._scale_ref_series = None
         self._scale_ref_base_series = None
+        self._scale_ref_key = None
         self._ref_bounds = None
         self._scaling_active = False
+        self._using_current_ref = False
         self._inspecting_dark = False
         if self._legend is not None:
             self._legend.remove()
@@ -393,6 +399,31 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return f'{base_ylabel} (no ref @ {self._format_match_wl()} nm)'
         return f'{base_ylabel} (invalid reference)'
 
+    def _resolve_active_ylabel(self, base_ylabel: str, ref_mode: str, ref_spec) -> str:
+        fixed_labels = {
+            'peak': 'Normalized intensity (peak = 1)',
+            'area': 'Normalized intensity (area = 1, nm⁻¹)',
+        }
+        if ref_mode in fixed_labels:
+            return fixed_labels[ref_mode]
+        ref_unit = ref_spec.y_axis or self.DEFAULT_YLABEL if ref_spec is not None else base_ylabel
+        mixed = (base_ylabel == self.MIXED_YLABEL) or (base_ylabel != ref_unit)
+        using_cur = self._using_current_ref
+        if ref_mode == 'ratio':
+            parts = ['current = 1.0' if using_cur else 'ref = 1.0']
+            if mixed:
+                parts.append('mixed units')
+            return f"Relative intensity ({', '.join(parts)})"
+        if ref_mode == 'absorbance':
+            parts = ['OD', *(['ref = current'] if using_cur else []),
+                     *(['mixed units'] if mixed else [])]
+            return f"Absorbance ({', '.join(parts)})"
+        unit = self.MIXED_YLABEL if mixed else base_ylabel
+        if ref_mode == 'difference':
+            return f"{unit} (I − {'current' if using_cur else 'ref'})"
+        target = ' to current' if using_cur else ''
+        return f'{unit} (matched{target} @ {self._format_match_wl()} nm)'
+
     def _resolve_ylabel(
         self, visible_items, ref_spec, scaling_active, *, ref_base_empty: bool = False
     ) -> str:
@@ -404,20 +435,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return f'{base_ylabel} (inspecting dark)'
         if not scaling_active:
             return self._inactive_ylabel(base_ylabel, ref_mode, ref_spec, ref_base_empty)
-        fixed_labels = {
-            'ratio': 'Relative intensity (ref = 1.0)',
-            'absorbance': 'Absorbance (OD)',
-            'peak': 'Normalized intensity (peak = 1)',
-            'area': 'Normalized intensity (area = 1, nm⁻¹)',
-        }
-        if ref_mode in fixed_labels:
-            return fixed_labels[ref_mode]
-        ref_unit = ref_spec.y_axis or self.DEFAULT_YLABEL if ref_spec is not None else base_ylabel
-        unit = base_ylabel if base_ylabel == ref_unit else self.MIXED_YLABEL
-        suffix = '(I − ref)' if ref_mode == 'difference' else (
-            f'(matched @ {self._format_match_wl()} nm)'
-        )
-        return f'{unit} {suffix}'
+        return self._resolve_active_ylabel(base_ylabel, ref_mode, ref_spec)
 
     def _compute_ref_series(
         self, ref_key, ref_base_series, ref_series, *, mode: str | None = None
@@ -498,6 +516,15 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             self._match_guide.set_visible(False)
             self._match_band.set_visible(False)
 
+    def _resolve_scale_ref(
+        self, spectrum, visible_items, explicit_ref_key, explicit_ref_spec, needs_ref: bool
+    ):
+        if explicit_ref_spec is not None:
+            return explicit_ref_key, explicit_ref_spec, False
+        if len(visible_items) > 1:
+            return self._primary_key(spectrum), spectrum, needs_ref
+        return None, None, False
+
     def _update(self, spectrum, additional_items, *, update_x_limit: bool = True):  # pylint: disable=arguments-differ,too-many-locals
         """Update visible overlay lines, scaling guides, limits, and legend."""
         use_raw = self._use_raw
@@ -519,12 +546,12 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             self._subtract_dark and self._is_dark_entry(spectrum, self._primary_key(spectrum))
         )
         self._inspecting_dark = inspecting_dark
-        scale_ref_key, scale_ref_spec = (
-            (explicit_ref_key, explicit_ref_spec)
-            if explicit_ref_spec is not None
-            else (self._primary_key(spectrum), spectrum)
-        )
         effective_mode = 'none' if inspecting_dark else self._ref_mode
+        needs_ref = effective_mode not in REFERENCE_FREE_MODES
+        scale_ref_key, scale_ref_spec, self._using_current_ref = self._resolve_scale_ref(
+            spectrum, visible_items, explicit_ref_key, explicit_ref_spec, needs_ref
+        )
+        self._scale_ref_key = scale_ref_key
         match_wl = self._match_wavelength
         match_delta = self._match_delta
         explicit_ref_base = (
@@ -534,7 +561,6 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             scale_ref_spec.series(raw=use_raw) if scale_ref_spec is not None else None
         )
         self._scale_ref_base_series = scale_ref_base
-        needs_ref = effective_mode not in REFERENCE_FREE_MODES
         ref_series = scale_ref_base if needs_ref else None
         ref_id = id(scale_ref_spec) if ref_series is not None else None
 
@@ -679,6 +705,18 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         if axis == 'x':
             return self._x_limit_bounds(mode, spectrum)
         if mode != 'global':
+            if (
+                self._scaling_active
+                and self._effective_ref_mode in ('ratio', 'absorbance', 'difference')
+                and self._scale_ref_key is not None
+                and spectrum is not None
+                and self._primary_key(spectrum) == self._scale_ref_key
+            ):
+                all_bounds = [
+                    s.bounds for s in self._plotted_series.values() if s.bounds is not None
+                ]
+                if len(all_bounds) > 1:
+                    return all_bounds
             result = []
             cur = (
                 self._plotted_series.get(self._primary_key(spectrum))
@@ -696,7 +734,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         return [s.bounds for s in self._plotted_series.values() if s.bounds is not None]
 
     @classmethod
-    def _format_legend_label(cls, entry, max_len: int | None = None) -> str:
+    def _format_legend_label(
+        cls, entry, max_len: int | None = None, *, show_baseline: bool = False
+    ) -> str:
         item = entry.meta.get('item')
         spec = entry.meta['spec']
         is_live = bool(getattr(item, 'live', False))
@@ -707,6 +747,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             label = f'{base} [ref]'
         elif is_dark:
             label = f'{base} [dark]'
+        elif show_baseline and entry.meta.get('is_current'):
+            label = f'{base} [baseline]'
         else:
             label = base
         limit = cls.MAX_LABEL_LEN if max_len is None else max_len
@@ -911,6 +953,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         shown = prioritized[:max_items]
         hidden_count = max(0, len(prioritized) - max_items) if shown else 0
 
+        show_baseline = bool(self._using_current_ref and self._scaling_active)
         if not self._show_legend or not shown:
             legend_sig = (False, (), 0)
         else:
@@ -924,7 +967,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                         e.artist.get_linestyle(),
                         e.artist.get_linewidth(),
                         e.artist.get_alpha(),
-                        self._format_legend_label(e),
+                        self._format_legend_label(e, show_baseline=show_baseline),
                         bool(e.meta.get('is_current', False)),
                         bool(e.meta.get('is_ref', False)),
                     )
@@ -945,7 +988,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return
 
         handles = [e.artist for e in shown]
-        labels = [self._format_legend_label(e) for e in shown]
+        labels = [self._format_legend_label(e, show_baseline=show_baseline) for e in shown]
         if hidden_count > 0:
             handles.append(Line2D([], [], linestyle='none'))
             labels.append(f'+ {hidden_count} more')

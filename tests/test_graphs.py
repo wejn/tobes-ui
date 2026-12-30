@@ -383,7 +383,7 @@ def test_graph_overlay_reference_scaling_hidden_ref_guides_and_zoom_preservation
     assert ref_line.get_alpha() == pytest.approx(GraphOverlay.DIMMED_ALPHA)
     assert ref_line.get_zorder() == 3
     assert ref_line.get_ydata() == pytest.approx([200.0, 100.0, 200.0])
-    assert canvas.axis.get_ylabel() == 'Counts (matched @ 550 nm)'
+    assert canvas.axis.get_ylabel() == 'Counts (matched to current @ 550 nm)'
     assert graph._ratio_guide.get_visible() is False
     assert graph._match_guide.get_visible() is True
 
@@ -410,7 +410,7 @@ def test_graph_overlay_scaling_falls_back_to_current():
     graph.update(cur.spectrum, [other], current_item=cur, reference=None)
     assert graph._line_pool.get(cur.uid).artist.get_ydata() == pytest.approx([1.0, 1.0, 1.0])
     assert graph._line_pool.get(other.uid).artist.get_ydata() == pytest.approx([2.0, 0.5, 0.5])
-    assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
+    assert canvas.axis.get_ylabel() == 'Relative intensity (current = 1.0)'
     assert graph._ratio_guide.get_visible() is True
 
     # All-zero explicit reference or all-zero current with no ref falls back cleanly
@@ -923,11 +923,11 @@ def test_graph_overlay_ylabel_same_and_mixed_units():
 
     # Mixed units in ratio mode without explicit reference fall back to c1
     graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
-    assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
+    assert canvas.axis.get_ylabel() == 'Relative intensity (current = 1.0, mixed units)'
 
     # Match mode without explicit reference uses 'mixed' when visible units differ
     graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
-    assert canvas.axis.get_ylabel() == 'mixed (matched @ 550 nm)'
+    assert canvas.axis.get_ylabel() == 'mixed (matched to current @ 550 nm)'
 
     # Mixed visible units with explicit reference sharing one curve's unit still report 'mixed'
     graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=c1)
@@ -942,9 +942,9 @@ def test_graph_overlay_ylabel_same_and_mixed_units():
     graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=zero_ref)
     assert canvas.axis.get_ylabel() == 'mixed (invalid reference)'
 
-    # Active ratio scaling replaces mixed label with relative intensity
+    # Active ratio scaling with mixed visible units and differing reference reports mixed units
     graph.update(c1.spectrum, [c2, c3], current_item=c1, reference=hidden_diff)
-    assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
+    assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0, mixed units)'
 
     # Active match scaling with mixed visible units and differing reference reports 'mixed'
     graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
@@ -952,7 +952,7 @@ def test_graph_overlay_ylabel_same_and_mixed_units():
 
     # Uniform visible units with no explicit reference keep shared unit in match mode
     graph.update(c1.spectrum, [c2], current_item=c1, reference=None)
-    assert canvas.axis.get_ylabel() == 'Counts (matched @ 550 nm)'
+    assert canvas.axis.get_ylabel() == 'Counts (matched to current @ 550 nm)'
 
     # Uniform visible units with same-unit explicit reference keep shared unit in match mode
     graph.update(c1.spectrum, [c2], current_item=c1, reference=c2)
@@ -1022,8 +1022,11 @@ def test_graph_overlay_auto_ylim_uses_ref_or_current_and_global_uses_all():
     graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
     # c2 is an exact multiple of hidden_ref (400/120 across all λ) -> symmetric bounds
     assert graph.ylim == pytest.approx((0.0, 2.0 * (400.0 / 120.0)))
-    # When current == ref in ratio mode, auto yields symmetric (0.0, 2.0)
+    # When current == ref in ratio mode alongside other curves, auto expands to frame them
     graph.update(hidden_ref.spectrum, [c1, c2, c3], current_item=hidden_ref, reference=hidden_ref)
+    assert graph.ylim == pytest.approx((0.0, (800.0 / 120.0) * XYGraph.Y_MARGIN))
+    # When current == ref is alone, auto still yields symmetric (0.0, 2.0)
+    graph.update(hidden_ref.spectrum, [], current_item=hidden_ref, reference=hidden_ref)
     assert graph.ylim == pytest.approx((0.0, 2.0))
     graph.update(c2.spectrum, [c1, c3], current_item=c2, reference=hidden_ref)
     graph.apply_options('y_axis', {'mode': 'global'})
@@ -1202,8 +1205,11 @@ def test_graph_overlay_log_y_preserves_reference_first_scaling_and_guides():
         assert graph._ratio_guide.get_visible() is True
         agg.draw()
 
-        # Ratio mode when current == ref (flat 1.0): symmetric decade bounds (0.1, 10.0)
+        # Ratio mode when current == ref alongside c1/c2: expands to frame c1/c2
         graph.update(hidden_ref.spectrum, [c1, c2], current_item=hidden_ref, reference=hidden_ref)
+        assert graph.ylim == pytest.approx(_log_pad(0.1, 4.0))
+        # When current == ref is alone, auto yields symmetric decade bounds (0.1, 10.0)
+        graph.update(hidden_ref.spectrum, [], current_item=hidden_ref, reference=hidden_ref)
         assert graph.ylim == pytest.approx((0.1, 10.0))
         graph.update(c1.spectrum, [c2], current_item=c1, reference=hidden_ref)
 
