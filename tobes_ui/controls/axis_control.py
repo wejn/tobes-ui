@@ -1,5 +1,6 @@
 """Panels with axis controls."""
 
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
 import math
 import tkinter as tk
 from tkinter import ttk
@@ -21,6 +22,25 @@ def compute_axis_increment(
     if not allow_float:
         return max(1, int(min_gap), int(step))
     return max(min_gap, step)
+
+
+def round_bound_outward(val: float, *, up: bool, sig_figs: int = 4) -> float:
+    """Round a finite float outward to ``sig_figs`` significant figures using Decimal."""
+    fval = float(val)
+    if not math.isfinite(fval):
+        return fval
+    if fval == 0.0:
+        return 0.0
+    try:
+        dec = Decimal(f'{fval:.12g}')
+        if dec == 0:
+            return 0.0
+        quantum = Decimal(1).scaleb(dec.adjusted() - (max(1, int(sig_figs)) - 1))
+        mode = ROUND_CEILING if up else ROUND_FLOOR
+        res = float(dec.quantize(quantum, rounding=mode))
+        return 0.0 if res == 0.0 else res
+    except (InvalidOperation, ValueError, OverflowError):
+        return fval
 
 
 class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-instance-attributes
@@ -289,6 +309,15 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
             self._reset_spinbox_user_steps()
         self._sync_spinboxes()
 
+    def _snap_to_fixed_bounds(self, lo: float, hi: float) -> tuple[float, float]:
+        """Round auto limits outward so (→ Fixed) bounds enclose the range cleanly."""
+        if self._allow_float:
+            return (round_bound_outward(lo, up=False), round_bound_outward(hi, up=True))
+        return (
+            math.floor(lo) if math.isfinite(lo) else lo,
+            math.ceil(hi) if math.isfinite(hi) else hi,
+        )
+
     def _on_to_fixed_click(self, _event):
         if self._lim_fetcher is not None:
             try:
@@ -296,7 +325,8 @@ class AxisControl(ControlPanel):  # pylint: disable=too-many-ancestors,too-many-
                 self._mode.set('fixed')
                 lim = self._lim_fetcher()
                 if lim is not None:
-                    self._set_fixed_bounds(lim[0], lim[1], reset_steps=True)
+                    lo, hi = self._snap_to_fixed_bounds(lim[0], lim[1])
+                    self._set_fixed_bounds(lo, hi, reset_steps=True)
             finally:
                 self._suppress_on_change = False
                 self._change_cb()

@@ -6,7 +6,11 @@ import math
 
 import pytest
 
-from tobes_ui.controls.axis_control import AxisControl, compute_axis_increment
+from tobes_ui.controls.axis_control import (
+    AxisControl,
+    compute_axis_increment,
+    round_bound_outward,
+)
 from tobes_ui.controls.common import ClampedSpinbox
 
 
@@ -195,3 +199,40 @@ def test_step_symlog():
     assert step_symlog(1e9, 1, max_val=1e9) == pytest.approx(1e9)
     zero_norm = step_symlog(-0.0, 0)
     assert zero_norm == 0.0 and math.copysign(1.0, zero_norm) > 0.0
+
+
+def test_round_bound_outward_preserves_containment_and_clean_digits():
+    # Dirty absorbance / irradiance / count bounds round outward to 4 sig figs
+    assert round_bound_outward(-0.18473928, up=False) == pytest.approx(-0.1848)
+    assert round_bound_outward(2.3418273, up=True) == pytest.approx(2.342)
+    assert round_bound_outward(0.0, up=False) == 0.0
+    assert round_bound_outward(0.007245123, up=True) == pytest.approx(0.007246)
+    assert round_bound_outward(65535.0, up=True) == pytest.approx(65540.0)
+    assert round_bound_outward(65535.0, up=False) == pytest.approx(65530.0)
+
+    # Exact clean values remain unchanged without binary-float drift
+    for exact in (-25.0, 100.0, 0.007245, 0.3):
+        assert round_bound_outward(exact, up=False) == exact
+        assert round_bound_outward(exact, up=True) == exact
+
+    # Carry across powers of 10
+    assert round_bound_outward(0.99999, up=True) == 1.0
+    assert round_bound_outward(-9.9999, up=False) == -10.0
+
+    # Scientific magnitudes
+    assert round_bound_outward(-1.23456e-7, up=False) == pytest.approx(-1.235e-7)
+
+    # Tight nonzero offset span stays strictly ordered and enclosing
+    lo, hi = 1.000001, 1.000002
+    lo_r = round_bound_outward(lo, up=False)
+    hi_r = round_bound_outward(hi, up=True)
+    assert lo_r <= lo < hi <= hi_r
+
+    # Zero / -0.0 normalize to +0.0; non-finite values pass through safely
+    for zval in (0.0, -0.0):
+        for up in (False, True):
+            zres = round_bound_outward(zval, up=up)
+            assert zres == 0.0 and math.copysign(1.0, zres) > 0.0
+    assert math.isnan(round_bound_outward(float('nan'), up=True))
+    assert round_bound_outward(float('inf'), up=True) == float('inf')
+    assert round_bound_outward(float('-inf'), up=False) == float('-inf')

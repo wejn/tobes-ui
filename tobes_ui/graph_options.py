@@ -79,7 +79,7 @@ def build_y_axis_option_spec(
     """Build a Y-Axis OptionSpec with optional log scale, +Ref toggle, and sharing."""
     kwargs: dict[str, object] = {
         'absolute_limits': (-1e6, 1e9),
-        'spinbox_width': 7,
+        'spinbox_width': 8,
     }
     managed = {'mode', 'min', 'max'}
     default: dict[str, object] = {

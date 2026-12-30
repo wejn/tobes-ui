@@ -1024,9 +1024,9 @@ def test_display_control_option_spec_and_shared_store():
     assert display_spec.default_data == {'raw_data': False, 'subtract_dark': True}
     assert dict(DisplayControl.DEFAULT_DATA) == {'raw_data': False, 'subtract_dark': True}
 
-    # Y-axis spec keeps spinbox width <= 7 and supports negative/large float bounds
+    # Y-axis spec keeps spinbox width <= 8 and supports negative/large float bounds
     y_spec = next(s for s in XYGraph.OPTION_PANELS if s.key == 'y_axis')
-    assert y_spec.kwargs['spinbox_width'] == 7
+    assert y_spec.kwargs['spinbox_width'] == 8
     assert y_spec.kwargs['absolute_limits'][0] < 0.0
     assert y_spec.kwargs['absolute_limits'][1] > 65535.0
 

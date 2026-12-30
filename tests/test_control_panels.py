@@ -43,7 +43,7 @@ def _tk_root_fixture():
 
 ALL_CONTROL_PANELS = [
     (AxisControl, {'show_vis': True, 'allow_float': False, 'absolute_limits': (0, 10000)}),
-    (AxisControl, {'show_log': True, 'absolute_limits': (-1e6, 1e9), 'spinbox_width': 7}),
+    (AxisControl, {'show_log': True, 'absolute_limits': (-1e6, 1e9), 'spinbox_width': 8}),
     (CaptureControl, {}),
     (CaptureControl, {'show_dark_corr': False, 'show_nl_corr': False, 'show_max_fps': True}),
     (CESControl, {}),
@@ -1077,6 +1077,38 @@ def test_axis_control_lim_fetcher_copies_negative_symlog_bounds(tk_root):
     ]
     assert labels == ['+Ref', '(→ Fixed)']
     ctrl_both.destroy()
+
+
+def test_axis_control_to_fixed_rounds_outward_to_compact_bounds(tk_root):
+    y_ctrl = AxisControl(
+        tk_root,
+        show_log=True,
+        absolute_limits=(-1e6, 1e9),
+        spinbox_width=8,
+        lim_fetcher=lambda: (-0.18473928, 2.3418273),
+    )
+    y_ctrl._on_to_fixed_click(None)
+    lo_val = y_ctrl._fixed_min_spinbox.get()
+    hi_val = y_ctrl._fixed_max_spinbox.get()
+    assert lo_val == pytest.approx(-0.1848)
+    assert hi_val == pytest.approx(2.342)
+    assert lo_val <= -0.18473928
+    assert hi_val >= 2.3418273
+    assert len(y_ctrl._fixed_min_spinbox._value_var.get()) <= 8
+    assert len(y_ctrl._fixed_max_spinbox._value_var.get()) <= 8
+    y_ctrl.destroy()
+
+    x_ctrl = AxisControl(
+        tk_root,
+        show_vis=True,
+        allow_float=False,
+        absolute_limits=(0, 10000),
+        lim_fetcher=lambda: (340.2, 1019.7),
+    )
+    x_ctrl._on_to_fixed_click(None)
+    assert x_ctrl._fixed_min_spinbox.get() == 340
+    assert x_ctrl._fixed_max_spinbox.get() == 1020
+    x_ctrl.destroy()
 
 
 def test_clamped_spinbox_strip_modifiers_ctrl_keys_and_log_mode(tk_root):
