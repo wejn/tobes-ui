@@ -159,11 +159,19 @@ def test_parse_args_supports_font_and_dpi_audit_flags() -> None:
 
 @pytest.mark.skipif(not os.environ.get('DISPLAY'), reason='Requires X11 DISPLAY (xvfb-run)')
 def test_xft_dpi_persists_while_grabber_open_and_fonts_pinned() -> None:
-    """Applying Xft.dpi while X11WindowGrabber holds a display persists in xrdb, and fonts pin."""
+    """Applying Xft resources while X11WindowGrabber holds a display persists in xrdb."""
     import subprocess  # pylint: disable=import-outside-toplevel
     import tkinter as tk  # pylint: disable=import-outside-toplevel
     from tkinter import font as tkfont  # pylint: disable=import-outside-toplevel
 
+    expected = {
+        'Xft.dpi': '120',
+        'Xft.antialias': '1',
+        'Xft.rgba': 'none',
+        'Xft.hinting': '1',
+        'Xft.hintstyle': 'hintslight',
+        'Xft.lcdfilter': 'lcdnone',
+    }
     with gen_screenshots.X11WindowGrabber():
         gen_screenshots._apply_xft_dpi(120)  # pylint: disable=protected-access
         queried = subprocess.run(
@@ -173,7 +181,8 @@ def test_xft_dpi_persists_while_grabber_open_and_fonts_pinned() -> None:
             check=False,
             timeout=2.0,
         ).stdout
-        assert 'Xft.dpi:\t120' in queried or 'Xft.dpi: 120' in queried
+        for key, value in expected.items():
+            assert f'{key}:\t{value}' in queried or f'{key}: {value}' in queried
 
         root = tk.Tk()
         try:
@@ -187,3 +196,56 @@ def test_xft_dpi_persists_while_grabber_open_and_fonts_pinned() -> None:
             assert heading_font.cget('weight') == 'bold'
         finally:
             root.destroy()
+
+
+def test_grayscale_fontconfig_restores_env_and_eliminates_subpixel_fringing() -> None:
+    """_grayscale_fontconfig writes grayscale XML, restores env, and removes RGB fringes."""
+    import subprocess  # pylint: disable=import-outside-toplevel
+    import xml.etree.ElementTree as ET  # pylint: disable=import-outside-toplevel
+
+    original = os.environ.get('FONTCONFIG_FILE')
+    with gen_screenshots._grayscale_fontconfig() as conf_path:  # pylint: disable=protected-access
+        assert os.environ.get('FONTCONFIG_FILE') == str(conf_path)
+        assert conf_path.is_file()
+        content = conf_path.read_text(encoding='utf-8')
+        ET.fromstring(content)
+        assert '<const>none</const>' in content
+        assert '<const>hintslight</const>' in content
+        assert '<const>lcdnone</const>' in content
+    assert os.environ.get('FONTCONFIG_FILE') == original
+    assert not conf_path.exists()
+
+    if not os.environ.get('DISPLAY'):
+        return
+
+    # Run in a fresh interpreter because libfontconfig caches config after first FcInit().
+    probe = (
+        'import numpy as np, tkinter as tk\n'
+        'from helpers import gen_screenshots as gs\n'
+        'with gs._grayscale_fontconfig(), gs.X11WindowGrabber() as grabber:\n'
+        '    gs._apply_xft_dpi(120)\n'
+        '    root = tk.Tk()\n'
+        '    try:\n'
+        '        gs.configure_screenshot_fonts(root, "DejaVu Sans", 10)\n'
+        '        root.overrideredirect(True)\n'
+        '        root.geometry("300x50+0+0")\n'
+        '        tk.Label(root, text="Capture stopped.").pack(anchor="w", padx=5, pady=5)\n'
+        '        root.update_idletasks()\n'
+        '        root.update()\n'
+        '        arr = np.asarray(grabber.grab(root, 300, 50), dtype=int)\n'
+        '        chroma = np.maximum(np.abs(arr[:, :, 0] - arr[:, :, 1]),\n'
+        '                            np.abs(arr[:, :, 1] - arr[:, :, 2]))\n'
+        '        assert int(chroma.max()) == 0, f"max chroma={chroma.max()}"\n'
+        '        assert float(arr.std()) > 0.0\n'
+        '    finally:\n'
+        '        root.destroy()\n'
+    )
+    result = subprocess.run(
+        [sys.executable, '-c', probe],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15.0,
+    )
+    assert result.returncode == 0, f"stdout={result.stdout}\nstderr={result.stderr}"

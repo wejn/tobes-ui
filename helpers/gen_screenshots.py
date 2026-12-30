@@ -4,7 +4,8 @@
 # pylint: disable=protected-access,too-many-lines
 
 import argparse
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+import contextlib
 import copy
 import ctypes
 from dataclasses import dataclass, replace
@@ -13,6 +14,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 import tkinter as tk
 from tkinter import font as tkfont
@@ -428,12 +430,35 @@ def _load_examples(examples_dir: Path = EXAMPLES_DIR) -> dict[str, Spectrum]:
     return loaded
 
 
+_FONTCONFIG_TEMPLATE = """<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+  <match target="font">
+    <edit name="antialias" mode="assign"><bool>true</bool></edit>
+    <edit name="rgba" mode="assign"><const>none</const></edit>
+    <edit name="hinting" mode="assign"><bool>true</bool></edit>
+    <edit name="hintstyle" mode="assign"><const>hintslight</const></edit>
+    <edit name="lcdfilter" mode="assign"><const>lcdnone</const></edit>
+  </match>
+</fontconfig>
+"""
+
+
 def _apply_xft_dpi(dpi: int) -> None:
-    """Seed Xft.dpi via xrdb so Tk HiDPI scaling matches the target desktop DPI."""
+    """Load deterministic DPI and grayscale Xft resources via xrdb."""
+    resources = (
+        f'Xft.dpi: {dpi}\n'
+        'Xft.antialias: 1\n'
+        'Xft.rgba: none\n'
+        'Xft.hinting: 1\n'
+        'Xft.hintstyle: hintslight\n'
+        'Xft.lcdfilter: lcdnone\n'
+    )
     try:
         subprocess.run(
-            ['xrdb', '-merge'],
-            input=f'Xft.dpi: {dpi}\n',
+            ['xrdb', '-nocpp', '-load'],
+            input=resources,
             text=True,
             check=False,
             capture_output=True,
@@ -441,6 +466,23 @@ def _apply_xft_dpi(dpi: int) -> None:
         )
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+@contextlib.contextmanager
+def _grayscale_fontconfig() -> Iterator[Path]:
+    """Temporarily point FONTCONFIG_FILE at a grayscale, slight-hinting config."""
+    prev = os.environ.get('FONTCONFIG_FILE')
+    with tempfile.TemporaryDirectory(prefix='tobes-fc-') as tmp_dir:
+        conf_path = Path(tmp_dir) / 'fonts.conf'
+        conf_path.write_text(_FONTCONFIG_TEMPLATE, encoding='utf-8')
+        os.environ['FONTCONFIG_FILE'] = str(conf_path)
+        try:
+            yield conf_path
+        finally:
+            if prev is None:
+                os.environ.pop('FONTCONFIG_FILE', None)
+            else:
+                os.environ['FONTCONFIG_FILE'] = prev
 
 
 def configure_screenshot_fonts(
@@ -1249,8 +1291,8 @@ def generate_shots(
         if cfg.strict_warnings:
             warnings.simplefilter('error', UserWarning)
             warnings.simplefilter('error', RuntimeWarning)
-        with X11WindowGrabber() as grabber:
-            # Apply Xft.dpi while an X11 client is connected so Xvfb does not reset it.
+        with _grayscale_fontconfig(), X11WindowGrabber() as grabber:
+            # Apply Xft resources while an X11 client is connected so Xvfb does not reset them.
             _apply_xft_dpi(cfg.dpi)
             ctx = ShotContext(
                 grabber=grabber,
