@@ -15,7 +15,7 @@ from tobes_ui.types import RefreshType
 from tests.gui_helpers import make_headless_plot_gui
 from tests.test_graph_options import make_spectrum
 
-# pylint: disable=missing-function-docstring,protected-access,too-many-locals
+# pylint: disable=missing-function-docstring,protected-access,too-many-locals,too-many-lines
 
 
 @pytest.fixture(name='tk_root')
@@ -847,3 +847,194 @@ def test_history_treeview_context_menu_dismisses_on_click_away(tk_root):
         assert not btn_clicks
     finally:
         win.destroy()
+
+
+def _assert_row_fully_visible(tv: HistoryTreeview, iid: str) -> tuple[int, int, int, int]:
+    box = tv.bbox(iid)
+    assert box, f'expected row {iid!r} to be visible inside viewport (yview={tv.yview()})'
+    assert box[1] >= 0
+    assert box[1] + box[3] <= tv.winfo_height(), (
+        f'row {iid!r} clipped at bottom: box={box}, height={tv.winfo_height()}, '
+        f'yview={tv.yview()}'
+    )
+    return box
+
+
+def _make_scroll_items(count: int) -> list[CapturedSpectrum]:
+    return [
+        CapturedSpectrum(spectrum=make_spectrum({400: 10.0, 550: 100.0}, name=f'Item {idx:02d}'))
+        for idx in range(count)
+    ]
+
+
+def _assert_step_through(win, tv: HistoryTreeview, items: list[CapturedSpectrum]) -> None:
+    for idx in (*range(13), *range(12, -1, -1)):
+        tv.select_item(items[idx])
+        win.update_idletasks()
+        _assert_row_fully_visible(tv, tv._uid_to_iid[items[idx].uid])
+
+
+def test_history_treeview_scrolls_current_item_into_view(tk_root):
+    win = tk.Toplevel(tk_root)
+    win.overrideredirect(True)
+    win.geometry('+40+40')
+    try:
+        tv = HistoryTreeview(win)
+        tv.pack(fill='both', expand=True)
+        items = _make_scroll_items(30)
+        for item in items:
+            tv.add_item(item, select=False)
+        win.update()
+
+        first_iid = tv._uid_to_iid[items[0].uid]
+        box0 = tv.bbox(first_iid)
+        assert box0
+        heading_y, row_h = box0[1], box0[3]
+        assert row_h > 0
+
+        # Non-integer row capacity (5 full rows + ~1/3 row) triggers bottom clipping on raw see()
+        partial_h = heading_y + 5 * row_h + max(2, row_h // 3)
+        win_w = max(220, tv.winfo_reqwidth())
+        win.geometry(f'{win_w}x{partial_h}+40+40')
+        win.update()
+
+        # Jump to last, back to first, then step down past the viewport and back up
+        for target in (items[-1], items[0]):
+            tv.select_item(target)
+            win.update_idletasks()
+            _assert_row_fully_visible(tv, tv._uid_to_iid[target.uid])
+        _assert_step_through(win, tv, items)
+
+        # Manual scroll preserved when select_item re-selects the already-current row
+        tv.yview_moveto(1.0)
+        win.update_idletasks()
+        scrolled_yview = tv.yview()
+        assert not tv.bbox(first_iid)
+        tv.select_item(items[0])
+        win.update_idletasks()
+        assert tv.yview() == scrolled_yview
+
+        # Explicit see_current() brings the already-current row back into view
+        tv.see_current()
+        win.update_idletasks()
+        _assert_row_fully_visible(tv, first_iid)
+
+        # Empty/None selection is a safe no-op
+        tv.select_item(None)
+        tv.see_current()
+        win.update_idletasks()
+        assert tv._current_iid is None
+
+        # Tiny viewport shorter than heading + 1 row keeps active row visible (bbox non-empty)
+        tiny_h = max(heading_y + 4, heading_y + max(1, row_h // 2))
+        win.geometry(f'{win_w}x{tiny_h}+40+40')
+        win.update()
+        tv.select_item(items[-1])
+        win.update_idletasks()
+        assert tv.bbox(tv._uid_to_iid[items[-1].uid])
+    finally:
+        win.destroy()
+
+
+def _make_live_scroll_gui(win, tmp_path):
+    from tobes_ui.app_settings import (  # pylint: disable=import-outside-toplevel
+        AppSettings,
+        AppSettingsStore,
+    )
+    from tobes_ui.graph_options import GraphOptionsStore  # pylint: disable=import-outside-toplevel
+    from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
+
+    store = AppSettingsStore(path=tmp_path / 'settings.json')
+    store.save(AppSettings(remember_ui_state=False, window_geometry_mode='off', auto_capture=False))
+    initial_data = {
+        f'spec_{idx:02d}': make_spectrum({400: 10.0 + idx, 550: 100.0}, name=f'Spec {idx:02d}')
+        for idx in range(28)
+    }
+    return PlotGUI(
+        win,
+        None,
+        initial_data=initial_data,
+        refresh_type=RefreshType.NONE,
+        settings_store=store,
+        graph_options_store=GraphOptionsStore(),
+    )
+
+
+def _assert_gui_current_visible(win, gui) -> None:
+    win.update_idletasks()
+    cur = gui._state.current
+    assert cur is not None
+    tv = gui._view.history.table
+    _assert_row_fully_visible(tv, tv._uid_to_iid[cur.uid])
+
+
+def _assert_repeat_start_reveals(win, gui, first_cur_iid: str, trigger) -> None:
+    tv = gui._view.history.table
+    tv.yview_moveto(1.0)
+    win.update_idletasks()
+    assert not tv.bbox(first_cur_iid)
+    trigger()
+    _assert_gui_current_visible(win, gui)
+
+
+def test_plot_gui_history_navigation_buttons_and_hotkeys_scroll_treeview(tk_root, tmp_path):
+    win = tk.Toplevel(tk_root)
+    win.overrideredirect(True)
+    gui = _make_live_scroll_gui(win, tmp_path)
+    try:
+        tv = gui._view.history.table
+        gui.action_show_history_panel(True)
+        gui._process_spectrum(make_spectrum({400: 5.0, 550: 90.0}, name='Live'), True)
+        win.update()
+
+        first_iid = tv.get_children()[0]
+        box0 = tv.bbox(first_iid)
+        assert box0
+        overhead_h = max(0, win.winfo_height() - tv.winfo_height())
+        target_h = overhead_h + box0[1] + 6 * box0[3] + max(2, box0[3] // 3)
+        win.geometry(f'{max(900, win.winfo_reqwidth())}x{target_h}+40+40')
+        win.update()
+
+        buttons = gui._view.history.buttons
+        for name in (
+            'history_start_button',
+            'history_forward_button',
+            'history_end_button',
+            'history_back_button',
+            'last_spectrum_button',
+        ):
+            buttons[name].trigger()
+            _assert_gui_current_visible(win, gui)
+
+        win.focus_force()
+        win.update()
+        for seq in ('<Alt-Home>', '<Alt-Right>', '<Alt-End>', '<Alt-Left>', '<Control-l>'):
+            win.event_generate(seq)
+            win.update()
+            _assert_gui_current_visible(win, gui)
+
+        # Already at first item + manually scrolled away: Start button/hotkey scrolls back
+        buttons['history_start_button'].trigger()
+        win.update_idletasks()
+        first_cur = gui._state.current
+        assert first_cur is not None
+        first_cur_iid = tv._uid_to_iid[first_cur.uid]
+        _assert_repeat_start_reveals(
+            win, gui, first_cur_iid, buttons['history_start_button'].trigger
+        )
+        _assert_repeat_start_reveals(
+            win, gui, first_cur_iid, lambda: (win.event_generate('<Alt-Home>'), win.update())
+        )
+
+        # Toggling visibility on a scrolled-to non-current item preserves manual scroll
+        tv.yview_moveto(1.0)
+        win.update_idletasks()
+        scrolled_yview = tv.yview()
+        gui.action_visibility_change([gui._state.history.entries()[-1].uid], mode='toggle')
+        win.update_idletasks()
+        assert tv.yview() == scrolled_yview
+        assert not tv.bbox(first_cur_iid)
+    finally:
+        gui.close()
+        if win.winfo_exists():
+            win.destroy()

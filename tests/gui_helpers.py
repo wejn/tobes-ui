@@ -320,6 +320,13 @@ class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-pub
         if self.history.table is not None:
             self.history.table.select_item(item)
 
+    def see_current_history_item(self) -> None:
+        """Forward current-row reveal to optional HistoryTreeview stub."""
+        table = self.history.table
+        see_current = getattr(table, 'see_current', None)
+        if callable(see_current):
+            see_current()
+
     def update_history_item(self, item) -> None:
         """Forward item update to optional HistoryTreeview stub."""
         if self.history.table is not None:
@@ -462,6 +469,7 @@ def attach_fake_view_widgets(view) -> None:
         delete_item=lambda *_a, **_kw: None,
         update_item=lambda *_a, **_kw: None,
         select_item=lambda *_a, **_kw: None,
+        see_current=lambda *_a, **_kw: None,
     )
     view.plot_area.plot_canvas = SimpleNamespace()
     view.plot_area.xaxis_zoom = SimpleNamespace(

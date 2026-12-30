@@ -711,6 +711,10 @@ class PlotView:  # pylint: disable=too-many-public-methods
         """Select ``item`` in HistoryTreeview."""
         self.history.table.select_item(item)
 
+    def see_current_history_item(self) -> None:
+        """Scroll HistoryTreeview so the currently active item is visible."""
+        self.history.table.see_current()
+
     def update_history_item(self, item) -> None:
         """Update ``item`` row in HistoryTreeview."""
         self.history.table.update_item(item)

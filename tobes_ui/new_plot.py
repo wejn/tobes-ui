@@ -865,6 +865,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             self._update_status('No live capture (yet)')
             return
         self._apply_state_change(delta, '-> live')
+        self._view.see_current_history_item()
 
     def action_history_move(self, relative=None, absolute=None):
         """Move in history by relative amount or to absolute idx."""
@@ -876,6 +877,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             LOGGER.debug('neither relative, nor absolute; nothing to do')
             return
         self._apply_state_change(delta, 'history move')
+        self._view.see_current_history_item()
 
     def action_snapshot_current_spectrum(self):
         """Snapshot current spectrum as an entry in history."""

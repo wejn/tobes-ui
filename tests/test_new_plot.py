@@ -171,6 +171,7 @@ class _HistoryTableStub:
         self.items = []
         self.selected = None
         self.select_calls = []
+        self.see_current_calls = 0
         self.updated = []
 
     def add_item(self, item, select=False, position='end'):
@@ -187,6 +188,9 @@ class _HistoryTableStub:
     def select_item(self, item):
         self.selected = item
         self.select_calls.append(item)
+
+    def see_current(self):
+        self.see_current_calls += 1
 
     def delete_item(self, item):
         if item in self.items:
@@ -1367,3 +1371,42 @@ def test_plot_gui_middle_drag_pan_suppresses_cursor_and_respects_zoomable():
     finally:
         gui._cancel_pending_motion()
         graph.destroy()
+
+
+def test_history_navigation_calls_see_current():
+    gui, _canvas, _graph, ht, _xaz = _make_history_gui(history_size=10)
+    try:
+        for idx in range(3):
+            spec = make_spectrum({400: 10.0 + idx, 550: 100.0}, name=f'S{idx}')
+            gui._apply_state_change(gui._state.add_loaded(None, spec, dirty=False), f'seed-{idx}')
+
+        assert ht.see_current_calls == 0
+
+        gui.action_history_move(absolute=0)
+        assert ht.see_current_calls == 1
+
+        # Already at start (boundary no-op) still reveals current row
+        gui.action_history_move(relative=-1)
+        assert ht.see_current_calls == 2
+        gui.action_history_move(absolute=0)
+        assert ht.see_current_calls == 3
+
+        gui.action_history_move(relative=1)
+        assert ht.see_current_calls == 4
+        gui.action_history_move(absolute=-1)
+        assert ht.see_current_calls == 5
+
+        # No live spectrum yet: action_show_live_capture does not call see_current
+        gui.action_show_live_capture()
+        assert ht.see_current_calls == 5
+
+        # With live spectrum: both first switch and repeat call see_current
+        live_spec = make_spectrum({400: 5.0, 550: 80.0}, name='Live')
+        gui._apply_state_change(gui._state.record_live(live_spec), 'live')
+        assert ht.see_current_calls == 5
+        gui.action_show_live_capture()
+        assert ht.see_current_calls == 6
+        gui.action_show_live_capture()
+        assert ht.see_current_calls == 7
+    finally:
+        gui._graph.destroy()

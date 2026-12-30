@@ -1,6 +1,6 @@
 """History panel (Treeview)."""
 
-# pylint: disable=too-many-ancestors
+# pylint: disable=too-many-ancestors,too-many-lines
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -256,6 +256,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         self._badge_metrics = compute_badge_metrics(1.0)
         self._badge_cache: BadgeImageCache | None = None
         self._context_menu: tk.Menu | None = None
+        self._see_after_id: str | None = None
 
         super().__init__(
             parent,
@@ -276,6 +277,12 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         self.bind('<Button-3>', self._on_click)
 
         self._tooltip = DynamicToolTip(self, self._tooltip_for_event)
+
+    def destroy(self) -> None:
+        """Cancel pending idle scroll callbacks before destroying the widget."""
+        self._cancel_pending_see()
+        self._destroy_context_menu()
+        super().destroy()
 
     @property
     def _metrics(self) -> BadgeStripMetrics:
@@ -940,9 +947,53 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         if selected_iids is not None:
             selected_iids.discard(iid)
         if self._current_iid == iid:
+            self._cancel_pending_see()
             self._current_iid = None
             return True
         return False
+
+    def _cancel_pending_see(self) -> None:
+        after_id = getattr(self, '_see_after_id', None)
+        if after_id is not None:
+            self._see_after_id = None
+            try:
+                self.after_cancel(after_id)
+            except tk.TclError:
+                pass
+
+    def _unclip_row(self, iid: str) -> None:
+        self._see_after_id = None
+        try:
+            if (
+                not self.winfo_exists()
+                or not self.winfo_ismapped()
+                or iid != self._current_iid
+                or not self.exists(iid)
+            ):
+                return
+            height = self.winfo_height()
+            if height <= 1:
+                return
+            box = self.bbox(iid)
+            if box and box[1] + box[3] > height:
+                prev_iid = self.prev(iid)
+                if prev_iid and self.bbox(prev_iid):
+                    self.yview_scroll(1, 'units')
+        except tk.TclError:
+            pass
+
+    def _ensure_iid_visible(self, iid: str) -> None:
+        self._cancel_pending_see()
+        self.see(iid)
+        try:
+            self._see_after_id = self.after_idle(self._unclip_row, iid)
+        except tk.TclError:
+            self._see_after_id = None
+
+    def see_current(self) -> None:
+        """Scroll the treeview so the currently active row is fully visible."""
+        if self._current_iid is not None and self.exists(self._current_iid):
+            self._ensure_iid_visible(self._current_iid)
 
     def update_item(self, item: CapturedSpectrum):
         """Update item in the treeview"""
@@ -966,6 +1017,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
 
     def select_item(self, item: CapturedSpectrum | None):
         """Select given item as current, or None"""
+        prev_iid = self._current_iid
         # First deselect
         if self._current_iid is not None:
             # First try targeted
@@ -983,6 +1035,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
                     if self.CURRENT_TAG in tags:
                         tags.remove(self.CURRENT_TAG)
                     self.item(child, tags=tags)
+                self._current_iid = None
         # Now select (if any)
         if item is not None:
             iid = self._uid_to_iid.get(item.uid, None)
@@ -992,3 +1045,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
                     tags.append(self.CURRENT_TAG)
                 self.item(iid, tags=tags)
                 self._current_iid = iid
+                if iid != prev_iid:
+                    self._ensure_iid_visible(iid)
+        if self._current_iid is None:
+            self._cancel_pending_see()
