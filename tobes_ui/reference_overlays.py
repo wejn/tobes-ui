@@ -161,6 +161,21 @@ def blackbody_normalized_at(
     return ratio if (math.isfinite(ratio) and ratio > 0.0) else None
 
 
+def blackbody_area_scale(temperature: float, x_min: float, x_max: float) -> float | None:
+    """Return scale factor so blackbody_curve(temperature, x_min, x_max) integrates to 1.0."""
+    wls, vals = blackbody_curve(temperature, x_min, x_max)
+    if wls.size < 2:
+        return None
+    if hasattr(np, 'trapezoid'):
+        area = float(np.trapezoid(vals, wls))
+    else:
+        area = float(np.trapz(vals, wls))  # type: ignore[attr-defined]  # pylint: disable=no-member
+    if not math.isfinite(area) or area <= 1e-300:
+        return None
+    scale = 1.0 / area
+    return scale if (math.isfinite(scale) and scale > 0.0) else None
+
+
 class ReferenceOverlayLayer:
     """Manages reusable blended-transform spectral and photosensitivity overlays."""
 

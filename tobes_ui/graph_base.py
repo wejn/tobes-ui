@@ -728,6 +728,11 @@ class XYGraph(Graph, ABC):
         hi = float(self._ylim[1])
         return hi * CURVE_TOP_FRAC if (math.isfinite(hi) and hi > 0.0) else 0.0
 
+    @property
+    def blackbody_available(self) -> bool:
+        """Whether the blackbody overlay is meaningful in the current graph/transform state."""
+        return True
+
     def _sync_reference_overlays(self) -> bool:
         """Synchronize artist-managed reference spectrum/photosensitivity overlays."""
         opts = self._options.get('overlays', {})
@@ -746,7 +751,7 @@ class XYGraph(Graph, ABC):
             photopic=bool(opts.get('photopic')),
             scotopic=bool(opts.get('scotopic')),
             melanopic=bool(opts.get('melanopic')),
-            blackbody=bool(opts.get('blackbody')),
+            blackbody=self.blackbody_available and bool(opts.get('blackbody')),
             blackbody_temp=blackbody_temp,
             blackbody_style=self._blackbody_style,
             xlim=self._xlim,

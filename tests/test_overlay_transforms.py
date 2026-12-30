@@ -401,6 +401,10 @@ def _verify_blackbody_xlim_sync(ovl, canvas):
         ovl.apply_options(
             'reference_scale', {'mode': 'ratio', 'wavelength': 550, 'delta': 0.0}
         )
+        assert ovl._overlay_layer.get(('curve', 'blackbody')) is None
+        ovl.apply_options(
+            'reference_scale', {'mode': 'match', 'wavelength': 550, 'delta': 0.0}
+        )
         ax_xlim = canvas.axis.get_xlim()
         assert ovl.xlim == pytest.approx(ax_xlim)
         bb_x = ovl._overlay_layer.get(('curve', 'blackbody')).artist.get_xdata()

@@ -496,15 +496,23 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
         if outcome is not None:
             self.apply_app_settings(outcome.settings, persist=outcome.persist)
 
+    def _sync_graph_options_availability(self) -> None:
+        if self._graph_options is None:
+            return
+        self._graph_options.set_dark_available(self._state.dark is not None)
+        self._graph_options.set_blackbody_available(
+            bool(getattr(self._graph, 'blackbody_available', True))
+        )
+
     def _apply_state_change(self, delta: StateChange, descriptor: str = 'state change'):
         """Apply a PlotState delta to HistoryTreeview, controls, labels, and graph."""
         self._view.sync_history_delta(delta, self._state.live_item, self._state.has_live)
-        if self._graph_options is not None:
-            self._graph_options.set_dark_available(self._state.dark is not None)
 
         if delta.redraw and self._graph is not None:
             self._redraw_graph(descriptor)
+            self._sync_graph_options_availability()
         else:
+            self._sync_graph_options_availability()
             if delta.current_changed:
                 self._view.select_history_item(self._state.current)
             if delta.live_added or delta.added or delta.removed or delta.current_changed:
@@ -784,6 +792,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             self._save_persisted_graph_options()
         LOGGER.debug("graph option %s -> %s", key, effective)
         result = self._graph.apply_options(key, effective)
+        self._sync_graph_options_availability()
         if result.xlim_changed and self._graph.zoomable:
             self._view.sync_zoom_limits(
                 self._graph.xlim,
@@ -1007,6 +1016,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             lim_fetchers=self._graph_lim_fetchers,
             replace=old_options,
             dark_available=dark is not None,
+            blackbody_available=bool(getattr(self._graph, 'blackbody_available', True)),
         )
         self._graph_type = value
         self._view.set_active_graph_type(value)

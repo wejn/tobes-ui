@@ -453,6 +453,7 @@ class GraphOptionsPanel:
         on_height_change: Callable[[int], None] | None = None,
         defer_mount: bool = False,
         dark_available: bool = False,
+        blackbody_available: bool = True,
     ) -> None:
         self._on_change = on_change
         self._controls: dict[str, Any] = {}
@@ -475,17 +476,15 @@ class GraphOptionsPanel:
                     ctrl_kwargs['lim_fetcher'] = fetchers[spec.lim_fetcher]
                 if spec.control_cls is DisplayControl:
                     ctrl_kwargs['dark_available'] = dark_available
-                data = copy.deepcopy(
-                    dict(initial_options.get(spec.key, spec.default_data))
-                )
-                control = spec.control_cls(
+                elif spec.control_cls is OverlaysControl:
+                    ctrl_kwargs['blackbody_available'] = blackbody_available
+                self._controls[spec.key] = spec.control_cls(
                     parent=self._frame,
                     text=spec.title,
-                    data=data,
+                    data=copy.deepcopy(dict(initial_options.get(spec.key, spec.default_data))),
                     on_change=self._make_handler(spec.key),
                     **ctrl_kwargs,
                 )
-                self._controls[spec.key] = control
             if getattr(self._frame, 'tk', None) is not None:
                 try:
                     self._frame.update_idletasks()
@@ -500,6 +499,12 @@ class GraphOptionsPanel:
         display_ctrl = self._controls.get('display')
         if display_ctrl is not None and hasattr(display_ctrl, 'set_dark_available'):
             display_ctrl.set_dark_available(available)
+
+    def set_blackbody_available(self, available: bool) -> None:
+        """Forward blackbody availability to the mounted OverlaysControl, if present."""
+        overlays_ctrl = self._controls.get('overlays')
+        if overlays_ctrl is not None and hasattr(overlays_ctrl, 'set_blackbody_available'):
+            overlays_ctrl.set_blackbody_available(available)
 
     def mount(self) -> None:
         """Grid the constructed options panel into its parent container."""

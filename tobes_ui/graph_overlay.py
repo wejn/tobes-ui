@@ -36,7 +36,7 @@ from .graph_options import (
     OptionSpec, build_display_option_spec, build_overlays_option_spec,
     build_x_axis_option_spec, build_y_axis_option_spec,
 )
-from .reference_overlays import blackbody_normalized_at
+from .reference_overlays import blackbody_area_scale, blackbody_normalized_at
 from .reference_scaling import (
     REFERENCE_FREE_MODES,
     VALID_REFERENCE_MODES,
@@ -67,6 +67,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     _AXES_MARGIN_EM = 6.5
     SUPPORTS_LOG_Y = True
     SUPPORTS_INCLUDE_REF = True
+    BLACKBODY_MODES: frozenset[str] = frozenset({'none', 'peak', 'area', 'match'})
     OPTION_PANELS = (
         build_x_axis_option_spec(show_include_ref=True),
         build_y_axis_option_spec(show_log=True, show_include_ref=True, shared=False),
@@ -610,8 +611,18 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             self._apply_y_limit()
         self._sync_legend()
 
+    @property
+    def blackbody_available(self) -> bool:
+        """Blackbody overlay is enabled only in intensity-domain transform modes."""
+        return self._effective_ref_mode in self.BLACKBODY_MODES
+
     def _overlay_blackbody_scale(self, blackbody_temp: float) -> float:
-        """Anchor blackbody to Match @ λ±Δλ when active, else post-scaled current peak."""
+        """Anchor blackbody to Match @ λ±Δλ, unit area in Area mode, or current peak."""
+        if not self.blackbody_available:
+            return 0.0
+        if self._effective_ref_mode == 'area':
+            scale = blackbody_area_scale(blackbody_temp, self._xlim[0], self._xlim[1])
+            return scale if (scale is not None and math.isfinite(scale) and scale > 0.0) else 0.0
         ref_series = getattr(self, '_scale_ref_series', None) or getattr(
             self, '_ref_series', None
         )

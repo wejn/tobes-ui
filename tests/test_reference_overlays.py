@@ -16,6 +16,7 @@ from tobes_ui.reference_overlays import (
     ReferenceOverlayLayer,
     SPECTRUM_COLOR_BANDS,
     SPECTRUM_NON_VISIBLE_BANDS,
+    blackbody_area_scale,
     blackbody_curve,
     blackbody_normalized_at,
     photosensitivity_curve,
@@ -630,3 +631,75 @@ def test_blackbody_style_live_update_reuses_artist():
     assert bb_artist.get_alpha() == pytest.approx(0.8)
     assert bb_artist.get_linewidth() == pytest.approx(2.25)
     graph.destroy()
+
+
+def test_blackbody_gated_in_non_intensity_modes_and_area_scaled():
+    import numpy as np  # pylint: disable=import-outside-toplevel
+
+    wls, vals = blackbody_curve(5500, 380.0, 780.0)
+    scale = blackbody_area_scale(5500, 380.0, 780.0)
+    assert scale is not None and scale > 0.0
+    assert float(np.trapezoid(vals * scale, wls)) == pytest.approx(1.0, rel=1e-9)
+    assert blackbody_area_scale(5500, 500.0, 500.0) is None
+
+    canvas = make_canvas()
+    dark = CapturedSpectrum(
+        spectrum=make_spectrum({380: 10.0, 550: 10.0, 780: 10.0}, name='dark'),
+        visible=False,
+    )
+    ref = CapturedSpectrum(
+        spectrum=make_spectrum({380: 110.0, 550: 210.0, 780: 160.0}, name='ref'),
+        visible=True,
+    )
+    sig = CapturedSpectrum(
+        spectrum=make_spectrum({380: 60.0, 550: 110.0, 780: 85.0}, name='sig'),
+        visible=True,
+    )
+    ovl = GraphOverlay(
+        canvas,
+        sig.spectrum,
+        [ref],
+        options={'overlays': {'blackbody': True, 'blackbody_temp': 5500}},
+        current_item=sig,
+        reference=ref,
+        dark=dark,
+    )
+    try:
+        # Active intensity modes show blackbody
+        for mode in ('none', 'peak', 'match'):
+            ovl.apply_options('reference_scale', {'mode': mode, 'wavelength': 550, 'delta': 0.0})
+            assert ovl.blackbody_available is True
+            assert ('curve', 'blackbody') in ovl._overlay_layer.keys()
+
+        # Area mode scales blackbody to unit integral over xlim
+        ovl.apply_options('reference_scale', {'mode': 'area', 'wavelength': 550, 'delta': 0.0})
+        assert ovl.blackbody_available is True
+        bb_artist = ovl._overlay_layer.get(('curve', 'blackbody')).artist
+        assert float(np.trapezoid(bb_artist.get_ydata(), bb_artist.get_xdata())) == (
+            pytest.approx(1.0, rel=1e-9)
+        )
+
+        # Active non-intensity modes hide blackbody
+        for mode in ('ratio', 'absorbance', 'difference'):
+            ovl.apply_options('reference_scale', {'mode': mode, 'wavelength': 550, 'delta': 0.0})
+            assert ovl.blackbody_available is False
+            assert ('curve', 'blackbody') not in ovl._overlay_layer.keys()
+
+        # Fallback (ref_eq_dark -> R - D == 0) restores blackbody since raw counts are shown
+        ref_eq_dark = CapturedSpectrum(
+            spectrum=make_spectrum({380: 10.0, 550: 10.0, 780: 10.0}, name='ref_eq_dark'),
+            visible=False,
+        )
+        ovl.apply_options(
+            'reference_scale', {'mode': 'absorbance', 'wavelength': 550, 'delta': 0.0}
+        )
+        ovl.update(sig.spectrum, [ref], current_item=sig, reference=ref_eq_dark, dark=dark)
+        assert ovl.blackbody_available is True
+        assert ('curve', 'blackbody') in ovl._overlay_layer.keys()
+
+        # Inspecting Dark also restores blackbody since transforms are suspended
+        ovl.update(dark.spectrum, [ref], current_item=dark, reference=ref, dark=dark)
+        assert ovl.blackbody_available is True
+        assert ('curve', 'blackbody') in ovl._overlay_layer.keys()
+    finally:
+        ovl.destroy()

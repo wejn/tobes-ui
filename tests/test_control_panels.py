@@ -783,12 +783,8 @@ def test_overlays_control_toggles_and_show_bands_flag(tk_root):
         tk_root,
         show_bands_toggle=False,
         data={
-            'spectrum_bands': True,
-            'photopic': True,
-            'scotopic': False,
-            'melanopic': False,
-            'blackbody': False,
-            'blackbody_temp': 'bad',
+            'spectrum_bands': True, 'photopic': True, 'scotopic': False,
+            'melanopic': False, 'blackbody': False, 'blackbody_temp': 'bad',
         },
         on_change=lambda data: no_bands_events.append(dict(data)),
     )
@@ -1366,3 +1362,70 @@ def test_transform_grouping_alignment_and_spinbox_label_omission(tk_root):
     finally:
         for w in (ref_ctrl, ov_ctrl, bare_sb, labeled_sb):
             w.destroy()
+
+
+def test_overlays_control_blackbody_availability_preserves_state(tk_root):
+    events = []
+    ov = OverlaysControl(
+        tk_root,
+        data={'blackbody': True, 'blackbody_temp': 5000},
+        on_change=events.append,
+        blackbody_available=False,
+    )
+    try:
+        assert str(ov._bb_cbox.cget('state')) == 'disabled'
+        assert str(ov._blackbody_temp_spinbox.spinbox().cget('state')) == 'disabled'
+        assert ov._vars['blackbody'].get() is True
+
+        ov.set_blackbody_available(True)
+        assert str(ov._bb_cbox.cget('state')) == 'normal'
+        assert str(ov._blackbody_temp_spinbox.spinbox().cget('state')) == 'normal'
+        assert not events
+
+        ov.set_blackbody_available(False)
+        assert str(ov._bb_cbox.cget('state')) == 'disabled'
+        assert str(ov._blackbody_temp_spinbox.spinbox().cget('state')) == 'disabled'
+        assert ov._vars['blackbody'].get() is True
+        assert not events
+    finally:
+        ov.destroy()
+
+
+def test_live_plot_gui_blackbody_checkbox_tracks_overlay_mode(tk_root):
+    from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import GraphType  # pylint: disable=import-outside-toplevel
+    from tests.test_graph_options import make_spectrum  # pylint: disable=import-outside-toplevel
+
+    top = tk.Toplevel(tk_root)
+    top.overrideredirect(True)
+    ref_spec = make_spectrum({wl: 200.0 for wl in range(380, 781, 20)}, name='Ref')
+    sig_spec = make_spectrum({wl: 100.0 for wl in range(380, 781, 20)}, name='Sig')
+    gui = PlotGUI(
+        top,
+        spectrometer=None,
+        initial_data={'ref.json': ref_spec, 'sig.json': sig_spec},
+        graph_type=GraphType.OVERLAY,
+        refresh_type=RefreshType.DISABLED,
+    )
+    try:
+        ref_ctrl = gui._graph_options._controls['reference_scale']
+        ov_ctrl = gui._graph_options._controls['overlays']
+        assert str(ov_ctrl._bb_cbox.cget('state')) == 'normal'
+
+        ref_ctrl._mode.set('absorbance')
+        top.update_idletasks()
+        assert str(ov_ctrl._bb_cbox.cget('state')) == 'disabled'
+
+        ref_ctrl._mode.set('match')
+        top.update_idletasks()
+        assert str(ov_ctrl._bb_cbox.cget('state')) == 'normal'
+
+        ref_ctrl._mode.set('ratio')
+        top.update_idletasks()
+        assert str(ov_ctrl._bb_cbox.cget('state')) == 'disabled'
+
+        gui.action_set_graph_type(GraphType.LINE)
+        line_ov = gui._graph_options._controls['overlays']
+        assert str(line_ov._bb_cbox.cget('state')) == 'normal'
+    finally:
+        gui.close()

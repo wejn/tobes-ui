@@ -37,7 +37,9 @@ class OverlaysControl(ControlPanel):  # pylint: disable=too-many-ancestors
     def __init__(self, parent, **kwargs):
         self._suppress_on_change = True
         self._show_bands = bool(kwargs.pop('show_bands_toggle', True))
+        self._blackbody_available = bool(kwargs.pop('blackbody_available', True))
         self._vars: dict[str, tk.BooleanVar] = {}
+        self._bb_cbox = None
         self._blackbody_temp_spinbox = None
         kwargs.setdefault('text', 'Overlays')
         super().__init__(parent, **kwargs)
@@ -75,11 +77,14 @@ class OverlaysControl(ControlPanel):  # pylint: disable=too-many-ancestors
 
         bb_var = tk.BooleanVar(value=bool(self._data.get('blackbody', False)))
         self._vars['blackbody'] = bb_var
-        bb_cbox = ttk.Checkbutton(
+        self._bb_cbox = ttk.Checkbutton(
             bb_frame, text='Blackbody at', variable=bb_var, command=self._on_mode_change
         )
-        bb_cbox.grid(row=0, column=0, sticky='sw', padx=(0, 3), pady=(0, 3))
-        ToolTip(bb_cbox, 'Overlay normalized Planckian blackbody radiator curve')
+        self._bb_cbox.grid(row=0, column=0, sticky='sw', padx=(0, 3), pady=(0, 3))
+        ToolTip(
+            self._bb_cbox,
+            'Overlay normalized Planckian blackbody radiator curve (intensity modes only)',
+        )
 
         initial_temp = self._parse_blackbody_temp(
             self._data.get('blackbody_temp', self.DEFAULT_BLACKBODY_TEMP)
@@ -102,9 +107,16 @@ class OverlaysControl(ControlPanel):  # pylint: disable=too-many-ancestors
         ttk.Label(bb_frame, text='K').grid(row=0, column=2, sticky='sw', padx=(2, 0), pady=(0, 3))
 
     def _update_enabled_state(self):
-        enabled = bool(self._vars['blackbody'].get())
+        if self._bb_cbox is not None:
+            self._bb_cbox.config(state=tk.NORMAL if self._blackbody_available else tk.DISABLED)
+        enabled = self._blackbody_available and bool(self._vars['blackbody'].get())
         self._blackbody_temp_spinbox.disabled = not enabled
         self._set_widgets_enabled((self._blackbody_temp_spinbox,), enabled)
+
+    def set_blackbody_available(self, available: bool) -> None:
+        """Enable or disable the Blackbody overlay controls without emitting on_change."""
+        self._blackbody_available = bool(available)
+        self._update_enabled_state()
 
     def _build_data(self):
         """Read current toggle values into a state dict."""

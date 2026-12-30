@@ -836,7 +836,7 @@ class PlotView:  # pylint: disable=too-many-public-methods
 
     def mount_graph_options(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self, specs, initial_options, on_change, lim_fetchers, *, replace=None,
-        dark_available: bool = False,
+        dark_available: bool = False, blackbody_available: bool = True,
     ) -> GraphOptionsPanel:
         """Mount a GraphOptionsPanel atomically, replacing ``replace`` without extra redraws."""
         with self._suppress_canvas_draw_idle():
@@ -849,6 +849,7 @@ class PlotView:  # pylint: disable=too-many-public-methods
                 on_height_change=self.update_graph_options_height,
                 defer_mount=True,
                 dark_available=dark_available,
+                blackbody_available=blackbody_available,
             )
             if replace is not None:
                 replace.destroy()
