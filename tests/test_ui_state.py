@@ -132,16 +132,23 @@ def test_plot_gui_remembers_open_panels_toggle_buttons_and_history_sash(tmp_path
         root1 = tk.Tk()
     except tk.TclError as exc:
         pytest.skip(f'Tk display unavailable: {exc}')
+    scale = _dpi_scale(root1)
+    wide_geo = f'{int(round(1200 * scale))}x{int(round(700 * scale))}+0+0'
     root1.overrideredirect(True)
-    root1.geometry('1200x700+0+0')
     gui1 = _make_live_gui(root1, s_store, UiStateStore(ui_path), initial_data=long_data)
     try:
+        # Apply after PlotGUI.__init__, which sets DEFAULT_GEOMETRY via configure_window.
+        root1.geometry(wide_geo)
         gui1.action_show_history_panel(True)
         gui1.action_show_graph_options_panel(True)
         _flush_tk(root1)
 
         nat_w = gui1._view.history_natural_width()
-        target_sash = min(max(330, gui1._view.history.frame.winfo_reqwidth() + 20), nat_w, 550)
+        target_sash = min(
+            max(int(round(330 * scale)), gui1._view.history.frame.winfo_reqwidth() + 20),
+            nat_w,
+            int(round(550 * scale)),
+        )
         gui1._view.plot_area.main_frame.sash_place(0, target_sash, 0)
         _flush_tk(root1)
         expected_sash = gui1._view.get_history_sash()
@@ -158,9 +165,9 @@ def test_plot_gui_remembers_open_panels_toggle_buttons_and_history_sash(tmp_path
     # Reopening restores open panels, pressed toggle buttons, and history sash
     root2 = tk.Tk()
     root2.overrideredirect(True)
-    root2.geometry('1200x700+0+0')
     gui2 = _make_live_gui(root2, s_store, UiStateStore(ui_path), initial_data=long_data)
     try:
+        root2.geometry(wide_geo)
         _flush_tk(root2)
         assert gui2._view.history_panel_visible() is True
         assert gui2._view.graph_options_panel_visible() is True
@@ -170,6 +177,7 @@ def test_plot_gui_remembers_open_panels_toggle_buttons_and_history_sash(tmp_path
         restored_sash = gui2._view.get_history_sash()
         assert restored_sash is not None
         assert abs(restored_sash - expected_sash) <= 4
+        assert abs(gui2._view.history.frame.winfo_width() - (expected_sash - 1)) <= 6
     finally:
         gui2.close()
 
@@ -205,9 +213,9 @@ def test_plot_gui_closed_history_sash_capture_preservation_and_disable_removal(t
     )
 
     root.overrideredirect(True)
-    root.geometry(wide_geo)
     gui = _make_live_gui(root, s_store, UiStateStore(ui_path), initial_data=long_data)
     try:
+        root.geometry(wide_geo)
         _flush_tk(root)
         # History starts closed; capture stays closed without spectrometer
         assert gui._view.history_panel_visible() is False
@@ -218,6 +226,7 @@ def test_plot_gui_closed_history_sash_capture_preservation_and_disable_removal(t
         gui.action_show_history_panel(True)
         _flush_tk(root)
         assert abs(gui._view.get_history_sash() - seeded_sash) <= 4
+        assert abs(gui._view.history.frame.winfo_width() - (seeded_sash - 1)) <= 6
 
         # Apply (persist=False) disabling remember_ui_state keeps ui_state.json intact
         gui.apply_app_settings(AppSettings(remember_ui_state=False), persist=False)
@@ -268,16 +277,16 @@ def test_plot_gui_restores_and_preserves_history_sash_when_empty(tmp_path):
     except tk.TclError as exc:
         pytest.skip(f'Tk display unavailable: {exc}')
     scale = _dpi_scale(root1)
-    saved_sash = int(round(400 * scale))
-    wide_geo = f'{int(round(1200 * scale))}x{int(round(700 * scale))}+0+0'
-    narrow_w = int(round((saved_sash - 60 * scale) * 2))
-    narrow_geo = f'{narrow_w}x{int(round(500 * scale))}+0+0'
+    saved_sash = int(round(500 * scale))
+    wide_geo = f'{int(round(1400 * scale))}x{int(round(700 * scale))}+0+0'
+    narrow_w = int(round(860 * scale))
+    narrow_geo = f'{narrow_w}x{int(round(560 * scale))}+0+0'
     UiStateStore(ui_path).save(UiState(history_open=True, history_sash=saved_sash))
 
     root1.overrideredirect(True)
-    root1.geometry(wide_geo)
     gui1 = _make_live_gui(root1, s_store, UiStateStore(ui_path), initial_data={})
     try:
+        root1.geometry(wide_geo)
         _flush_tk(root1)
         assert gui1._view.history_panel_visible() is True
         assert abs(gui1._view.get_history_sash() - saved_sash) <= 4
@@ -290,24 +299,28 @@ def test_plot_gui_restores_and_preserves_history_sash_when_empty(tmp_path):
     UiStateStore(ui_path).save(UiState(history_open=True, history_sash=saved_sash))
     root2 = tk.Tk()
     root2.overrideredirect(True)
-    root2.geometry(narrow_geo)
     gui2 = _make_live_gui(root2, s_store, UiStateStore(ui_path), initial_data={})
     try:
+        root2.geometry(narrow_geo)
         _flush_tk(root2)
         main_frame = gui2._view.plot_area.main_frame
+        assert main_frame.winfo_width() // 2 < saved_sash - 10
         assert gui2._view.history.frame.winfo_width() <= main_frame.winfo_width() // 2
+        assert gui2._view.history.frame.winfo_width() < saved_sash - 10
     finally:
         gui2.close()
     assert UiStateStore(ui_path).load().history_sash == saved_sash
 
     root3 = tk.Tk()
     root3.overrideredirect(True)
-    root3.geometry(narrow_geo)
     gui3 = _make_live_gui(root3, s_store, UiStateStore(ui_path), initial_data={})
     try:
+        root3.geometry(narrow_geo)
         _flush_tk(root3)
         main_frame = gui3._view.plot_area.main_frame
+        assert main_frame.winfo_width() // 2 < saved_sash - 10
         assert gui3._view.history.frame.winfo_width() <= main_frame.winfo_width() // 2
+        assert gui3._view.history.frame.winfo_width() < saved_sash - 10
 
         root3.geometry(wide_geo)
         _flush_tk(root3)
