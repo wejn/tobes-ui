@@ -141,8 +141,8 @@ def test_graph_ces_swatches_bars_switch_reuse_and_caching(monkeypatch):
     eval_calls = []
     orig_eval = evaluate_ces
 
-    def _spy_eval(spec):
-        res = orig_eval(spec)
+    def _spy_eval(spec, **kwargs):
+        res = orig_eval(spec, **kwargs)
         eval_calls.append(res)
         return res
 
@@ -221,7 +221,7 @@ def test_graph_ces_negative_rs_expands_bar_ylim_downward(monkeypatch):
     )
     monkeypatch.setattr(
         'tobes_ui.graph_ces.evaluate_ces',
-        lambda _spec: CESEval(metrics=synth_metrics),
+        lambda _spec, **_kw: CESEval(metrics=synth_metrics),
     )
 
     canvas = make_canvas()
@@ -742,7 +742,7 @@ def test_graph_ces_swatches_have_no_diagonal_hairline_seam(monkeypatch, dpi):
     metrics_box = [_make_synth_ces_metrics(same_color, same_color)]
     monkeypatch.setattr(
         'tobes_ui.graph_ces.evaluate_ces',
-        lambda _spec: CESEval(metrics=metrics_box[0]),
+        lambda _spec, **_kw: CESEval(metrics=metrics_box[0]),
     )
     canvas = make_canvas()
     fig, ax = canvas.figure, canvas.axis

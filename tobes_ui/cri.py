@@ -19,7 +19,7 @@ from colour.temperature import CCT_to_xy_CIE_D, uv_to_CCT_Robertson1968
 from colour.utilities import domain_range_scale
 import numpy as np
 
-from .common import safe_colour_eval, spectrum_to_sd_and_xyz
+from .common import safe_colour_eval, spectrum_to_sd_and_xyz, validate_colorimetry_series
 
 CRI_LABELS: tuple[str, ...] = tuple(f'R{i}' for i in range(1, 16))
 
@@ -190,29 +190,27 @@ def _compute_cri_r_values(spd: SpectralDistribution) -> tuple[float, tuple[float
         return float(spec.Q_a), (*r_1_to_14, r15)
 
 
-def _validate_cri_series(series) -> str | None:
-    if series.wavelengths.size < 2:
-        return 'CRI unavailable (need at least 2 wavelength samples)'
-    if not (np.all(np.isfinite(series.wavelengths)) and np.all(np.isfinite(series.values))):
-        return 'CRI unavailable (non-finite spectral values)'
-    if series.bounds.y_max <= 0.0:
-        return 'CRI unavailable (non-positive spectral values)'
-    if series.bounds.x_max <= 380.0 or series.bounds.x_min >= 780.0:
-        return 'CRI unavailable (spectrum outside 380-780 nm)'
-    return None
+def _validate_cri_series(series, *, dark_active: bool = False) -> str | None:
+    err = validate_colorimetry_series(series, vis_min=380.0, dark_active=dark_active)
+    return f'CRI unavailable\n({err})' if err is not None else None
 
 
-def _evaluate_cri_spd(spectrum) -> CRIMetrics | None:
+def _evaluate_cri_spd(spectrum, *, dark_active: bool = False) -> CRIEval:
     sd_xyz = spectrum_to_sd_and_xyz(spectrum)
     if sd_xyz is None:
-        return None
+        reason = (
+            'non-positive tristimulus XYZ — check dark'
+            if dark_active
+            else 'non-positive tristimulus XYZ'
+        )
+        return CRIEval(metrics=None, error=f'CRI unavailable\n({reason})')
     spd, xyz = sd_xyz
 
     cct_raw, duv_raw = uv_to_CCT_Robertson1968(UCS_to_uv(XYZ_to_UCS(xyz)))
     cct = float(cct_raw)
     duv = float(duv_raw)
     if not (math.isfinite(cct) and cct > 0.0 and math.isfinite(duv)):
-        return None
+        return CRIEval(metrics=None, error='CRI unavailable for this spectrum')
 
     ra, r_values = _compute_cri_r_values(spd)
     re = float(np.mean(r_values))
@@ -221,17 +219,17 @@ def _evaluate_cri_spd(spectrum) -> CRIMetrics | None:
         and math.isfinite(re)
         and all(math.isfinite(val) for val in r_values)
     ):
-        return None
-    return CRIMetrics(cct=cct, duv=duv, ra=ra, re=re, r_values=r_values)
+        return CRIEval(metrics=None, error='CRI unavailable for this spectrum')
+    return CRIEval(metrics=CRIMetrics(cct=cct, duv=duv, ra=ra, re=re, r_values=r_values))
 
 
-def evaluate_cri(spectrum) -> CRIEval:
+def evaluate_cri(spectrum, *, dark_active: bool = False) -> CRIEval:
     """Evaluate CCT, Duv, Ra, Re, and R1-R15 CRI values safely for ``spectrum``."""
-    series_err = _validate_cri_series(spectrum.series())
+    series_err = _validate_cri_series(spectrum.series(), dark_active=dark_active)
     if series_err is not None:
         return CRIEval(metrics=None, error=series_err)
 
-    metrics = safe_colour_eval(lambda: _evaluate_cri_spd(spectrum))
-    if metrics is None:
+    result = safe_colour_eval(lambda: _evaluate_cri_spd(spectrum, dark_active=dark_active))
+    if result is None:
         return CRIEval(metrics=None, error='CRI unavailable for this spectrum')
-    return CRIEval(metrics=metrics)
+    return result

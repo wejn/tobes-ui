@@ -34,7 +34,7 @@ from colour.temperature import uv_to_CCT
 from colour.utilities import domain_range_scale, tstack
 import numpy as np
 
-from .common import safe_colour_eval, spectrum_to_sd_and_xyz
+from .common import safe_colour_eval, spectrum_to_sd_and_xyz, validate_colorimetry_series
 from .illuminants import REFERENCE_ILLUMINANTS
 
 CES_COUNT = 99
@@ -136,20 +136,13 @@ def _xyz_to_clipped_srgb(xyz: np.ndarray, illuminant_xy: np.ndarray) -> np.ndarr
     return clipped
 
 
-def _validate_series(series, prefix: str) -> str | None:
-    if series.wavelengths.size < 2:
-        return f'{prefix} (need at least 2 wavelength samples)'
-    if not (np.all(np.isfinite(series.wavelengths)) and np.all(np.isfinite(series.values))):
-        return f'{prefix} (non-finite spectral values)'
-    if series.bounds.y_max <= 0.0:
-        return f'{prefix} (non-positive spectral values)'
-    if series.bounds.x_max <= 380.0 or series.bounds.x_min >= 780.0:
-        return f'{prefix} (spectrum outside 380-780 nm)'
-    return None
+def _validate_series(series, prefix: str, *, dark_active: bool = False) -> str | None:
+    err = validate_colorimetry_series(series, vis_min=380.0, dark_active=dark_active)
+    return f'{prefix}\n({err})' if err is not None else None
 
 
-def _validate_ces_series(series) -> str | None:
-    return _validate_series(series, 'CES unavailable')
+def _validate_ces_series(series, *, dark_active: bool = False) -> str | None:
+    return _validate_series(series, 'CES unavailable', dark_active=dark_active)
 
 
 def _validate_ref_series(series) -> str | None:
@@ -361,10 +354,23 @@ def _build_custom_metrics(  # pylint: disable=too-many-locals
     )
 
 
-def _evaluate_ces_custom_spd(spectrum, sd_ref_raw, *, adapt: bool) -> CESEval:
+def _xyz_error_msg(prefix: str, *, dark_active: bool) -> str:
+    reason = (
+        'non-positive tristimulus XYZ — check dark'
+        if dark_active
+        else 'non-positive tristimulus XYZ'
+    )
+    return f'{prefix}\n({reason})'
+
+
+def _evaluate_ces_custom_spd(
+    spectrum, sd_ref_raw, *, adapt: bool, dark_active: bool = False
+) -> CESEval:
     sd_xyz = spectrum_to_sd_and_xyz(spectrum, strictly_positive=False)
     if sd_xyz is None:
-        return CESEval(metrics=None, error='CES unavailable for this spectrum')
+        return CESEval(
+            metrics=None, error=_xyz_error_msg('CES unavailable', dark_active=dark_active)
+        )
     spd, xyz = sd_xyz
 
     shape = _select_common_shape(spd, sd_ref_raw)
@@ -392,10 +398,12 @@ def _evaluate_ces_custom_spd(spectrum, sd_ref_raw, *, adapt: bool) -> CESEval:
     return CESEval(metrics=metrics)
 
 
-def _evaluate_ces_spd(spectrum) -> CESEval:
+def _evaluate_ces_spd(spectrum, *, dark_active: bool = False) -> CESEval:
     sd_xyz = spectrum_to_sd_and_xyz(spectrum, strictly_positive=True)
     if sd_xyz is None:
-        return CESEval(metrics=None, error='CES unavailable for this spectrum')
+        return CESEval(
+            metrics=None, error=_xyz_error_msg('CES unavailable', dark_active=dark_active)
+        )
     spd, xyz = sd_xyz
 
     uv = UCS_to_uv(XYZ_to_UCS(xyz))
@@ -571,21 +579,15 @@ def _build_tm30_custom_spec(  # pylint: disable=too-many-locals
     )
 
 
-def _evaluate_tm30_custom_inner(spectrum, sd_ref_raw):
+def _evaluate_tm30_custom_inner(spectrum, sd_ref_raw, *, dark_active: bool = False):
     sd_xyz = spectrum_to_sd_and_xyz(spectrum, strictly_positive=False)
     if sd_xyz is None:
-        return None
+        return None, _xyz_error_msg('TM-30 unavailable', dark_active=dark_active)
     spd, xyz = sd_xyz
 
-    try:
-        cct_val, duv_val = uv_to_CCT(
-            UCS_to_uv(XYZ_to_UCS(xyz)), method='Ohno 2013', start=1000, end=25000
-        )
-        cct, duv = float(cct_val), float(duv_val)
-    except (TypeError, ValueError, ZeroDivisionError, FloatingPointError):
-        return None
-    if not (math.isfinite(cct) and cct > 0.0 and math.isfinite(duv)):
-        return None
+    cct_duv = _optional_cct_duv(xyz)
+    if not (math.isfinite(cct_duv[0]) and cct_duv[0] > 0.0 and math.isfinite(cct_duv[1])):
+        return None, None
 
     shape = _select_common_shape(spd, sd_ref_raw)
     sd_test_aligned = _align_sd_zero_padded(spd, shape)
@@ -594,26 +596,30 @@ def _evaluate_tm30_custom_inner(spectrum, sd_ref_raw):
         MSDS_CMFS['CIE 1964 10 Degree Standard Observer'], shape, copy=False
     )
     if _compute_whitepoints_10deg(sd_test_aligned, sd_ref_aligned, shape, cmfs_10) is None:
-        return None
+        return None, None
 
     data_test, data_ref = tcs_colorimetry_data(
         [sd_test_aligned, sd_ref_aligned], load_TCS_CIE2017(shape), cmfs_10
     )
-    return _build_tm30_custom_spec(
-        sd_test_aligned, sd_ref_aligned, data_test, data_ref, (cct, duv)
+    return (
+        _build_tm30_custom_spec(
+            sd_test_aligned, sd_ref_aligned, data_test, data_ref, cct_duv
+        ),
+        None,
     )
 
 
-def evaluate_tm30_custom(
+def evaluate_tm30_custom(  # pylint: disable=too-many-arguments
     spectrum,
     *,
     ref_mode: str,
     ref_illuminant: str = CES_DEFAULT_ILLUMINANT,
     ref_blackbody_temp: int = CES_DEFAULT_BLACKBODY_TEMP,
     ref_spectrum=None,
+    dark_active: bool = False,
 ) -> tuple[ColourQuality_Specification_ANSIIESTM3018 | None, str | None]:
     """Evaluate a chromatically adapted TM-30-18 spec against a custom reference."""
-    series_err = _validate_ces_series(spectrum.series())
+    series_err = _validate_ces_series(spectrum.series(), dark_active=dark_active)
     if series_err is not None:
         return None, series_err.replace('CES unavailable', 'TM-30 unavailable', 1)
 
@@ -627,9 +633,14 @@ def evaluate_tm30_custom(
     if ref_err is not None or sd_ref is None:
         return None, ref_err or 'TM-30 reference unavailable'
 
-    spec_full = safe_colour_eval(lambda: _evaluate_tm30_custom_inner(spectrum, sd_ref))
-    if spec_full is None:
+    res = safe_colour_eval(
+        lambda: _evaluate_tm30_custom_inner(spectrum, sd_ref, dark_active=dark_active)
+    )
+    if res is None:
         return None, 'TM-30 unavailable for this spectrum'
+    spec_full, err = res
+    if spec_full is None:
+        return None, err or 'TM-30 unavailable for this spectrum'
     return spec_full, None
 
 
@@ -641,14 +652,17 @@ def evaluate_ces(  # pylint: disable=too-many-arguments
     ref_blackbody_temp: int = CES_DEFAULT_BLACKBODY_TEMP,
     ref_spectrum=None,
     adapt: bool = True,
+    dark_active: bool = False,
 ) -> CESEval:
     """Evaluate TM-30-18 CES01-CES99 metrics and rendered sRGB pairs safely."""
-    series_err = _validate_ces_series(spectrum.series())
+    series_err = _validate_ces_series(spectrum.series(), dark_active=dark_active)
     if series_err is not None:
         return CESEval(metrics=None, error=series_err)
 
     if ref_mode == 'auto':
-        result = safe_colour_eval(lambda: _evaluate_ces_spd(spectrum))
+        result = safe_colour_eval(
+            lambda: _evaluate_ces_spd(spectrum, dark_active=dark_active)
+        )
     else:
         sd_ref, ref_err = _resolve_reference_sd(
             ref_mode,
@@ -660,7 +674,9 @@ def evaluate_ces(  # pylint: disable=too-many-arguments
         if ref_err is not None or sd_ref is None:
             return CESEval(metrics=None, error=ref_err or 'CES reference unavailable')
         result = safe_colour_eval(
-            lambda: _evaluate_ces_custom_spd(spectrum, sd_ref, adapt=adapt)
+            lambda: _evaluate_ces_custom_spd(
+                spectrum, sd_ref, adapt=adapt, dark_active=dark_active
+            )
         )
 
     if result is None:

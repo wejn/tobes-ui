@@ -167,10 +167,11 @@ class GraphCRI(Graph):
 
     def _compute_cri(self, spectrum) -> CRIEval:
         series = spectrum.series()
-        sig = (series.wavelengths.tobytes(), series.values.tobytes())
+        dark_active = self._dark_active
+        sig = (series.wavelengths.tobytes(), series.values.tobytes(), dark_active)
         if self._cri_cache is not None and self._cri_cache[0] == sig:
             return self._cri_cache[1]
-        result = evaluate_cri(spectrum)
+        result = evaluate_cri(spectrum, dark_active=dark_active)
         self._cri_cache = (sig, result)
         return result
 
@@ -214,6 +215,14 @@ class GraphCRI(Graph):
         """Update CRI bar heights, labels, Y-axis bounds, and summary header."""
         del additional_items
         if spectrum.series().empty:
+            raw_spec = self._raw_last_data[0]
+            if self._dark_active and raw_spec is not None and not raw_spec.series().empty:
+                self._show_placeholder(
+                    'CRI unavailable\n(no wavelength overlap with dark)',
+                    color='red',
+                    title=self._spectrum_title_candidates(raw_spec, dark_active=True),
+                )
+                return
             self._clear()
             return
 

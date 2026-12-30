@@ -1468,7 +1468,9 @@ def test_locus_graph_handles_adversarial_spectra_and_mixed_shadows(locus_cls):
             graph.update(spec, [])
             assert graph._compute_locus_point(spec) is None
             assert graph._current_point is None
-            assert canvas.axis.get_title() == locus_cls.DEFAULT_TITLE
+            assert graph._notice_text is not None and graph._notice_text.get_visible() is True
+            assert 'Chromaticity unavailable' in graph._notice_text.get_text()
+            assert spec.graph_title() in canvas.axis.get_title()
 
         # Valid visible spectrum alongside UV-only and all-negative shadows + UV-only reference
         valid = make_spectrum({wl: 1.0 for wl in range(380, 781, 10)}, name='valid')
@@ -1477,6 +1479,7 @@ def test_locus_graph_handles_adversarial_spectra_and_mixed_shadows(locus_cls):
         graph.update(valid, [uv_ref, neg_item], reference=uv_ref)
         assert graph._current_point is not None
         assert all(math.isfinite(coord) for coord in graph._current_point)
+        assert graph._notice_text.get_visible() is False
     finally:
         graph.destroy()
 
@@ -2306,4 +2309,155 @@ def test_tm30_incremental_update_preserves_dark_cue_and_resize_fit():
         assert '(−dark)' in canvas.axis.get_title()
     finally:
         graph.destroy()
+
+
+def _load_example_item(path: str) -> CapturedSpectrum:
+    from tobes_ui.loader import Loader  # pylint: disable=import-outside-toplevel
+
+    spec, _meta = Loader.load(path)
+    return CapturedSpectrum(spectrum=spec, visible=True)
+
+
+@pytest.mark.parametrize('graph_type', [GraphType.CIE1931, GraphType.CIE1960UCS, GraphType.CIE1976UCS])
+def test_locus_graph_diagnoses_relco_dark_clipping_and_keeps_valid_shadows(graph_type):
+    dark_item = _load_example_item('examples/cali-sample.json')
+    candle = _load_example_item('examples/candle-330p.ohs')
+    sun = _load_example_item('examples/sun-spectra-320.ohs')
+    overcast = _load_example_item('examples/overcast-flame-s.json')
+    extras = [candle, sun, overcast, dark_item]
+
+    graph_cls = graph_class_for_type(graph_type)
+    canvas = _make_real_agg_canvas(figsize=(3.2, 2.5), dpi=100.0)
+    graph = graph_cls(
+        canvas,
+        candle.spectrum,
+        additional_items=extras,
+        current_item=candle,
+        dark=dark_item,
+        options={
+            'display': {'show_shadows': True},
+            'gamut': {'show_hull': True},
+        },
+    )
+    try:
+        # All-negative spectrum shows explicit notice, keeps title + (−dark), keeps valid shadow
+        assert graph._current_point is None
+        assert graph._notice_text is not None and graph._notice_text.get_visible() is True
+        notice = graph._notice_text.get_text()
+        assert 'non-positive spectral values' in notice and 'check dark' in notice
+        assert '(−dark)' in canvas.axis.get_title()
+        assert overcast.uid in graph._shadow_pool
+        assert graph._shadow_pool.get(overcast.uid).meta['point'] is not None
+        assert graph._gamut_overlay._info_text is not None
+        hull_note = graph._gamut_overlay._info_text.get_text()
+        assert 'Gamut hull: need 3+ valid spectra (' in hull_note and 'invalid)' in hull_note
+
+        # Narrow-figure notice stays within figure width
+        canvas.draw()
+        renderer = canvas.get_renderer()
+        notice_bb = graph._notice_text.get_window_extent(renderer)
+        fig_bb = canvas.figure.bbox
+        assert notice_bb.x0 >= fig_bb.x0 - 1.0, (graph_type, notice_bb, fig_bb)
+        assert notice_bb.x1 <= fig_bb.x1 + 1.0, (graph_type, notice_bb, fig_bb)
+
+        # Mixed-sign spectrum whose XYZ goes negative reports non-positive tristimulus XYZ
+        graph.update(sun.spectrum, extras, current_item=sun, dark=dark_item)
+        assert graph._notice_text.get_visible() is True
+        sun_notice = graph._notice_text.get_text()
+        assert 'non-positive tristimulus XYZ' in sun_notice and 'check dark' in sun_notice
+
+        # Disabling subtract_dark recovers valid chromaticity and hides notice
+        graph.apply_options('display', {**graph._options.get('display', {}), 'subtract_dark': False})
+        assert graph._current_point is not None
+        assert graph._notice_text.get_visible() is False
+
+        # Re-enabling dark, then selecting positive spectrum hides notice
+        graph.apply_options('display', {**graph._options.get('display', {}), 'subtract_dark': True})
+        assert graph._notice_text.get_visible() is True
+        graph.update(overcast.spectrum, extras, current_item=overcast, dark=dark_item)
+        assert graph._current_point is not None
+        assert graph._notice_text.get_visible() is False
+
+        # Clearing with None hides notice and restores default title
+        graph.update(sun.spectrum, extras, current_item=sun, dark=dark_item)
+        assert graph._notice_text.get_visible() is True
+        graph.update(None, [])
+        assert graph._notice_text.get_visible() is False
+        assert canvas.axis.get_title() == graph_cls.DEFAULT_TITLE
+    finally:
+        graph.destroy()
+
+
+@pytest.mark.parametrize(
+    'graph_type', [GraphType.TM30, GraphType.CES, GraphType.CRI]
+)
+def test_colorimetry_graphs_report_precise_relco_dark_errors(graph_type):
+    dark_item = _load_example_item('examples/cali-sample.json')
+    candle = _load_example_item('examples/candle-330p.ohs')
+    sun = _load_example_item('examples/sun-spectra-320.ohs')
+
+    graph_cls = graph_class_for_type(graph_type)
+    canvas = _make_real_agg_canvas(figsize=(5.5, 4.0), dpi=100.0)
+    graph = graph_cls(
+        canvas, candle.spectrum, additional_items=[candle, sun, dark_item],
+        current_item=candle, dark=dark_item,
+    )
+    try:
+        candle_txt = [t.get_text() for t in canvas.axis.texts if t.get_visible() and t.get_text()]
+        assert len(candle_txt) == 1
+        assert 'non-positive spectral values' in candle_txt[0]
+        assert 'check dark' in candle_txt[0]
+        assert 'need 1-10K' not in candle_txt[0]
+
+        graph.update(
+            sun.spectrum, [candle, sun, dark_item], current_item=sun, dark=dark_item
+        )
+        sun_txt = [t.get_text() for t in canvas.axis.texts if t.get_visible() and t.get_text()]
+        assert len(sun_txt) == 1
+        assert 'non-positive tristimulus XYZ' in sun_txt[0]
+        assert 'check dark' in sun_txt[0]
+        assert 'need 1-10K' not in sun_txt[0]
+
+        # Disabling dark subtraction clears the dark-induced failure (cache key honors _dark_active)
+        graph.apply_options('display', {**graph._options.get('display', {}), 'subtract_dark': False})
+        vis_after = [t.get_text() for t in canvas.axis.texts if t.get_visible()]
+        assert all('check dark' not in txt for txt in vis_after)
+    finally:
+        graph.destroy()
+
+
+@pytest.mark.parametrize(
+    'graph_type',
+    [
+        GraphType.CIE1931,
+        GraphType.CIE1960UCS,
+        GraphType.CIE1976UCS,
+        GraphType.TM30,
+        GraphType.CES,
+        GraphType.CRI,
+    ],
+)
+def test_colorimetry_graphs_report_disjoint_dark_overlap(graph_type):
+    sample = CapturedSpectrum(
+        spectrum=make_spectrum({wl: 100.0 for wl in range(400, 601, 5)}, name='vis-sample'),
+        visible=True,
+    )
+    dark = CapturedSpectrum(
+        spectrum=make_spectrum({wl: 10.0 for wl in range(700, 901, 5)}, name='nir-dark'),
+        visible=True,
+    )
+    graph_cls = graph_class_for_type(graph_type)
+    canvas = _make_real_agg_canvas(figsize=(5.5, 4.0), dpi=100.0)
+    graph = graph_cls(
+        canvas, sample.spectrum, [sample, dark], current_item=sample, dark=dark
+    )
+    try:
+        vis_texts = [t.get_text() for t in canvas.axis.texts if t.get_visible()]
+        assert any('no wavelength overlap with dark' in txt for txt in vis_texts), (
+            graph_type, vis_texts
+        )
+        assert '(−dark)' in canvas.axis.get_title()
+    finally:
+        graph.destroy()
+
 

@@ -44,7 +44,13 @@ from .ces import (
     evaluate_tm30_custom,
     format_tm30_reference_label,
 )
-from .common import ColourBug1426Workaround, safe_colour_eval, spectrum_to_sd_and_xyz
+from .common import (
+    ColourBug1426Workaround,
+    diagnose_colorimetry_failure,
+    safe_colour_eval,
+    spectrum_to_sd_and_xyz,
+    validate_colorimetry_series,
+)
 from .gamut import D65_XY, DEFAULT_GAMUT_OPTIONS, LocusGamutOverlay
 from .graph_base import (
     CursorReadout,
@@ -468,6 +474,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._sync_planckian_visibility()
 
         self._point = None  # no point (yet)
+        self._notice_text = None
         self._current_point: tuple[float, float] | None = None
         self._current_label: str | None = None
         self._legend = None
@@ -608,11 +615,11 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
 
     def _sync_shadows(self, spectrum, additional_items):
         """Synchronize optional solid shadow outlines for additional_items."""
-        if not self._show_shadows or spectrum is None or spectrum.series().empty:
+        if not self._show_shadows or (spectrum is None and not additional_items):
             self._shadow_pool.clear()
             return
 
-        primary_key = self._primary_key(spectrum)
+        primary_key = self._primary_key(spectrum) if spectrum is not None else None
         ref_key = item_key(self._reference) if self._reference is not None else None
 
         shadow_entries = []
@@ -661,16 +668,21 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         ref_key, target_white = self._resolve_target_white()
         hull_samples = []
         mix_samples = []
+        invalid_count = 0
         seen: set[object] = set()
         items = ([] if spectrum is None else [(self._primary_key(spectrum), spectrum)]) + [
             (item_key(it), extract_spectrum(it)) for it in additional_items
         ]
         for key, spec in items:
-            if key in seen or spec is None or spec.series().empty:
+            if key in seen or spec is None:
                 continue
             seen.add(key)
+            if spec.series().empty:
+                invalid_count += 1
+                continue
             evaluated = self._compute_locus_xyz_and_point(spec)
             if evaluated is None:
+                invalid_count += 1
                 continue
             sample = (spec.name or 'spectrum', evaluated[0], evaluated[1])
             hull_samples.append(sample)
@@ -678,7 +690,11 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
                 mix_samples.append(sample)
 
         self._gamut_overlay.sync(
-            opts, hull_samples, mix_samples=mix_samples, target_white=target_white
+            opts,
+            hull_samples,
+            mix_samples=mix_samples,
+            target_white=target_white,
+            invalid_count=invalid_count,
         )
 
     def _remove_legend(self):
@@ -768,10 +784,38 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
             labels.append(f'(+{len(hits) - self.HOVER_MAX_ITEMS} more)')
         return labels
 
+    def _show_notice(self, message: str) -> None:
+        if self._notice_text is not None and self._notice_text.axes is self._axis:
+            self._notice_text.set_text(message)
+            self._notice_text.set_visible(True)
+            return
+        self._notice_text = self._axis.text(
+            0.5,
+            0.5,
+            message,
+            transform=self._axis.transAxes,
+            ha='center',
+            va='center',
+            fontsize=9.5,
+            color='#b00020',
+            zorder=20,
+            bbox={
+                'facecolor': 'white',
+                'edgecolor': '#cc3333',
+                'alpha': 0.92,
+                'pad': 7,
+            },
+        )
+
+    def _hide_notice(self) -> None:
+        if self._notice_text is not None:
+            self._notice_text.set_visible(False)
+
     def _clear(self):
         """Hide plotted chromaticity point, clear shadows, sync overlays, and restore title."""
         self._current_point = None
         self._current_label = None
+        self._hide_notice()
         if self._point is not None:
             self._point.set_data([], [])
             self._point.set_visible(False)
@@ -818,15 +862,41 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._shadow_pool.clear()
         self._gamut_overlay.destroy()
         self._illuminants_overlay.destroy()
+        self._notice_text = None
         super().destroy()
 
     def _update(self, spectrum, additional_items):
         """Update the graph, but do not redraw."""
         point = self._compute_locus_point(spectrum)
         if point is None:
-            self._clear()
+            self._current_point = None
+            self._current_label = None
+            if self._point is not None:
+                self._point.set_data([], [])
+                self._point.set_visible(False)
+            raw_spec = self._raw_last_data[0]
+            raw_non_empty = raw_spec is not None and not raw_spec.series().empty
+            reason = diagnose_colorimetry_failure(
+                spectrum,
+                vis_min=380.0,
+                strictly_positive=False,
+                dark_active=self._dark_active,
+                raw_non_empty=raw_non_empty,
+            )
+            self._show_notice(f'Chromaticity unavailable\n({reason})')
+            self._sync_shadows(spectrum, additional_items)
+            self._sync_gamut_overlay(spectrum, additional_items)
+            self._sync_illuminants_overlay()
+            self._sync_legend()
+            title_spec = (
+                raw_spec if (spectrum.series().empty and raw_spec is not None) else spectrum
+            )
+            self._set_title_candidates(self._spectrum_title_candidates(title_spec))
+            self._xlim = self._axis.get_xlim()
+            self._ylim = self._axis.get_ylim()
             return
 
+        self._hide_notice()
         self._current_point = (float(point[0]), float(point[1]))
         base_name = spectrum.name or 'Current'
         is_ref = (
@@ -1031,10 +1101,10 @@ class GraphTM3018(Graph):
             text,
             ha='center',
             va='center',
-            fontsize=16,
+            fontsize=13,
             color=color,
             transform=self._axis.transAxes,
-            bbox={'facecolor': 'white', 'alpha': 0.9, 'pad': 20},
+            bbox={'facecolor': 'white', 'alpha': 0.9, 'pad': 14},
             zorder=100,
         )
 
@@ -1072,19 +1142,9 @@ class GraphTM3018(Graph):
         return f'$R_f$={rf_str} (need $\\geq 50$), CCT={cct_str} (need 1-10K)'
 
     @classmethod
-    def _validate_tm30_series(cls, series) -> str | None:
-        if series.wavelengths.size < 2:
-            return 'TM-30 unavailable (need at least 2 wavelength samples)'
-        if not (
-            np.all(np.isfinite(series.wavelengths))
-            and np.all(np.isfinite(series.values))
-        ):
-            return 'TM-30 unavailable (non-finite spectral values)'
-        if series.bounds.y_max <= 0.0:
-            return cls._format_tm30_threshold_error(None, None)
-        if series.bounds.x_max <= 360.0 or series.bounds.x_min >= 780.0:
-            return 'TM-30 unavailable (spectrum outside 360-780 nm)'
-        return None
+    def _validate_tm30_series(cls, series, *, dark_active: bool = False) -> str | None:
+        err = validate_colorimetry_series(series, vis_min=360.0, dark_active=dark_active)
+        return f'TM-30 unavailable\n({err})' if err is not None else None
 
     @staticmethod
     def _spec_full_metrics_finite(spec_full) -> bool:
@@ -1139,13 +1199,15 @@ class GraphTM3018(Graph):
 
         return _TM30Eval(spec_full=spec_full, error=None)
 
-    def _evaluate_tm30_inner(self, spectrum) -> _TM30Eval:
+    def _evaluate_tm30_inner(self, spectrum, *, dark_active: bool = False) -> _TM30Eval:
         sd_xyz = spectrum_to_sd_and_xyz(spectrum, strictly_positive=True)
         if sd_xyz is None:
-            return _TM30Eval(
-                spec_full=None,
-                error=self._format_tm30_threshold_error(None, None),
+            reason = (
+                'non-positive tristimulus XYZ — check dark'
+                if dark_active
+                else 'non-positive tristimulus XYZ'
             )
+            return _TM30Eval(spec_full=None, error=f'TM-30 unavailable\n({reason})')
         spd, xyz = sd_xyz
 
         uv = UCS_to_uv(XYZ_to_UCS(xyz))
@@ -1166,8 +1228,10 @@ class GraphTM3018(Graph):
         spec_full = colour_fidelity_index_ANSIIESTM3018(spd, True)
         return self._validate_spec_full(spec_full, cct)
 
-    def _evaluate_tm30(self, spectrum) -> _TM30Eval:
-        result = safe_colour_eval(lambda: self._evaluate_tm30_inner(spectrum))
+    def _evaluate_tm30(self, spectrum, *, dark_active: bool = False) -> _TM30Eval:
+        result = safe_colour_eval(
+            lambda: self._evaluate_tm30_inner(spectrum, dark_active=dark_active)
+        )
         if result is None:
             return _TM30Eval(
                 spec_full=None, error='TM-30 unavailable for this spectrum'
@@ -1176,6 +1240,7 @@ class GraphTM3018(Graph):
 
     def _compute_tm30(self, spectrum) -> _TM30Eval:
         series = spectrum.series()
+        dark_active = self._dark_active
         ref_mode, ref_illum, ref_bb = self._ref_option_sig
         ref_spec = self._reference_spectrum() if ref_mode == 'history' else None
         ref_series_sig = None
@@ -1188,16 +1253,17 @@ class GraphTM3018(Graph):
             ref_illum,
             ref_bb,
             ref_series_sig,
+            dark_active,
         )
         if self._tm30_cache is not None and self._tm30_cache[0] == cache_key:
             return self._tm30_cache[1]
 
         if ref_mode == 'auto':
-            series_err = self._validate_tm30_series(series)
+            series_err = self._validate_tm30_series(series, dark_active=dark_active)
             if series_err is not None:
                 result = _TM30Eval(spec_full=None, error=series_err)
             else:
-                result = self._evaluate_tm30(spectrum)
+                result = self._evaluate_tm30(spectrum, dark_active=dark_active)
         else:
             spec_full, err = evaluate_tm30_custom(
                 spectrum,
@@ -1205,6 +1271,7 @@ class GraphTM3018(Graph):
                 ref_illuminant=self._ref_illuminant,
                 ref_blackbody_temp=self._ref_blackbody_temp,
                 ref_spectrum=ref_spec,
+                dark_active=dark_active,
             )
             result = _TM30Eval(spec_full=spec_full, error=err)
 
@@ -1214,6 +1281,14 @@ class GraphTM3018(Graph):
     def _update(self, spectrum, additional_items):
         """Update the graph incrementally when possible, without redrawing."""
         if spectrum.series().empty:
+            raw_spec = self._raw_last_data[0]
+            if self._dark_active and raw_spec is not None and not raw_spec.series().empty:
+                self._show_placeholder(
+                    'TM-30 unavailable\n(no wavelength overlap with dark)',
+                    color='red',
+                    title=self._spectrum_title_candidates(raw_spec, dark_active=True),
+                )
+                return
             self._clear()
             return
 

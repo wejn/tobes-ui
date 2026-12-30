@@ -104,7 +104,7 @@ def test_graph_tm3018_computes_fidelity_index_once_per_update(monkeypatch):
         assert len(tm30_calls) == 2
         assert len(plot_calls) == 1
         text_zero = _visible_placeholder_text(ax)
-        assert '$R_f$=n/a' in text_zero and 'CCT=n/a' in text_zero
+        assert 'TM-30 unavailable' in text_zero and 'non-positive' in text_zero
 
         # 5. Empty spectrum: clears to placeholder without invoking TM-30
         graph.update(make_spectrum({}, name='empty'))

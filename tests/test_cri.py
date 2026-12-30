@@ -118,8 +118,8 @@ def test_graph_cri_rendering_artist_reuse_caching_and_negative_bounds(monkeypatc
     eval_calls = []
     orig_eval = evaluate_cri
 
-    def _spy_eval(spec):
-        res = orig_eval(spec)
+    def _spy_eval(spec, **kwargs):
+        res = orig_eval(spec, **kwargs)
         eval_calls.append(res)
         return res
 

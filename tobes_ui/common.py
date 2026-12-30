@@ -596,6 +596,59 @@ def spectrum_to_sd_and_xyz(
     return spd, xyz
 
 
+def validate_colorimetry_series(
+    series,
+    *,
+    vis_min: float = 380.0,
+    dark_active: bool = False,
+) -> str | None:
+    """Return a concise failure reason if ``series`` cannot be evaluated for colorimetry."""
+    if series.wavelengths.size < 2:
+        return 'need at least 2 wavelength samples'
+    if not (np.all(np.isfinite(series.wavelengths)) and np.all(np.isfinite(series.values))):
+        return 'non-finite spectral values'
+    if series.bounds.x_max <= vis_min or series.bounds.x_min >= 780.0:
+        return f'spectrum outside {int(vis_min)}-780 nm'
+    if series.bounds.y_max <= 0.0:
+        return (
+            'non-positive spectral values — check dark'
+            if dark_active
+            else 'non-positive spectral values'
+        )
+    return None
+
+
+def diagnose_colorimetry_failure(
+    spectrum,
+    *,
+    vis_min: float = 380.0,
+    strictly_positive: bool = False,
+    dark_active: bool = False,
+    raw_non_empty: bool = False,
+) -> str:
+    """Diagnose why ``spectrum`` failed colorimetry/tristimulus evaluation."""
+    series = spectrum.series()
+    if series.empty:
+        return (
+            'no wavelength overlap with dark'
+            if (dark_active and raw_non_empty)
+            else 'no spectral data'
+        )
+    series_err = validate_colorimetry_series(series, vis_min=vis_min, dark_active=dark_active)
+    if series_err is not None:
+        return series_err
+    sd_xyz = safe_colour_eval(
+        lambda: spectrum_to_sd_and_xyz(spectrum, strictly_positive=strictly_positive)
+    )
+    if sd_xyz is None:
+        return (
+            'non-positive tristimulus XYZ — check dark'
+            if dark_active
+            else 'non-positive tristimulus XYZ'
+        )
+    return 'colorimetry evaluation failed'
+
+
 class Timer:
     """Timer context manager, to measure how long a given block of code takes."""
 

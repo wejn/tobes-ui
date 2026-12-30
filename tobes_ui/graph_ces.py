@@ -646,6 +646,7 @@ class GraphCES(Graph):
 
     def _compute_ces(self, spectrum) -> CESEval:
         series = spectrum.series()
+        dark_active = self._dark_active
         ref_mode, ref_illum, ref_bb, adapt = self._ref_option_sig
         ref_spec = self._reference_spectrum() if ref_mode == 'history' else None
         ref_series_sig = None
@@ -659,11 +660,12 @@ class GraphCES(Graph):
             ref_bb,
             adapt,
             ref_series_sig,
+            dark_active,
         )
         if self._ces_cache is not None and self._ces_cache[0] == sig:
             return self._ces_cache[1]
         if ref_mode == 'auto':
-            result = evaluate_ces(spectrum)
+            result = evaluate_ces(spectrum, dark_active=dark_active)
         else:
             result = evaluate_ces(
                 spectrum,
@@ -672,6 +674,7 @@ class GraphCES(Graph):
                 ref_blackbody_temp=self._ref_blackbody_temp,
                 ref_spectrum=ref_spec,
                 adapt=adapt,
+                dark_active=dark_active,
             )
         self._ces_cache = (sig, result)
         return result
@@ -680,6 +683,14 @@ class GraphCES(Graph):
         """Update CES swatch colors or fidelity bars from the current spectrum."""
         del additional_items
         if spectrum.series().empty:
+            raw_spec = self._raw_last_data[0]
+            if self._dark_active and raw_spec is not None and not raw_spec.series().empty:
+                self._show_placeholder(
+                    'CES unavailable\n(no wavelength overlap with dark)',
+                    color='red',
+                    title=self._spectrum_title_candidates(raw_spec, dark_active=True),
+                )
+                return
             self._clear()
             return
 

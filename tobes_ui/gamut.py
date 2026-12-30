@@ -539,6 +539,7 @@ class LocusGamutOverlay:  # pylint: disable=too-many-instance-attributes
         *,
         mix_samples: Sequence[tuple[str, np.ndarray, tuple[float, float]]] | None = None,
         target_white: tuple[str, tuple[float, float]] | None = None,
+        invalid_count: int = 0,
     ) -> None:
         """Synchronize all gamut overlay artists and legend entries from options and samples."""
         active_verts = self._sync_reference_triangles(gamut_options)
@@ -548,7 +549,10 @@ class LocusGamutOverlay:  # pylint: disable=too-many-instance-attributes
 
         notes: list[str] = []
         if show_hull and len(hull) < 3:
-            notes.append('Gamut hull: need 3+ visible spectra')
+            if invalid_count > 0:
+                notes.append(f'Gamut hull: need 3+ valid spectra ({invalid_count} invalid)')
+            else:
+                notes.append('Gamut hull: need 3+ visible spectra')
 
         if bool(gamut_options.get('white_mix', False)):
             t_label, t_xy = target_white if target_white is not None else ('D65', D65_XY)
