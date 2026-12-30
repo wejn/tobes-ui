@@ -29,38 +29,40 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
         (
             'peak',
             'Peak (max=1)',
-            0,
             1,
+            0,
             "Normalize each spectrum so its maximum value equals 1 (reference-free)",
-        ),
-        (
-            'ratio',
-            'Ratio (ref=1)',
-            1,
-            0,
-            "Divide each spectrum by the reference spectrum (or current if no reference is set)",
         ),
         (
             'area',
             'Area (∫=1)',
-            1,
-            1,
+            2,
+            0,
             "Normalize each spectrum so its trapezoidal area over wavelength equals 1 "
             "(reference-free)",
         ),
         (
+            'ratio',
+            'Ratio (ref=1)',
+            0,
+            1,
+            "Divide each spectrum by the reference spectrum (or current if no reference is set)",
+        ),
+        (
             'absorbance',
             'Absorbance (OD)',
-            2,
-            0,
-            "Compute optical density A = -log₁₀(I / ref) relative to the reference spectrum",
+            1,
+            1,
+            "Compute optical density A = -log₁₀(I / ref) relative to the reference spectrum\n"
+            "(or current if no reference is set)",
         ),
         (
             'difference',
             'Difference (I-ref)',
             2,
             1,
-            "Subtract the reference spectrum from each spectrum (I − ref)",
+            "Subtract the reference spectrum from each spectrum (I − ref)\n"
+            "(or current if no reference is set)",
         ),
     )
 
@@ -102,7 +104,7 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
         for value, label, row, col, tip in self._MODE_SPECS:
             radio = ttk.Radiobutton(self, text=label, variable=self._mode, value=value)
             ToolTip(radio, tip)
-            radio.grid(row=row, column=col, sticky='w', padx=5, pady=2)
+            radio.grid(row=row, column=col, sticky='w', padx=3, pady=2)
 
         match_frame = ttk.Frame(self)
         match_radio = ttk.Radiobutton(
@@ -113,7 +115,7 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
             "Scale each spectrum to match the reference mean intensity over λ ± Δλ\n"
             "(or current spectrum if no reference is set)",
         )
-        match_radio.grid(row=0, column=0, sticky='w')
+        match_radio.grid(row=0, column=0, sticky='sw', pady=(0, 3))
 
         self._wavelength_spinbox = ClampedSpinbox(
             match_frame,
@@ -130,7 +132,7 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
         self._wavelength_spinbox.grid(row=0, column=1, sticky='w', padx=(3, 0))
         ToolTip(self._wavelength_spinbox, "Target wavelength λ (nm) for intensity matching")
 
-        ttk.Label(match_frame, text='±').grid(row=0, column=2, sticky='w', padx=2)
+        ttk.Label(match_frame, text='±').grid(row=0, column=2, sticky='sw', padx=2, pady=(0, 3))
 
         self._delta_spinbox = ClampedSpinbox(
             match_frame,
@@ -150,8 +152,10 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
             "Half-width Δλ (nm) for averaging around λ (0 = single interpolated point)",
         )
 
-        ttk.Label(match_frame, text='nm').grid(row=0, column=4, sticky='w', padx=(2, 0))
-        match_frame.grid(row=3, column=0, columnspan=2, sticky='w', padx=5, pady=2)
+        ttk.Label(match_frame, text='nm').grid(
+            row=0, column=4, sticky='sw', padx=(2, 0), pady=(0, 3)
+        )
+        match_frame.grid(row=3, column=0, columnspan=2, sticky='w', padx=3, pady=2)
 
         self.columnconfigure(0, weight=1)
         self.columnconfigure(1, weight=1)

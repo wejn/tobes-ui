@@ -78,7 +78,7 @@ class OverlaysControl(ControlPanel):  # pylint: disable=too-many-ancestors
         bb_cbox = ttk.Checkbutton(
             bb_frame, text='Blackbody at', variable=bb_var, command=self._on_mode_change
         )
-        bb_cbox.grid(row=0, column=0, sticky='w')
+        bb_cbox.grid(row=0, column=0, sticky='sw', padx=(0, 3), pady=(0, 3))
         ToolTip(bb_cbox, 'Overlay normalized Planckian blackbody radiator curve')
 
         initial_temp = self._parse_blackbody_temp(
@@ -99,7 +99,7 @@ class OverlaysControl(ControlPanel):  # pylint: disable=too-many-ancestors
             self._blackbody_temp_spinbox,
             'Blackbody temperature in Kelvin (500..50000 K)',
         )
-        ttk.Label(bb_frame, text='K').grid(row=0, column=2, sticky='w', padx=(2, 0))
+        ttk.Label(bb_frame, text='K').grid(row=0, column=2, sticky='sw', padx=(2, 0), pady=(0, 3))
 
     def _update_enabled_state(self):
         enabled = bool(self._vars['blackbody'].get())

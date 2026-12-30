@@ -1322,3 +1322,47 @@ def test_step_strip_uses_tk_default_font_family(tk_root):
         if spin is not None:
             spin.destroy()
         default_font.configure(family=orig_family)
+
+
+def test_transform_grouping_alignment_and_spinbox_label_omission(tk_root):
+    from tobes_ui.controls.common import ClampedSpinbox  # pylint: disable=import-outside-toplevel
+
+    ref_ctrl = ReferenceScaleControl(tk_root)
+    ov_ctrl = OverlaysControl(tk_root)
+    bare_sb = ClampedSpinbox(tk_root, min_val=0, max_val=100, initial=10)
+    labeled_sb = ClampedSpinbox(tk_root, min_val=0, max_val=100, initial=10, label_text='Val:')
+    try:
+        # Reference-free modes in column 0, reference-based modes in column 1
+        by_val = {}
+        for child in ref_ctrl.winfo_children():
+            if isinstance(child, ttk.Radiobutton):
+                info = child.grid_info()
+                by_val[child.cget('value')] = (int(info['row']), int(info['column']))
+        assert by_val['none'] == (0, 0)
+        assert by_val['peak'] == (1, 0)
+        assert by_val['area'] == (2, 0)
+        assert by_val['ratio'] == (0, 1)
+        assert by_val['absorbance'] == (1, 1)
+        assert by_val['difference'] == (2, 1)
+
+        # Match row siblings bottom-aligned with spinbox entry row
+        match_frame = next(c for c in ref_ctrl.winfo_children() if isinstance(c, ttk.Frame))
+        for child in match_frame.winfo_children():
+            if isinstance(child, (ttk.Radiobutton, ttk.Label)):
+                assert 's' in child.grid_info()['sticky']
+
+        # Overlays Blackbody row siblings bottom-aligned with spinbox entry row
+        bb_frame = next(c for c in ov_ctrl.winfo_children() if isinstance(c, ttk.Frame))
+        for child in bb_frame.winfo_children():
+            if isinstance(child, (ttk.Checkbutton, ttk.Label)):
+                assert 's' in child.grid_info()['sticky']
+
+        # Empty label_text omits ttk.Label and places spinbox in column 0
+        assert not [c for c in bare_sb.winfo_children() if isinstance(c, ttk.Label)]
+        assert int(bare_sb.spinbox().grid_info()['column']) == 0
+        assert int(bare_sb.spinbox().grid_info()['padx']) == 0
+        assert [c for c in labeled_sb.winfo_children() if isinstance(c, ttk.Label)]
+        assert int(labeled_sb.spinbox().grid_info()['column']) == 1
+    finally:
+        for w in (ref_ctrl, ov_ctrl, bare_sb, labeled_sb):
+            w.destroy()

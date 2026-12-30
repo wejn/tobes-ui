@@ -32,7 +32,10 @@ from .graph_base import (
     item_key,
     nearest_series_point,
 )
-from .graph_options import OptionSpec
+from .graph_options import (
+    OptionSpec, build_display_option_spec, build_overlays_option_spec,
+    build_x_axis_option_spec, build_y_axis_option_spec,
+)
 from .reference_overlays import blackbody_normalized_at
 from .reference_scaling import (
     REFERENCE_FREE_MODES,
@@ -64,7 +67,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     _AXES_MARGIN_EM = 6.5
     SUPPORTS_LOG_Y = True
     SUPPORTS_INCLUDE_REF = True
-    OPTION_PANELS = XYGraph.make_option_panels(
+    OPTION_PANELS = (
+        build_x_axis_option_spec(show_include_ref=True),
+        build_y_axis_option_spec(show_log=True, show_include_ref=True, shared=False),
         OptionSpec(
             key='reference_scale',
             control_cls=ReferenceScaleControl,
@@ -73,10 +78,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             managed_keys=frozenset({'mode', 'wavelength', 'delta'}),
             default={'mode': 'none', 'wavelength': 550, 'delta': 0.0},
         ),
-        show_log_y=True,
-        show_include_ref=True,
-        share_y_axis=False,
-        show_legend_toggle=True,
+        build_display_option_spec(show_legend_toggle=True),
+        build_overlays_option_spec(show_bands_toggle=True),
     )
 
     def __init__(  # pylint: disable=too-many-arguments
@@ -94,20 +97,11 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             else DEFAULT_OVERLAY_PALETTE
         )
         self._color_allocator = ColorAllocator(overlay_palette_colors(self._palette_name))
-        self._current_spec = (
-            app_settings.line_spec if app_settings is not None else DEFAULT_LINE_SPEC
-        )
-        self._ref_spec = (
-            app_settings.ref_line_spec if app_settings is not None else DEFAULT_REF_LINE_SPEC
-        )
-        self._inactive_spec = (
-            app_settings.overlay_inactive_spec
-            if app_settings is not None
-            else DEFAULT_INACTIVE_SPEC
-        )
-        self._guide_spec = (
-            app_settings.guide_spec if app_settings is not None else DEFAULT_GUIDE_SPEC
-        )
+        s = app_settings
+        self._current_spec = s.line_spec if s is not None else DEFAULT_LINE_SPEC
+        self._ref_spec = s.ref_line_spec if s is not None else DEFAULT_REF_LINE_SPEC
+        self._inactive_spec = s.overlay_inactive_spec if s is not None else DEFAULT_INACTIVE_SPEC
+        self._guide_spec = s.guide_spec if s is not None else DEFAULT_GUIDE_SPEC
         self._plotted_series: dict[object, SpectrumSeries] = {}
         self._ref_series: SpectrumSeries | None = None
         self._scale_ref_series: SpectrumSeries | None = None
@@ -118,20 +112,11 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._legend = None
         self._legend_signature = None
         self._resize_cid = None
-        self._ratio_guide = self._axis.axhline(
-            1.0, zorder=1, visible=False
-        )
-        self._match_guide = self._axis.axvline(
-            550.0, zorder=1, visible=False
-        )
+        self._ratio_guide = self._axis.axhline(1.0, zorder=1, visible=False)
+        self._match_guide = self._axis.axvline(550.0, zorder=1, visible=False)
         self._match_band = Rectangle(
-            (550.0, 0.0),
-            0.0,
-            1.0,
-            transform=self._axis.get_xaxis_transform(),
-            linewidth=0.0,
-            zorder=0,
-            visible=False,
+            (550.0, 0.0), 0.0, 1.0, transform=self._axis.get_xaxis_transform(),
+            linewidth=0.0, zorder=0, visible=False,
         )
         self._axis.add_patch(self._match_band)
         self._apply_guide_style()

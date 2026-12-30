@@ -984,3 +984,9 @@ def test_disjoint_current_dark_overlap_and_empty_current_title():
         assert ref_i.spectrum.graph_title() not in et
     finally:
         ovl.destroy()
+
+
+def test_overlay_option_panels_order():
+    assert tuple(s.key for s in GraphOverlay.OPTION_PANELS) == (
+        'x_axis', 'y_axis', 'reference_scale', 'display', 'overlays'
+    )

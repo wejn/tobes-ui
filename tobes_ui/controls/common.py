@@ -375,6 +375,10 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
             else max(len(str(self.min_val)), len(str(self.max_val)))
         )
 
+        has_label = bool(label_text)
+        spin_col = 1 if has_label else 0
+        spin_padx: tuple[int, int] | int = (5, 0) if has_label else 0
+
         self._strip: _StepStrip | None = None
         spin_row = 0
         if self._show_step_strip:
@@ -385,10 +389,11 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
                 tooltip_fn=self._strip_tooltip_text,
                 on_shift=self._shift_step,
             )
-            self._strip.grid(row=0, column=1, sticky='ew', padx=(5, 0), pady=(0, 1))
+            self._strip.grid(row=0, column=spin_col, sticky='ew', padx=spin_padx, pady=(0, 1))
             spin_row = 1
 
-        ttk.Label(self, text=label_text).grid(row=spin_row, column=0, sticky="w")
+        if has_label:
+            ttk.Label(self, text=label_text).grid(row=spin_row, column=0, sticky="w")
 
         # increment=0 lets bindings own stepping cleanly without Tcl double-stepping.
         self._spinbox = ttk.Spinbox(
@@ -401,7 +406,7 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
             width=spin_width,
             increment=0,
         )
-        self._spinbox.grid(row=spin_row, column=1, sticky="ew", padx=(5, 0))
+        self._spinbox.grid(row=spin_row, column=spin_col, sticky="ew", padx=spin_padx)
         self._bind_spinbox_events()
         self.grid_columnconfigure(0, weight=1)
         self._refresh_strip()
