@@ -104,8 +104,9 @@ class _RichTooltipBox:  # pylint: disable=too-many-instance-attributes
 
     def __init__(self, axis, *, animated: bool):
         self._axis = axis
-        self._header_ta = TextArea('', textprops={'family': 'monospace', 'ha': 'left'})
-        self._footer_ta = TextArea('', textprops={'family': 'monospace', 'ha': 'left'})
+        textprops = {'family': 'monospace', 'size': 'small', 'ha': 'left'}
+        self._header_ta = TextArea('', textprops=textprops)
+        self._footer_ta = TextArea('', textprops=textprops)
         self._row_pool: list[tuple[HPacker, DrawingArea, Polygon, Circle, TextArea]] = []
         self._vbox = VPacker(children=[self._header_ta], align='left', pad=0, sep=1.5)
         self.artist = AnnotationBbox(
@@ -115,7 +116,7 @@ class _RichTooltipBox:  # pylint: disable=too-many-instance-attributes
             xycoords='data',
             boxcoords='offset points',
             box_alignment=(0.0, 0.0),
-            pad=0.35,
+            pad=0.3,
             bboxprops={'boxstyle': 'round', 'fc': 'white', 'alpha': 0.92},
             zorder=20,
             animated=animated,
@@ -123,6 +124,7 @@ class _RichTooltipBox:  # pylint: disable=too-many-instance-attributes
         )
         self.artist.set_visible(False)
         axis.add_artist(self.artist)
+        self._footer_ta.set_figure(self._axis.figure)
         self._apply_clip(self.artist)
         self._apply_clip(self.artist.patch)
         self._apply_clip(self._header_ta._text)  # pylint: disable=protected-access
@@ -134,28 +136,29 @@ class _RichTooltipBox:  # pylint: disable=too-many-instance-attributes
 
     def _ensure_rows(self, count: int) -> None:
         while len(self._row_pool) < count:
-            da = DrawingArea(14.0, 9.0, 0.0, 0.0)
+            da = DrawingArea(11.5, 8.0, 0.0, 0.0)
             tri = Polygon(
-                [(0.5, 2.0), (0.5, 7.0), (4.5, 4.5)],
+                [(0.5, 1.8), (0.5, 6.2), (3.8, 4.0)],
                 closed=True,
                 facecolor=_SWATCH_EDGE,
                 edgecolor='none',
                 visible=False,
             )
             circ = Circle(
-                (9.5, 4.5),
-                radius=3.3,
+                (8.0, 4.0),
+                radius=2.9,
                 facecolor='#000000',
                 edgecolor=_SWATCH_EDGE,
                 linewidth=0.8,
             )
             da.add_artist(tri)
             da.add_artist(circ)
-            ta = TextArea('', textprops={'family': 'monospace', 'ha': 'left'})
+            ta = TextArea('', textprops={'family': 'monospace', 'size': 'small', 'ha': 'left'})
             self._apply_clip(tri)
             self._apply_clip(circ)
             self._apply_clip(ta._text)  # pylint: disable=protected-access
-            row = HPacker(children=[da, ta], align='center', pad=0, sep=4)
+            row = HPacker(children=[da, ta], align='center', pad=0, sep=2.5)
+            row.set_figure(self._axis.figure)
             self._row_pool.append((row, da, tri, circ, ta))
 
     def update(self, readout: CursorReadout) -> None:
@@ -173,7 +176,7 @@ class _RichTooltipBox:  # pylint: disable=too-many-instance-attributes
             tri.set_visible(bool(row_data.highlighted))
             if row_data.color is not None:
                 circ.set_facecolor(row_data.color)
-                circ.set_linewidth(1.3 if row_data.highlighted else 0.8)
+                circ.set_linewidth(1.2 if row_data.highlighted else 0.8)
                 circ.set_visible(True)
             else:
                 circ.set_visible(False)
@@ -187,7 +190,8 @@ class _RichTooltipBox:  # pylint: disable=too-many-instance-attributes
             self._footer_ta._text.set_fontfamily(family)  # pylint: disable=protected-access
             children.append(self._footer_ta)
 
-        self._vbox.children = children
+        self._vbox._children = children  # pylint: disable=protected-access
+        self.artist.stale = True
         self._apply_clip(self.artist)
         self._apply_clip(self.artist.patch)
 

@@ -937,6 +937,16 @@ def test_graph_overlay_cursor_inactive_absorbance_skips_transmittance_suffix():
         graph.destroy()
 
 
+def _assert_rich_vbox_children(rich, fig, renderer, graph, readout):
+    children = rich._vbox.get_children()
+    expected = 1 + len(readout.rows) + (1 if readout.footer is not None else 0)
+    assert len(children) == expected
+    assert all(child.figure is fig for child in children)
+    hdr_h = rich._header_ta.get_window_extent(renderer).height
+    box_bb = graph._cursor.tooltip_bbox(renderer)
+    assert box_bb is not None and box_bb.height > 2.0 * hdr_h
+
+
 def test_graph_overlay_rich_tooltip_swatches_palette_blit_resize_and_destroy():
     import matplotlib.colors as mcolors  # pylint: disable=import-outside-toplevel
     from tobes_ui.app_settings import AppSettings  # pylint: disable=import-outside-toplevel
@@ -945,45 +955,35 @@ def test_graph_overlay_rich_tooltip_swatches_palette_blit_resize_and_destroy():
     ax = fig.add_subplot(111)
     fig.set_layout_engine('compressed')
     canvas = FigureCanvasAgg(fig)
-
     cur = CapturedSpectrum(
-        spectrum=make_spectrum({400: 50.0, 550: 100.0, 700: 200.0}, name='cur'),
-        visible=True,
+        spectrum=make_spectrum({400: 50.0, 550: 100.0, 700: 200.0}, name='cur'), visible=True
     )
     ref = CapturedSpectrum(
-        spectrum=make_spectrum({400: 80.0, 550: 150.0, 700: 90.0}, name='ref'),
-        visible=True,
+        spectrum=make_spectrum({400: 80.0, 550: 150.0, 700: 90.0}, name='ref'), visible=True
     )
     graph = GraphOverlay(canvas, cur.spectrum, [ref], current_item=cur, reference=ref)
     try:
         canvas.draw()
         clean_rgba = np.asarray(canvas.renderer.buffer_rgba()).copy()
-
         with warnings.catch_warnings():
             warnings.simplefilter('error')
             assert graph.on_motion(_motion(ax, 550.0, 20.0)) is True
             rich = graph._cursor._rich_box
-            assert rich is not None
-            assert rich.artist.get_visible() is True
-            assert rich.artist.get_animated() is True
+            assert rich is not None and rich.artist.get_visible() and rich.artist.get_animated()
 
-            # Swatch colors match plotted Line2D artist colors (including [ref])
             cur_hex = mcolors.to_hex(graph._line_pool.get(cur.uid).artist.get_color())
             ref_hex = mcolors.to_hex(graph._line_pool.get(ref.uid).artist.get_color())
             readout = graph._cursor._last_readout
-            assert readout is not None
-            assert [r.color for r in readout.rows] == [cur_hex, ref_hex]
+            assert readout is not None and [r.color for r in readout.rows] == [cur_hex, ref_hex]
             assert mcolors.to_hex(rich._row_pool[0][3].get_facecolor()) == cur_hex
             assert mcolors.to_hex(rich._row_pool[1][3].get_facecolor()) == ref_hex
+            _assert_rich_vbox_children(rich, fig, canvas.get_renderer(), graph, readout)
 
-            # Blit draw and pixel-exact restore on leave
             assert graph._cursor.blit() is True
             assert not np.array_equal(clean_rgba, np.asarray(canvas.renderer.buffer_rgba()))
-            assert graph.on_leave() is True
-            assert graph._cursor.blit() is True
+            assert graph.on_leave() is True and graph._cursor.blit() is True
             assert np.array_equal(clean_rgba, np.asarray(canvas.renderer.buffer_rgba()))
 
-            # Palette + ref color changes update tooltip swatches cleanly
             graph.apply_app_settings(
                 AppSettings(overlay_palette='dark2', ref_line_color='#00aa55')
             )
@@ -992,7 +992,6 @@ def test_graph_overlay_rich_tooltip_swatches_palette_blit_resize_and_destroy():
             new_cur_hex = mcolors.to_hex(graph._line_pool.get(cur.uid).artist.get_color())
             assert [r.color for r in graph._cursor._last_readout.rows] == [new_cur_hex, '#00aa55']
 
-            # Shrink resize while active re-clamps AnnotationBbox strictly inside axes
             fig.set_size_inches(3.4, 2.3)
             canvas.draw()
             renderer = canvas.get_renderer()
@@ -1089,11 +1088,17 @@ def test_graph_overlay_nearest_curve_truncation_promotion():
     try:
         canvas.draw()
         assert graph.on_motion(_motion(ax, 550.0, ydata=130.0)) is True
-        promoted_rows = graph._cursor._last_readout.rows
+        readout = graph._cursor._last_readout
+        promoted_rows = readout.rows
         assert len(promoted_rows) == GraphOverlay.MAX_LEGEND_ITEMS
         assert promoted_rows[-1].highlighted is True
         assert target.spectrum.name in promoted_rows[-1].text
-        assert graph._cursor._last_readout.footer == '+ 4 more'
+        assert readout.footer == '+ 4 more'
+        rich = graph._cursor._rich_box
+        children = rich._vbox.get_children()
+        assert len(children) == 1 + len(promoted_rows) + 1
+        assert children[-1] is rich._footer_ta
+        assert all(child.figure is fig for child in children)
     finally:
         graph.destroy()
 
