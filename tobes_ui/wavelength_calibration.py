@@ -6,7 +6,7 @@
 import pprint # pylint: disable=unused-import
 import sys
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import font as tkfont, ttk, messagebox
 
 
 import numpy as np
@@ -57,6 +57,18 @@ from tobes_ui.window_state import (
 from tobes_ui.wrap_frame import WrapFrame
 
 
+def _measure_column_width(
+    body_font,
+    heading_font,
+    heading: str,
+    sample: str,
+) -> int:
+    """Compute a DPI- and font-aware Treeview column width covering heading and sample."""
+    linespace = max(12, int(body_font.metrics('linespace')))
+    pad = max(12, int(round(linespace * 0.6)))
+    return max(int(heading_font.measure(heading)), int(body_font.measure(sample))) + pad
+
+
 class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
     """GUI for Ocean spectrometer wavelength calibration."""
 
@@ -91,6 +103,7 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
 
         self._annot_lims = None  # (xlim, ylim) for which annot was set up
         self._annot_side: tuple[int, int] | None = None
+        self._sash_initialized = False
 
         spectrometer.property_set('max_fps', 0)
 
@@ -162,6 +175,41 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
     def _on_close(self):
         close_window(self._root, self._acquisition, before_close=self._save_window_state)
 
+    def _apply_font_metrics(self) -> None:
+        """Size Treeview columns and status frame from active Tk font metrics."""
+        body_font = tkfont.nametofont('TkDefaultFont')
+        try:
+            heading_font = tkfont.nametofont('TkHeadingFont')
+        except tk.TclError:
+            heading_font = body_font
+        linespace = max(12, int(body_font.metrics('linespace')))
+
+        cal_tree = self._ui_elements.get('calibration_points_table')
+        if cal_tree is not None:
+            cal_specs = (
+                ('pixel', 'pixel', '99999', False),
+                ('wl', 'wl', '1000.000000', True),
+                ('new_wl', 'new_wl', '1000.000000', True),
+            )
+            for col, heading, sample, stretch in cal_specs:
+                width = _measure_column_width(body_font, heading_font, heading, sample)
+                cal_tree.column(col, width=width, minwidth=width, stretch=stretch)
+
+        poly_tree = self._ui_elements.get('polyfit_table')
+        if poly_tree is not None:
+            poly_specs = (
+                ('parameter', 'Param', 'Serr', False),
+                ('initial', 'Initial', '-9.999999e-09', True),
+                ('current', 'Current', '-9.999999e-09', True),
+            )
+            for col, heading, sample, stretch in poly_specs:
+                width = _measure_column_width(body_font, heading_font, heading, sample)
+                poly_tree.column(col, width=width, minwidth=width, stretch=stretch)
+
+        status_frame = self._ui_elements.get('status_frame')
+        if status_frame is not None:
+            status_frame.configure(height=max(72, int(round(linespace * 4.5))))
+
     def _setup_ui(self):
         self._root.grid_rowconfigure(0, weight=1)
         self._root.grid_columnconfigure(0, weight=1)
@@ -175,13 +223,21 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
         paned_window.add(left_frame)
         paned_window.add(right_frame)
 
-        # resize left to min(left minwidth, 30%)
+        self._sash_initialized = False
+
         def _pw_on_resize(_event):
             total_width = paned_window.winfo_width()
-            paned_window.paneconfig(left_frame, minsize=left_frame.winfo_reqwidth())
-            paned_window.paneconfig(right_frame, minsize=right_frame.winfo_reqwidth())
-            paned_window.sash_place(0, min(left_frame.winfo_reqwidth(), int(total_width * 0.3)), 0)
-            # TODO: ^^ probably doesn't work as I would expect...
+            if total_width <= 1:
+                return
+            left_req = left_frame.winfo_reqwidth()
+            right_req = right_frame.winfo_reqwidth()
+            left_min = min(left_req, max(1, int(total_width * 0.45)))
+            right_min = min(right_req, max(1, total_width - left_min))
+            paned_window.paneconfig(left_frame, minsize=left_min)
+            paned_window.paneconfig(right_frame, minsize=right_min)
+            if not self._sash_initialized:
+                paned_window.sash_place(0, left_min, 0)
+                self._sash_initialized = True
         paned_window.bind('<Configure>', _pw_on_resize)
 
     def _setup_calibration_points_table(self, parent):
@@ -203,10 +259,10 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
         tree.heading('wl', text='wl')
         tree.heading('new_wl', text='new_wl')
 
-        # Configure column widths
-        tree.column('pixel', width=50, anchor='e')
-        tree.column('wl', width=85, anchor='e')
-        tree.column('new_wl', width=85, anchor='e')
+        # Align columns (widths set by _apply_font_metrics)
+        tree.column('pixel', anchor='e')
+        tree.column('wl', anchor='e')
+        tree.column('new_wl', anchor='e')
 
         # Scrollbar for table
         scrollbar = ttk.Scrollbar(table_frame, orient=tk.VERTICAL, command=tree.yview)
@@ -246,7 +302,7 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
     def _setup_polyfit_table(self, parent):
         """Sets up the entire "Polynomial Fit" table (Treeview)"""
         # Polynomial fit
-        poly_frame = ttk.Frame(parent, height=200)
+        poly_frame = ttk.Frame(parent)
         poly_frame.grid(row=1, column=0, sticky="ew", padx=5, pady=5)
         poly_frame.grid_columnconfigure(0, weight=1)
         poly_frame.grid_rowconfigure(1, weight=1)
@@ -266,9 +322,10 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
         poly_tree.heading('initial', text='Initial')
         poly_tree.heading('current', text='Current')
 
-        poly_tree.column('parameter', width=30, anchor='w')
-        poly_tree.column('initial', width=80, anchor='e')
-        poly_tree.column('current', width=80, anchor='e')
+        # Align columns (widths set by _apply_font_metrics)
+        poly_tree.column('parameter', anchor='w')
+        poly_tree.column('initial', anchor='e')
+        poly_tree.column('current', anchor='e')
 
         poly_tree.grid(row=0, column=0, sticky="nsew")
 
@@ -330,6 +387,9 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
         status_frame = ttk.LabelFrame(left_frame, height=90, text='Status')
         status_frame.grid(row=4, column=0, sticky="ew", padx=5, pady=5)
         status_frame.grid_propagate(False)
+        status_frame.grid_columnconfigure(0, weight=1)
+        status_frame.grid_rowconfigure(0, weight=1)
+        self._ui_elements.status_frame = status_frame
 
         self._ui_elements.status_label = ttk.Label(status_frame, text="", justify=tk.LEFT,
                                                    anchor='nw')
@@ -338,6 +398,7 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
         ToolTip(self._ui_elements.status_label,
                 text=lambda: 'Status:\n' + self._ui_elements.status_label.cget('text'), above=True)
 
+        self._apply_font_metrics()
         return left_frame
 
     def _execute_calibration_save(self, polyfit):
@@ -845,6 +906,8 @@ class WavelengthCalibrationGUI: # pylint: disable=too-few-public-methods
         attach_tk_canvas_size_sync(canvas)
 
         def _on_dpi_change() -> None:
+            self._apply_font_metrics()
+            self._sash_initialized = False
             update_dpr = getattr(canvas, '_update_device_pixel_ratio', None)
             if callable(update_dpr):
                 update_dpr()
