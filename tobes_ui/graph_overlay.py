@@ -455,19 +455,37 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return f'{t:.1f} ms'
         return f'{t:.6g} ms'
 
-    def _resolve_title(self, visible_items) -> str:
+    def _current_no_dark_overlap(self, spectrum, use_raw: bool) -> bool:
+        raw_spectrum = self._raw_last_data[0]
+        return bool(
+            self._subtract_dark
+            and self._dark is not None
+            and raw_spectrum is not None
+            and not raw_spectrum.series(raw=use_raw).empty
+            and spectrum.series(raw=use_raw).empty
+        )
+
+    def _resolve_title(
+        self, visible_items, *, current_no_dark_overlap: bool = False
+    ) -> str:
         n_curves = len(visible_items)
-        if n_curves == 1:
+        has_current = any(is_cur for _k, _item, _spec, is_cur in visible_items)
+        if n_curves == 1 and has_current:
             return visible_items[0][2].graph_title()
+        noun = 'spectrum' if n_curves == 1 else 'spectra'
         raw_times = [spec.time for _k, _item, spec, _cur in visible_items]
         if all(t is None for t in raw_times):
-            return f'{self.DEFAULT_TITLE} ({n_curves} spectra)'
-        if any(t is None for t in raw_times):
-            return f'{self.DEFAULT_TITLE} ({n_curves} spectra, mixed exposures)'
-        times = [float(t) for t in raw_times]
-        if any(not math.isfinite(t) for t in times) or (max(times) - min(times)) > 1e-4:
-            return f'{self.DEFAULT_TITLE} ({n_curves} spectra, mixed exposures)'
-        return f'{self.DEFAULT_TITLE} ({n_curves} spectra, {self._format_exposure_ms(times[0])})'
+            exp_part = ''
+        elif any(t is None for t in raw_times):
+            exp_part = ', mixed exposures'
+        else:
+            times = [float(t) for t in raw_times]
+            if any(not math.isfinite(t) for t in times) or (max(times) - min(times)) > 1e-4:
+                exp_part = ', mixed exposures'
+            else:
+                exp_part = f', {self._format_exposure_ms(times[0])}'
+        suffix = '; current has no dark overlap' if current_no_dark_overlap else ''
+        return f'{self.DEFAULT_TITLE} ({n_curves} {noun}{exp_part}{suffix})'
 
     def _update_guides(self, ref_mode: str, scaling_active: bool, match_wl: float, delta: float):
         if scaling_active and ref_mode in ('ratio', 'peak'):
@@ -495,9 +513,14 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     def _update(self, spectrum, additional_items, *, update_x_limit: bool = True):  # pylint: disable=arguments-differ,too-many-locals
         """Update visible overlay lines, scaling guides, limits, and legend."""
         use_raw = self._use_raw
+        current_no_dark_overlap = self._current_no_dark_overlap(spectrum, use_raw)
         visible_items = self._collect_visible_items(spectrum, additional_items, use_raw)
         if not visible_items:
             self._clear()
+            if current_no_dark_overlap:
+                raw_spec = self._raw_last_data[0]
+                self._axis.set_title(f'{raw_spec.graph_title()} (no dark overlap)')
+                self._axis.set_ylabel(f'{raw_spec.y_axis or self.DEFAULT_YLABEL} (no dark overlap)')
             return
 
         explicit_ref = self._reference
@@ -505,8 +528,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         explicit_ref_spec = extract_spectrum(explicit_ref) if explicit_ref is not None else None
         dark_key = item_key(self._dark) if self._dark is not None else None
         inspecting_dark = bool(
-            self._subtract_dark
-            and self._is_dark_entry(spectrum, self._primary_key(spectrum))
+            self._subtract_dark and self._is_dark_entry(spectrum, self._primary_key(spectrum))
         )
         self._inspecting_dark = inspecting_dark
         scale_ref_key, scale_ref_spec = (
@@ -587,7 +609,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 ref_base_empty=(scale_ref_base is None or scale_ref_base.empty),
             )
         )
-        self._axis.set_title(self._resolve_title(visible_items))
+        self._axis.set_title(self._resolve_title(
+            visible_items, current_no_dark_overlap=current_no_dark_overlap
+        ))
 
         if update_x_limit:
             self._compute_axis_limits()

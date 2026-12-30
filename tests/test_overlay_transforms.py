@@ -913,68 +913,74 @@ def test_dark_alias_live_snapshot_and_raw_primary_suspend_transforms():
 
     canvas = make_canvas()
     ovl = GraphOverlay(
-        canvas,
-        options={'reference_scale': {'mode': 'ratio', 'wavelength': 550, 'delta': 0.0}},
+        canvas, options={'reference_scale': {'mode': 'ratio', 'wavelength': 550, 'delta': 0.0}}
     )
     try:
         # Viewing live alias of Dark suspends transforms instead of transforming raw Dark
-        ovl.update(
-            state.live_item.spectrum,
-            [ref_i, hist_dark],
-            current_item=state.live_item,
-            reference=ref_i,
-            dark=hist_dark,
-        )
-        assert ovl._inspecting_dark is True
-        assert ovl._scaling_active is False
+        ovl.update(state.live_item.spectrum, [ref_i, hist_dark],
+                   current_item=state.live_item, reference=ref_i, dark=hist_dark)
+        assert ovl._inspecting_dark is True and ovl._scaling_active is False
         assert canvas.axis.get_ylabel() == 'Counts (inspecting dark)'
         live_series = ovl._plotted_series[state.live_item.uid]
         assert live_series.bounds.y_min > 0.0
-        assert np.allclose(
-            live_series.values,
-            dark_i.spectrum.series(raw=False).values,
-            atol=1e-12,
-        )
-        # History Dark copy is omitted while subtract_dark=True
+        assert np.allclose(live_series.values, dark_i.spectrum.series(raw=False).values, atol=1e-12)
         assert ovl._line_pool.get(hist_dark.uid) is None
 
         # Non-current live alias of Dark is also omitted when viewing Sample
-        ovl.update(
-            sig_i.spectrum,
-            [ref_i, state.live_item, hist_dark],
-            current_item=sig_i,
-            reference=ref_i,
-            dark=hist_dark,
-        )
-        assert ovl._inspecting_dark is False
-        assert ovl._scaling_active is True
+        ovl.update(sig_i.spectrum, [ref_i, state.live_item, hist_dark],
+                   current_item=sig_i, reference=ref_i, dark=hist_dark)
+        assert ovl._inspecting_dark is False and ovl._scaling_active is True
         assert ovl._line_pool.get(state.live_item.uid) is None
         assert ovl._line_pool.get(hist_dark.uid) is None
 
-        # Once Live receives a fresh Spectrum object, it is subtracted & transformed normally
+        # Fresh live Spectrum is subtracted & transformed normally
         state.record_live(sig_i.spectrum)
-        ovl.update(
-            state.live_item.spectrum,
-            [ref_i, hist_dark],
-            current_item=state.live_item,
-            reference=ref_i,
-            dark=hist_dark,
-        )
-        assert ovl._inspecting_dark is False
-        assert ovl._scaling_active is True
+        ovl.update(state.live_item.spectrum, [ref_i, hist_dark],
+                   current_item=state.live_item, reference=ref_i, dark=hist_dark)
+        assert ovl._inspecting_dark is False and ovl._scaling_active is True
         assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
         assert ovl._line_pool.get(state.live_item.uid) is not None
 
         # Raw dark Spectrum passed with current_item=None also suspends transforms
-        ovl.update(
-            dark_i.spectrum,
-            [ref_i],
-            current_item=None,
-            reference=ref_i,
-            dark=dark_i,
-        )
-        assert ovl._inspecting_dark is True
-        assert ovl._scaling_active is False
+        ovl.update(dark_i.spectrum, [ref_i], current_item=None, reference=ref_i, dark=dark_i)
+        assert ovl._inspecting_dark is True and ovl._scaling_active is False
         assert canvas.axis.get_ylabel() == 'Counts (inspecting dark)'
+    finally:
+        ovl.destroy()
+
+
+def test_disjoint_current_dark_overlap_and_empty_current_title():
+    _wls, dark_i, ref_i, _sig_i = _make_optical_trio()
+    disjoint_spec = make_spectrum({w: 500.0 for w in range(860, 951, 10)}, name='Disjoint')
+    disjoint_i = CapturedSpectrum(spectrum=disjoint_spec, visible=True)
+    empty_i = CapturedSpectrum(spectrum=make_spectrum({}, name='Empty'), visible=True)
+    canvas = make_canvas()
+    ovl = GraphOverlay(canvas)
+    try:
+        # Disjoint current + Dark + visible Ref warns instead of adopting Ref's title
+        ovl.update(disjoint_i.spectrum, [ref_i], current_item=disjoint_i,
+                   reference=ref_i, dark=dark_i)
+        title = canvas.axis.get_title()
+        assert title.startswith('Overlay (1 spectrum') and '; current has no dark overlap)' in title
+        assert ref_i.spectrum.graph_title() not in title
+
+        # Toggling subtract_dark off restores both curves cleanly
+        sd_off = {'raw_data': False, 'subtract_dark': False, 'show_legend': True}
+        ovl.apply_options('display', sd_off)
+        assert ovl._line_pool.get(disjoint_i.uid) is not None
+        assert ovl._line_pool.get(ref_i.uid) is not None
+        assert 'no dark overlap' not in canvas.axis.get_title()
+
+        # Disjoint current alone + Dark with subtract_dark=True shows explicit no-overlap state
+        ovl.apply_options('display', {**sd_off, 'subtract_dark': True})
+        ovl.update(disjoint_i.spectrum, [], current_item=disjoint_i, dark=dark_i)
+        assert canvas.axis.get_title() == f'{disjoint_spec.graph_title()} (no dark overlap)'
+        assert canvas.axis.get_ylabel() == 'Counts (no dark overlap)'
+
+        # Empty current + 1 visible non-current spectrum (no dark) keeps Overlay title
+        ovl.update(empty_i.spectrum, [ref_i], current_item=empty_i, reference=ref_i, dark=None)
+        et = canvas.axis.get_title()
+        assert et.startswith('Overlay (1 spectrum') and 'no dark overlap' not in et
+        assert ref_i.spectrum.graph_title() not in et
     finally:
         ovl.destroy()
