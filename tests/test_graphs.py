@@ -1269,7 +1269,7 @@ def test_graph_spectrum_opts_out_of_log_y_and_store_preserves_log_setting():
     assert graph.ylim == pytest.approx((0.0, 250.0 * XYGraph.Y_MARGIN))
     agg.draw()
 
-    # GraphOptionsStore preserves 'scale' and 'include_ref' across graph-type switches
+    # X-Axis stays shared (preserving include_ref); Overlay Y-Axis is isolated from Line/Spectrum
     store = GraphOptionsStore()
     store.set(
         GraphType.OVERLAY,
@@ -1279,14 +1279,14 @@ def test_graph_spectrum_opts_out_of_log_y_and_store_preserves_log_setting():
     store.set(
         GraphType.OVERLAY,
         overlay_y,
-        {'mode': 'fixed', 'min': 1.0, 'max': 1000.0, 'include_ref': True, 'scale': 'log'},
+        {'mode': 'fixed', 'min': 0.0, 'max': 2.5, 'include_ref': True, 'scale': 'linear'},
     )
     assert store.get(GraphType.LINE, line_x) == {'mode': 'auto', 'min': 0, 'max': 10000}
     assert store.get(GraphType.LINE, line_y) == {
-        'mode': 'fixed',
-        'min': 1.0,
-        'max': 1000.0,
-        'scale': 'log',
+        'mode': 'auto',
+        'min': 0.0,
+        'max': 65535.0,
+        'scale': 'linear',
     }
     store.set(GraphType.LINE, line_x, {'mode': 'fixed', 'min': 350, 'max': 800})
     store.set(
@@ -1311,8 +1311,14 @@ def test_graph_spectrum_opts_out_of_log_y_and_store_preserves_log_setting():
     assert store.get(GraphType.OVERLAY, overlay_y) == {
         'mode': 'fixed',
         'min': 0.0,
-        'max': 500.0,
+        'max': 2.5,
         'include_ref': True,
+        'scale': 'linear',
+    }
+    assert store.get(GraphType.LINE, line_y) == {
+        'mode': 'fixed',
+        'min': 0.0,
+        'max': 500.0,
         'scale': 'log',
     }
 

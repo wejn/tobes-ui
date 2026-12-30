@@ -364,6 +364,7 @@ class XYGraph(Graph, ABC):
         *extra_specs: OptionSpec,
         show_log_y: bool = False,
         show_include_ref: bool = False,
+        share_y_axis: bool = True,
         show_legend_toggle: bool = False,
         show_shadows_toggle: bool = False,
         show_bands_toggle: bool = True,
@@ -371,7 +372,11 @@ class XYGraph(Graph, ABC):
         """Return (x_axis, y_axis, display, overlays, *extra_specs) OptionSpecs."""
         return (
             build_x_axis_option_spec(show_include_ref=show_include_ref),
-            build_y_axis_option_spec(show_log=show_log_y, show_include_ref=show_include_ref),
+            build_y_axis_option_spec(
+                show_log=show_log_y,
+                show_include_ref=show_include_ref,
+                shared=share_y_axis,
+            ),
             build_display_option_spec(
                 show_legend_toggle=show_legend_toggle,
                 show_shadows_toggle=show_shadows_toggle,

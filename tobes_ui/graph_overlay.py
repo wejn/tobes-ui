@@ -75,6 +75,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         ),
         show_log_y=True,
         show_include_ref=True,
+        share_y_axis=False,
         show_legend_toggle=True,
     )
 

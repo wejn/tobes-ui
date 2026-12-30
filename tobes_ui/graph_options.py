@@ -71,9 +71,12 @@ def build_x_axis_option_spec(*, show_include_ref: bool = False) -> OptionSpec:
 
 
 def build_y_axis_option_spec(
-    *, show_log: bool = False, show_include_ref: bool = False
+    *,
+    show_log: bool = False,
+    show_include_ref: bool = False,
+    shared: bool = True,
 ) -> OptionSpec:
-    """Build a shared Y-Axis OptionSpec with optional log scale and +Ref toggles."""
+    """Build a Y-Axis OptionSpec with optional log scale, +Ref toggle, and sharing."""
     kwargs: dict[str, object] = {
         'absolute_limits': (-1e6, 1e9),
         'spinbox_width': 7,
@@ -98,7 +101,7 @@ def build_y_axis_option_spec(
         title='Y-Axis',
         kwargs=kwargs,
         lim_fetcher='ylim',
-        shared=True,
+        shared=shared,
         managed_keys=frozenset(managed),
         default=default,
     )

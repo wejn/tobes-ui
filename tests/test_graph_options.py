@@ -1039,6 +1039,42 @@ def test_display_control_option_spec_and_shared_store():
     }
 
 
+def _verify_overlay_y_axis_isolation(store, cfg_path, shared_y):
+    overlay_x = next(s for s in GraphOverlay.OPTION_PANELS if s.key == 'x_axis')
+    overlay_y = next(s for s in GraphOverlay.OPTION_PANELS if s.key == 'y_axis')
+    line_x = next(s for s in GraphLine.OPTION_PANELS if s.key == 'x_axis')
+    assert overlay_y.shared is False
+    assert shared_y.shared is True
+    store.set(
+        GraphType.OVERLAY, overlay_x, {'mode': 'auto', 'min': 0, 'max': 10000, 'include_ref': True}
+    )
+    store.set(
+        GraphType.OVERLAY,
+        overlay_y,
+        {'mode': 'fixed', 'min': 0.0, 'max': 2.5, 'include_ref': True, 'scale': 'linear'},
+    )
+    store.save()
+    raw_after = json.loads(cfg_path.read_text(encoding='utf-8'))
+    assert raw_after['per_graph']['OVERLAY']['y_axis'] == {
+        'mode': 'fixed', 'min': 0.0, 'max': 2.5, 'include_ref': True, 'scale': 'linear',
+    }
+    assert raw_after['shared']['y_axis'] == {
+        'mode': 'fixed', 'min': 1.0, 'max': 250.0, 'scale': 'log',
+    }
+    reloaded = GraphOptionsStore(path=cfg_path)
+    reloaded.load()
+    assert (
+        reloaded.get(GraphType.OVERLAY, overlay_x)['include_ref']
+        and reloaded.get(GraphType.OVERLAY, overlay_y)['include_ref']
+        and reloaded.get(GraphType.OVERLAY, overlay_y)['max'] == 2.5
+        and reloaded.get(GraphType.LINE, shared_y)['max'] == 250.0
+        and reloaded.get(GraphType.LINE, shared_y)['scale'] == 'log'
+        and 'include_ref' not in reloaded.get(GraphType.LINE, line_x)
+        and 'include_ref' not in reloaded.get(GraphType.LINE, shared_y)
+    )
+    return reloaded
+
+
 def test_graph_options_store_persistence_round_trip_and_recovery(tmp_path):
     shared_y = next(s for s in GraphLine.OPTION_PANELS if s.key == 'y_axis')
     shared_disp = next(s for s in GraphLine.OPTION_PANELS if s.key == 'display')
@@ -1084,26 +1120,7 @@ def test_graph_options_store_persistence_round_trip_and_recovery(tmp_path):
     assert reloaded.get(GraphType.LINE, shared_y) == {
         'mode': 'fixed', 'min': 1.0, 'max': 250.0, 'scale': 'log',
     }
-    overlay_x = next(s for s in GraphOverlay.OPTION_PANELS if s.key == 'x_axis')
-    overlay_y = next(s for s in GraphOverlay.OPTION_PANELS if s.key == 'y_axis')
-    line_x = next(s for s in GraphLine.OPTION_PANELS if s.key == 'x_axis')
-    reloaded.set(
-        GraphType.OVERLAY, overlay_x, {'mode': 'auto', 'min': 0, 'max': 10000, 'include_ref': True}
-    )
-    reloaded.set(
-        GraphType.OVERLAY,
-        overlay_y,
-        {'mode': 'fixed', 'min': 1.0, 'max': 250.0, 'include_ref': True, 'scale': 'log'},
-    )
-    reloaded.save()
-    reloaded = GraphOptionsStore(path=cfg_path)
-    reloaded.load()
-    assert (
-        reloaded.get(GraphType.OVERLAY, overlay_x)['include_ref']
-        and reloaded.get(GraphType.OVERLAY, overlay_y)['include_ref']
-        and 'include_ref' not in reloaded.get(GraphType.LINE, line_x)
-        and 'include_ref' not in reloaded.get(GraphType.LINE, shared_y)
-    )
+    reloaded = _verify_overlay_y_axis_isolation(reloaded, cfg_path, shared_y)
     spectrum_disp = next(s for s in GraphSpectrum.OPTION_PANELS if s.key == 'display')
     assert reloaded.get(GraphType.SPECTRUM, spectrum_disp) == {
         'raw_data': True, 'subtract_dark': True,
