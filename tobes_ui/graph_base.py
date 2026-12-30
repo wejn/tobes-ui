@@ -156,6 +156,14 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
             return item_key(self._current_item)
         return ('raw', id(spectrum))
 
+    def _is_dark_entry(self, spec: Spectrum | None, key) -> bool:
+        """Return True if (spec, key) represents the designated Dark spectrum itself."""
+        if self._dark is None:
+            return False
+        dark_spec = extract_spectrum(self._dark)
+        dark_key = item_key(self._dark)
+        return (spec is not None and spec is dark_spec) or key == dark_key
+
     def _apply_dark_to_spectrum(self, spec: Spectrum | None, key, dark_spec, dark_key):
         if spec is None or dark_spec is None or not self._subtract_dark:
             return spec

@@ -365,15 +365,14 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             if spec is not None:
                 candidates.append((item_key(item), item, spec, False))
 
-        dark_key = item_key(self._dark) if self._dark is not None else None
-        omit_dark = self._subtract_dark and dark_key is not None
+        omit_dark = self._subtract_dark and self._dark is not None
         visible = []
         seen = set()
         for key, item, spec, is_current in candidates:
             if key in seen:
                 continue
             seen.add(key)
-            if omit_dark and not is_current and key == dark_key:
+            if omit_dark and not is_current and self._is_dark_entry(spec, key):
                 continue
             if not spec.series(raw=use_raw).empty:
                 visible.append((key, item, spec, is_current))
@@ -506,7 +505,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         explicit_ref_spec = extract_spectrum(explicit_ref) if explicit_ref is not None else None
         dark_key = item_key(self._dark) if self._dark is not None else None
         inspecting_dark = bool(
-            self._subtract_dark and dark_key is not None and self._primary_key(spectrum) == dark_key
+            self._subtract_dark
+            and self._is_dark_entry(spectrum, self._primary_key(spectrum))
         )
         self._inspecting_dark = inspecting_dark
         scale_ref_key, scale_ref_spec = (

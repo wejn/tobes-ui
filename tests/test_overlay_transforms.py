@@ -18,6 +18,7 @@ from tobes_ui.controls.reference_scale import ReferenceScaleControl
 from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.graph_overlay import GraphOverlay
 from tobes_ui.new_plot import PlotGUI
+from tobes_ui.plot_state import PlotState
 from tobes_ui.reference_scaling import (
     VALID_REFERENCE_MODES,
     build_scaled_series,
@@ -899,3 +900,81 @@ def test_reference_scale_control_clamps_uncommitted_edits_on_mode_switch():
         if ctrl is not None:
             ctrl.destroy()
         root.destroy()
+
+
+def test_dark_alias_live_snapshot_and_raw_primary_suspend_transforms():
+    _wls, dark_i, ref_i, sig_i = _make_optical_trio()
+    state = PlotState(history_size=10, auto_capture=False)
+    state.record_live(dark_i.spectrum)
+    state.snapshot_live()
+    hist_dark = state.history[0]
+    state.set_dark(hist_dark.uid, mode='set')
+    assert state.live_item.spectrum is hist_dark.spectrum
+
+    canvas = make_canvas()
+    ovl = GraphOverlay(
+        canvas,
+        options={'reference_scale': {'mode': 'ratio', 'wavelength': 550, 'delta': 0.0}},
+    )
+    try:
+        # Viewing live alias of Dark suspends transforms instead of transforming raw Dark
+        ovl.update(
+            state.live_item.spectrum,
+            [ref_i, hist_dark],
+            current_item=state.live_item,
+            reference=ref_i,
+            dark=hist_dark,
+        )
+        assert ovl._inspecting_dark is True
+        assert ovl._scaling_active is False
+        assert canvas.axis.get_ylabel() == 'Counts (inspecting dark)'
+        live_series = ovl._plotted_series[state.live_item.uid]
+        assert live_series.bounds.y_min > 0.0
+        assert np.allclose(
+            live_series.values,
+            dark_i.spectrum.series(raw=False).values,
+            atol=1e-12,
+        )
+        # History Dark copy is omitted while subtract_dark=True
+        assert ovl._line_pool.get(hist_dark.uid) is None
+
+        # Non-current live alias of Dark is also omitted when viewing Sample
+        ovl.update(
+            sig_i.spectrum,
+            [ref_i, state.live_item, hist_dark],
+            current_item=sig_i,
+            reference=ref_i,
+            dark=hist_dark,
+        )
+        assert ovl._inspecting_dark is False
+        assert ovl._scaling_active is True
+        assert ovl._line_pool.get(state.live_item.uid) is None
+        assert ovl._line_pool.get(hist_dark.uid) is None
+
+        # Once Live receives a fresh Spectrum object, it is subtracted & transformed normally
+        state.record_live(sig_i.spectrum)
+        ovl.update(
+            state.live_item.spectrum,
+            [ref_i, hist_dark],
+            current_item=state.live_item,
+            reference=ref_i,
+            dark=hist_dark,
+        )
+        assert ovl._inspecting_dark is False
+        assert ovl._scaling_active is True
+        assert canvas.axis.get_ylabel() == 'Relative intensity (ref = 1.0)'
+        assert ovl._line_pool.get(state.live_item.uid) is not None
+
+        # Raw dark Spectrum passed with current_item=None also suspends transforms
+        ovl.update(
+            dark_i.spectrum,
+            [ref_i],
+            current_item=None,
+            reference=ref_i,
+            dark=dark_i,
+        )
+        assert ovl._inspecting_dark is True
+        assert ovl._scaling_active is False
+        assert canvas.axis.get_ylabel() == 'Counts (inspecting dark)'
+    finally:
+        ovl.destroy()
