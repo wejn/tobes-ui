@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate all 29 cohesive 96x96 RGBA toolbar, history, and graph-type icons."""
+"""Generate 29 cohesive 96x96 RGBA UI icons plus the 256x256 RGBA app icon."""
 
 from collections.abc import Callable, Sequence
 import math
@@ -16,6 +16,8 @@ ICON_DIR = REPO_ROOT / 'tobes_ui' / 'icons'
 
 SIZE = 192
 OUT_SIZE = 96
+APP_ICON_SIZE = 256
+APP_ICON_SUPERSAMPLE = 512
 CENTER = SIZE / 2.0
 
 Color = tuple[int, int, int, int]
@@ -156,9 +158,9 @@ class _Canvas:
             self.punch_mask(lambda d: d.ellipse(
                 [cx - hole_r, cy - hole_r, cx + hole_r, cy + hole_r], fill=0))
 
-    def save(self, path: Path) -> None:
-        """Downsample with LANCZOS and write a 96x96 RGBA PNG."""
-        self.img.resize((OUT_SIZE, OUT_SIZE), Image.Resampling.LANCZOS).save(path, format='PNG')
+    def save(self, path: Path, out_size: int = OUT_SIZE) -> None:
+        """Downsample with LANCZOS and write a square RGBA PNG."""
+        self.img.resize((out_size, out_size), Image.Resampling.LANCZOS).save(path, format='PNG')
 
 
 def _axes(canvas: _Canvas, box: tuple[float, float, float, float],
@@ -385,24 +387,29 @@ def _build_line_graph(canvas: _Canvas) -> None:
 
 def _build_spectrum_graph(canvas: _Canvas) -> None:
     """GraphType: smooth spectral curve filled underneath with rainbow strip."""
-    box = (24.0, 26.0, 166.0, 164.0)
-    pts = _spectrum_curve_pts((34.0, 28.0, 164.0, 154.0))
-    poly = [(34.0, 158.0), *pts, (164.0, 158.0)]
+    scale = canvas.size / SIZE
+    box = (24.0 * scale, 26.0 * scale, 166.0 * scale, 164.0 * scale)
+    steps = max(64, int(round(64 * scale)))
+    pts = _spectrum_curve_pts(
+        (34.0 * scale, 28.0 * scale, 164.0 * scale, 154.0 * scale),
+        steps=steps,
+    )
+    poly = [(34.0 * scale, 158.0 * scale), *pts, (164.0 * scale, 158.0 * scale)]
 
-    mask = Image.new('L', (SIZE, SIZE), 0)
+    mask = Image.new('L', (canvas.size, canvas.size), 0)
     ImageDraw.Draw(mask).polygon(poly, fill=255)
 
-    # Trim faint UV/IR dark tails so violet-through-red bands pop crisply at 24x24
+    # Trim faint UV/IR dark tails so violet-through-red bands pop crisply at small sizes
     strip_u8 = np.clip(RAINBOW_DATA[0, 160:1720] * 255.0, 0, 255).astype(np.uint8)
     strip_img = Image.fromarray(strip_u8[None, :, :], mode='RGB').resize(
-        (SIZE, SIZE), Image.Resampling.BILINEAR)
+        (canvas.size, canvas.size), Image.Resampling.BILINEAR)
     filled = strip_img.convert('RGBA')
     filled.putalpha(mask)
     canvas.img = Image.alpha_composite(canvas.img, filled)
     canvas.draw = ImageDraw.Draw(canvas.img)
 
-    canvas.polyline(pts, fill=INK, width=10)
-    _axes(canvas, box, width=11, fill=INK)
+    canvas.polyline(pts, fill=INK, width=max(1, round(10 * scale)))
+    _axes(canvas, box, width=max(1, round(11 * scale)), fill=INK)
 
 
 def _gamut_fill_rgb(xyz: np.ndarray) -> np.ndarray:
@@ -639,12 +646,15 @@ ICON_BUILDERS: dict[str, Callable[[_Canvas], None]] = {
 
 
 def main() -> None:
-    """Regenerate all 29 active 96x96 RGBA icon PNGs."""
+    """Regenerate all 29 96x96 RGBA UI icon PNGs and the 256x256 RGBA app icon."""
     ICON_DIR.mkdir(parents=True, exist_ok=True)
     for name, builder in ICON_BUILDERS.items():
         canvas = _Canvas(SIZE)
         builder(canvas)
         canvas.save(ICON_DIR / f'{name}.png')
+    app_canvas = _Canvas(APP_ICON_SUPERSAMPLE)
+    _build_spectrum_graph(app_canvas)
+    app_canvas.save(ICON_DIR / 'app_icon.png', out_size=APP_ICON_SIZE)
 
 
 if __name__ == '__main__':

@@ -1954,3 +1954,133 @@ def test_configure_window_scales_and_clamps_for_hidpi():
     configure_window(r_small, 'T', lambda: None)
     assert r_small.geometry_value == '1440x765'
     assert r_small.minsize_value == (1440, 765)
+
+
+def _hidden_tk_root() -> tk.Tk:
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tk display unavailable: {exc}")
+    root.withdraw()
+    return root
+
+
+def test_configure_windows_app_id_and_create_hidpi_root(monkeypatch):
+    import sys  # pylint: disable=import-outside-toplevel
+    import tobes_ui.common_gui as cg  # pylint: disable=import-outside-toplevel
+
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    assert cg.configure_windows_app_id() is False
+
+    seen: list[str] = []
+
+    class _FakeShell32:
+        def __init__(self, result):
+            self._result = result
+
+        def SetCurrentProcessExplicitAppUserModelID(self, app_id):  # pylint: disable=invalid-name
+            seen.append(app_id)
+            if isinstance(self._result, Exception):
+                raise self._result
+            return self._result
+
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    monkeypatch.setattr(
+        cg.ctypes,
+        'windll',
+        SimpleNamespace(shell32=_FakeShell32(0)),
+        raising=False,
+    )
+    assert cg.configure_windows_app_id() is True
+    assert seen == [cg.WINDOWS_APP_USER_MODEL_ID]
+
+    monkeypatch.setattr(
+        cg.ctypes,
+        'windll',
+        SimpleNamespace(shell32=_FakeShell32(1)),
+        raising=False,
+    )
+    assert cg.configure_windows_app_id() is False
+
+    monkeypatch.setattr(
+        cg.ctypes,
+        'windll',
+        SimpleNamespace(shell32=_FakeShell32(OSError('boom'))),
+        raising=False,
+    )
+    assert cg.configure_windows_app_id() is False
+
+    monkeypatch.setattr(cg.ctypes, 'windll', SimpleNamespace(), raising=False)
+    assert cg.configure_windows_app_id() is False
+
+    # create_hidpi_root invokes configure_windows_app_id before creating root
+    order: list[str] = []
+    monkeypatch.setattr(cg, 'enable_hidpi_awareness', lambda: order.append('dpi'))
+    monkeypatch.setattr(cg, 'configure_windows_app_id', lambda: order.append('app_id'))
+    monkeypatch.setattr(cg, 'configure_hidpi_scaling', lambda _root: order.append('scale'))
+    fake_root = _FakeRoot()
+    assert cg.create_hidpi_root(lambda: (order.append('root'), fake_root)[1]) is fake_root
+    assert order == ['dpi', 'app_id', 'root', 'scale']
+
+
+def test_configure_window_icon_sets_default_multi_size_icon_and_falls_back(monkeypatch):
+    import tobes_ui.common_gui as cg  # pylint: disable=import-outside-toplevel
+    from tobes_ui.ui_elements import APP_ICON_SIZES  # pylint: disable=import-outside-toplevel
+
+    # Headless fake root lacking iconphoto/tk safely no-ops
+    assert cg.configure_window_icon(_FakeRoot()) is False
+
+    # Stub root records iconphoto(True, *photos) and retains references
+    calls: list[tuple[bool, tuple[object, ...]]] = []
+
+    class _StubIconRoot:
+        def __init__(self, exc=None):
+            self.tk = object()
+            self._exc = exc
+
+        def iconphoto(self, default, *photos):
+            if self._exc is not None:
+                raise self._exc
+            calls.append((default, photos))
+
+    fake_photos = tuple(SimpleNamespace(width=lambda s=s: s, height=lambda s=s: s)
+                        for s in APP_ICON_SIZES)
+    monkeypatch.setattr(
+        cg,
+        'load_app_icon_photos',
+        lambda _master, name='app_icon': (
+            (_ for _ in ()).throw(FileNotFoundError(name))
+            if name == 'missing'
+            else fake_photos
+        ),
+    )
+
+    stub = _StubIconRoot()
+    assert cg.configure_window_icon(stub) is True
+    assert calls == [(True, fake_photos)]
+    assert getattr(stub, '_app_icon_photos') == fake_photos
+
+    assert cg.configure_window_icon(stub, icon_name='missing') is False
+    assert cg.configure_window_icon(_StubIconRoot(exc=tk.TclError('bad'))) is False
+
+    # Restore real loader for live-Tk verification
+    monkeypatch.undo()
+    root = _hidden_tk_root()
+    try:
+        configure_window(root, 'Icon Test', lambda: None)
+        photos = getattr(root, '_app_icon_photos')
+        assert [(p.width(), p.height()) for p in photos] == [(s, s) for s in APP_ICON_SIZES]
+        child = tk.Toplevel(root)
+        child.withdraw()
+        child.destroy()
+    finally:
+        root.destroy()
+
+    # Empty-state PlotGUI startup attaches the multi-resolution app icon
+    root = _hidden_tk_root()
+    gui = PlotGUI(root, spectrometer=None)
+    try:
+        photos = getattr(root, '_app_icon_photos')
+        assert [(p.width(), p.height()) for p in photos] == [(s, s) for s in APP_ICON_SIZES]
+    finally:
+        gui.close()

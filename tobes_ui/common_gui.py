@@ -23,9 +23,11 @@ from tobes_ui.common import (
 from tobes_ui.logger import LOGGER
 from tobes_ui.spectrometer import CaptureError, ExposureMode, Spectrum
 from tobes_ui.types import RefreshType
+from tobes_ui.ui_elements import APP_ICON_NAME, load_app_icon_photos
 
 DEFAULT_GEOMETRY = "1024x680"
 DEFAULT_MINSIZE = (800, 520)
+WINDOWS_APP_USER_MODEL_ID = 'org.wejn.tobes_ui'
 _GEOMETRY_RE = re.compile(r'^(\d+)x(\d+)$')
 _XFT_DPI_RE = re.compile(r'^Xft\.dpi:\s*([0-9]+(?:\.[0-9]+)?)$', re.MULTILINE)
 
@@ -102,9 +104,21 @@ def configure_hidpi_scaling(root) -> float | None:
     return xft_dpi
 
 
+def configure_windows_app_id(app_id: str = WINDOWS_APP_USER_MODEL_ID) -> bool:
+    """Set explicit Windows AppUserModelID so the taskbar uses our custom icon."""
+    if sys.platform != 'win32':
+        return False
+    try:
+        shell32 = ctypes.windll.shell32  # type: ignore[attr-defined]
+        return shell32.SetCurrentProcessExplicitAppUserModelID(app_id) == 0
+    except (AttributeError, OSError):
+        return False
+
+
 def create_hidpi_root(tk_factory: Callable[[], tk.Tk] | None = None) -> tk.Tk:
     """Enable HiDPI awareness, create a Tk root window, and configure X11 scaling."""
     enable_hidpi_awareness()
+    configure_windows_app_id()
     root = (tk.Tk if tk_factory is None else tk_factory)()
     configure_hidpi_scaling(root)
     return root
@@ -144,6 +158,7 @@ def attach_window_dpi_awareness(
             if new_dpi > 0:
                 root.tk.call('tk', 'scaling', new_dpi / 72.0)
             configure_default_styles(root)
+            configure_window_icon(root)
             if on_dpi_change is not None:
                 on_dpi_change()
         except tk.TclError:
@@ -203,6 +218,22 @@ def _resolve_window_sizing(
     return (geometry, (min_w, min_h))
 
 
+def configure_window_icon(root, *, icon_name: str = APP_ICON_NAME) -> bool:
+    """Attach multi-resolution app icons (largest first) to ``root`` and child windows."""
+    if not (hasattr(root, 'iconphoto') and hasattr(root, 'tk')):
+        return False
+    try:
+        photos = load_app_icon_photos(root, name=icon_name)
+        if not photos:
+            return False
+        root.iconphoto(True, *photos)
+    except (tk.TclError, OSError, ValueError) as exc:
+        LOGGER.debug("Failed to set window icon %r: %s", icon_name, exc)
+        return False
+    setattr(root, '_app_icon_photos', photos)
+    return True
+
+
 def configure_window(  # pylint: disable=too-many-arguments
     root,
     title: str,
@@ -212,7 +243,7 @@ def configure_window(  # pylint: disable=too-many-arguments
     minsize: tuple[int, int] = DEFAULT_MINSIZE,
     scale_geometry: bool = True,
 ) -> None:
-    """Configure standard window title, geometry, minsize, and close protocol."""
+    """Configure standard window title, geometry, minsize, icon, and close protocol."""
     root.title(title)
     root.protocol("WM_DELETE_WINDOW", on_close)
     effective_geometry, effective_minsize = _resolve_window_sizing(
@@ -220,6 +251,7 @@ def configure_window(  # pylint: disable=too-many-arguments
     )
     root.geometry(effective_geometry)
     root.minsize(*effective_minsize)
+    configure_window_icon(root)
 
 
 def configure_default_styles(root) -> None:

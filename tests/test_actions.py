@@ -1004,11 +1004,43 @@ def test_packaged_icons_are_96x96_rgba():
 
     icon_dir = Path('tobes_ui/icons')
     pngs = sorted(icon_dir.glob('*.png'))
-    assert len(pngs) == 29
-    for path in pngs:
+    app_icon = icon_dir / 'app_icon.png'
+    assert app_icon in pngs
+    with Image.open(app_icon) as img:
+        assert img.size == (256, 256), f'{app_icon.name} has size {img.size}'
+        assert img.mode == 'RGBA', f'{app_icon.name} has mode {img.mode}'
+        alpha_min, alpha_max = img.getchannel('A').getextrema()
+        assert alpha_min == 0 and alpha_max == 255
+
+    ui_pngs = [p for p in pngs if p.name != 'app_icon.png']
+    assert len(ui_pngs) == 29
+    for path in ui_pngs:
         with Image.open(path) as img:
             assert img.size == (96, 96), f'{path.name} has size {img.size}'
             assert img.mode == 'RGBA', f'{path.name} has mode {img.mode}'
+
+
+def test_load_app_icon_photos_returns_descending_hidpi_sizes():
+    from tobes_ui.ui_elements import (  # pylint: disable=import-outside-toplevel
+        APP_ICON_SIZES,
+        load_app_icon_photos,
+    )
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Tk display unavailable: {exc}')
+    root.withdraw()
+    try:
+        photos = load_app_icon_photos(root)
+        assert len(photos) == len(APP_ICON_SIZES)
+        dims = [(p.width(), p.height()) for p in photos]
+        assert dims == [(s, s) for s in APP_ICON_SIZES]
+        assert APP_ICON_SIZES == tuple(sorted(APP_ICON_SIZES, reverse=True))
+        assert APP_ICON_SIZES[0] == 256
+        assert APP_ICON_SIZES[-1] == 16
+    finally:
+        root.destroy()
 
 
 def test_icon_pixel_size_scales_with_dpi_and_falls_back_cleanly(monkeypatch):
