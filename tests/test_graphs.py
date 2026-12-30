@@ -1978,7 +1978,10 @@ def test_dark_subtraction_xy_and_overlay():
     assert ovl._ratio_guide.get_visible() is False
     assert canvas.axis.get_ylabel() == 'Counts (inspecting dark)'
     assert list(ovl._line_pool.get(dark_item.uid).artist.get_ydata())[0] == pytest.approx(10.0)
-    assert list(ovl._line_pool.get(sig_item.uid).artist.get_ydata())[0] == pytest.approx(40.0)
+    assert list(ovl._line_pool.get(sig_item.uid).artist.get_ydata())[0] == pytest.approx(50.0)
+    ovl.apply_options('reference_scale', {'mode': 'none', 'wavelength': 550})
+    assert canvas.axis.get_ylabel() == 'Counts (inspecting dark)'
+    assert list(ovl._line_pool.get(sig_item.uid).artist.get_ydata())[0] == pytest.approx(50.0)
     ovl.destroy()
 
 

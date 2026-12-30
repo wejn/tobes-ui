@@ -429,10 +429,10 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
     ) -> str:
         base_ylabel = self._resolve_base_ylabel(visible_items)
         ref_mode = self._ref_mode
-        if ref_mode == 'none':
-            return base_ylabel
         if self._inspecting_dark:
             return f'{base_ylabel} (inspecting dark)'
+        if ref_mode == 'none':
+            return base_ylabel
         if not scaling_active:
             return self._inactive_ylabel(base_ylabel, ref_mode, ref_spec, ref_base_empty)
         return self._resolve_active_ylabel(base_ylabel, ref_mode, ref_spec)
@@ -525,11 +525,25 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return self._primary_key(spectrum), spectrum, needs_ref
         return None, None, False
 
+    def _resolve_plot_inputs(self, spectrum, additional_items):
+        inspecting_dark = bool(
+            self._subtract_dark and self._is_dark_entry(spectrum, self._primary_key(spectrum))
+        )
+        self._inspecting_dark = inspecting_dark
+        if inspecting_dark:
+            raw_spec, raw_items = self._raw_last_data
+            return (raw_spec if raw_spec is not None else spectrum), raw_items, self._raw_reference
+        return spectrum, additional_items, self._reference
+
     def _update(self, spectrum, additional_items, *, update_x_limit: bool = True):  # pylint: disable=arguments-differ,too-many-locals
         """Update visible overlay lines, scaling guides, limits, and legend."""
         use_raw = self._use_raw
-        current_no_dark_overlap = self._current_no_dark_overlap(spectrum, use_raw)
-        visible_items = self._collect_visible_items(spectrum, additional_items, use_raw)
+        plot_spectrum, plot_items, explicit_ref = self._resolve_plot_inputs(
+            spectrum, additional_items
+        )
+        inspecting_dark = self._inspecting_dark
+        current_no_dark_overlap = self._current_no_dark_overlap(plot_spectrum, use_raw)
+        visible_items = self._collect_visible_items(plot_spectrum, plot_items, use_raw)
         if not visible_items:
             self._clear()
             if current_no_dark_overlap:
@@ -538,18 +552,13 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 self._axis.set_ylabel(f'{raw_spec.y_axis or self.DEFAULT_YLABEL} (no dark overlap)')
             return
 
-        explicit_ref = self._reference
         explicit_ref_key = item_key(explicit_ref) if explicit_ref is not None else None
         explicit_ref_spec = extract_spectrum(explicit_ref) if explicit_ref is not None else None
         dark_key = item_key(self._dark) if self._dark is not None else None
-        inspecting_dark = bool(
-            self._subtract_dark and self._is_dark_entry(spectrum, self._primary_key(spectrum))
-        )
-        self._inspecting_dark = inspecting_dark
         effective_mode = 'none' if inspecting_dark else self._ref_mode
         needs_ref = effective_mode not in REFERENCE_FREE_MODES
         scale_ref_key, scale_ref_spec, self._using_current_ref = self._resolve_scale_ref(
-            spectrum, visible_items, explicit_ref_key, explicit_ref_spec, needs_ref
+            plot_spectrum, visible_items, explicit_ref_key, explicit_ref_spec, needs_ref
         )
         self._scale_ref_key = scale_ref_key
         match_wl = self._match_wavelength

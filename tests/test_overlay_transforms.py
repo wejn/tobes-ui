@@ -338,8 +338,7 @@ def _assert_dark_combo_invariants(ovl, canvas, dark_cfg, dark_uid, mode):
         assert ovl._scaling_active is False
         assert ovl._ratio_guide.get_visible() is False
         assert ovl._match_guide.get_visible() is False
-        if mode != 'none':
-            assert canvas.axis.get_ylabel() == 'Counts (inspecting dark)'
+        assert canvas.axis.get_ylabel() == 'Counts (inspecting dark)'
 
 
 def test_role_axis_scale_overlay_matrix_and_blackbody_xlim_sync():
@@ -928,6 +927,11 @@ def test_dark_alias_live_snapshot_and_raw_primary_suspend_transforms():
         live_series = ovl._plotted_series[state.live_item.uid]
         assert live_series.bounds.y_min > 0.0
         assert np.allclose(live_series.values, dark_i.spectrum.series(raw=False).values, atol=1e-12)
+        assert np.allclose(
+            ovl._plotted_series[ref_i.uid].values,
+            ref_i.spectrum.series(raw=False).values,
+            atol=1e-12,
+        )
         assert ovl._line_pool.get(hist_dark.uid) is None
 
         # Non-current live alias of Dark is also omitted when viewing Sample
