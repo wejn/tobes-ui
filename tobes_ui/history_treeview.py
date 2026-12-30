@@ -2,7 +2,7 @@
 
 # pylint: disable=too-many-ancestors,too-many-lines
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial, wraps
 from typing import Literal
@@ -95,6 +95,7 @@ _HEADING_TOOLTIPS = {
         "Role (R): R active reference, dot regular\n"
         "Heading click: Right-click=clear reference"
     ),
+    'color': "Color: curve color in Overlay graph",
     'name': "Name: spectrum title (bold=current, green=live, gray=hidden)",
 }
 
@@ -108,6 +109,7 @@ _CELL_COL_HINTS = {
     'locked': "Double-click lock: toggle lock (protects from history eviction)",
     'unsaved': "Double-click U dot: save spectrum as JSON",
     'role': "Double-click R: set/clear reference spectrum",
+    'color': "Overlay curve color (double-click to select)",
     'name': "Double-click Name: select as active spectrum",
 }
 
@@ -253,6 +255,8 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         self._iid_to_uid = {}  # insertion index to unique id
         self._iid_to_badge_state: dict[str, BadgeState] = {}
         self._selected_iids: set[str] = set()
+        self._item_colors: dict[int, str] = {}
+        self._show_color_slot: bool = False
         self._badge_metrics = compute_badge_metrics(1.0)
         self._badge_cache: BadgeImageCache | None = None
         self._context_menu: tk.Menu | None = None
@@ -330,7 +334,9 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         measure_fonts = (default_font, bold_font, heading_font)
         self._name_measure_fonts = (bold_font, heading_font)
         eff_scale = max(1.0, float(ui_dpi_scale(self)))
-        metrics = compute_badge_metrics(eff_scale)
+        metrics = compute_badge_metrics(
+            eff_scale, include_color=getattr(self, '_show_color_slot', False)
+        )
         linespace = max(default_font.metrics('linespace'), bold_font.metrics('linespace'))
         self._apply_badge_style(style, eff_scale, metrics, linespace)
 
@@ -447,13 +453,74 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
         return None
 
     def _badge_state_for(self, item: CapturedSpectrum, *, selected: bool = False) -> BadgeState:
+        show_color = getattr(self, '_show_color_slot', False)
+        item_colors = getattr(self, '_item_colors', {})
         return BadgeState(
             visible=bool(item.visible),
             locked=bool(item.locked),
             unsaved=bool(item.dirty),
             role=self._role_for(item),
             selected=selected,
+            color=item_colors.get(item.uid) if show_color else None,
         )
+
+    def _update_changed_row_colors(
+        self, old_colors: dict[int, str], new_colors: dict[int, str]
+    ) -> None:
+        cache = getattr(self, '_badge_cache', None)
+        if cache is None:
+            return
+        states = getattr(self, '_iid_to_badge_state', None)
+        selected_iids = getattr(self, '_selected_iids', set())
+        for uid in set(old_colors) | set(new_colors):
+            if old_colors.get(uid) == new_colors.get(uid):
+                continue
+            iid = self._uid_to_iid.get(uid)
+            if iid is None or not self.exists(iid):
+                continue
+            sel = iid in selected_iids
+            item = self._item_for_iid(iid)
+            if item is not None:
+                state = self._badge_state_for(item, selected=sel)
+            else:
+                prev = states.get(iid, BadgeState()) if states is not None else BadgeState()
+                state = replace(prev, selected=sel, color=new_colors.get(uid))
+            if states is not None:
+                states[iid] = state
+            self.item(iid, image=cache.row_photo(state))
+        if states is not None:
+            cache.prune(set(states.values()))
+
+    def set_item_colors(self, colors: Mapping[int, str] | None) -> bool:
+        """Show/hide the 5th color swatch slot and update per-row curve colors.
+
+        Returns True when the ``#0`` badge column width changed.
+        """
+        new_show = colors is not None
+        new_colors = dict(colors) if colors is not None else {}
+        old_show = getattr(self, '_show_color_slot', False)
+        old_colors = getattr(self, '_item_colors', {})
+
+        if new_show != old_show:
+            self._show_color_slot = new_show
+            self._item_colors = new_colors
+            eff_scale = max(1.0, float(ui_dpi_scale(self)))
+            metrics = compute_badge_metrics(eff_scale, include_color=new_show)
+            new_cache = BadgeImageCache(self, metrics)
+            self.heading('#0', text='', image=new_cache.header_photo(), anchor='w')
+            self.column('#0', width=metrics.column_width, minwidth=metrics.column_width,
+                        anchor='w', stretch=False)
+            self._refresh_row_images(new_cache)
+            self._badge_metrics = metrics
+            self._badge_cache = new_cache
+            return True
+
+        if new_colors == old_colors:
+            return False
+
+        self._item_colors = new_colors
+        self._update_changed_row_colors(old_colors, new_colors)
+        return False
 
     def _sync_selection_badges(self) -> None:
         """Swap row badge strip images for rows whose selection state changed."""
@@ -810,7 +877,7 @@ class HistoryTreeview(ttk.Treeview):  # pylint: disable=too-many-ancestors,too-m
                     self._invoke(cb.on_dark_change, [uid], mode='toggle')
                 else:
                     self._invoke(cb.on_reference_change, [uid], mode='toggle')
-            case 'name':
+            case 'name' | 'color':
                 self._invoke(cb.on_select, [uid])
             case _:
                 LOGGER.debug('action %s has no dblclick handler', col_key)

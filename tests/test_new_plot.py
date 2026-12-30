@@ -1410,3 +1410,68 @@ def test_history_navigation_calls_see_current():
         assert ht.see_current_calls == 7
     finally:
         gui._graph.destroy()
+
+
+def test_plot_gui_syncs_overlay_item_colors_to_history():
+    from tobes_ui.app_settings import AppSettings  # pylint: disable=import-outside-toplevel
+    from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import RefreshType  # pylint: disable=import-outside-toplevel
+    from tests.gui_helpers import FakePlotView, HeadlessRoot  # pylint: disable=import-outside-toplevel
+
+    root = HeadlessRoot()
+    view = FakePlotView(
+        root,
+        plot_area=PlotAreaWidgets(plot_canvas=make_canvas()),
+        initial_title=PlotGUI.APP_TITLE,
+    )
+    gui = PlotGUI(
+        root,
+        spectrometer=None,
+        initial_data={},
+        graph_type=GraphType.LINE,
+        refresh_type=RefreshType.DISABLED,
+        graph_options_store=GraphOptionsStore(),
+        view=view,
+    )
+    try:
+        # Empty history in Line mode -> None; switching to Overlay -> empty dict {}
+        assert view.history_item_colors is None
+        gui.action_set_graph_type(GraphType.OVERLAY)
+        assert isinstance(view.history_item_colors, dict) and not view.history_item_colors
+
+        for name, val in (('Cur', 100.0), ('Ref', 120.0), ('Dark', 2.0)):
+            spec = make_spectrum({400: 10.0, 550: val, 700: 20.0}, name=name)
+            gui._apply_state_change(gui._state.add_loaded(None, spec, dirty=False), name)
+        u_cur, u_ref, u_dark = (e.uid for e in gui._state.history.entries())
+
+        # Make all visible so Overlay plots them all
+        gui.action_visibility_change([u_cur, u_ref, u_dark], mode='set')
+        gui.action_select([u_cur])
+        assert isinstance(view.history_item_colors, dict)
+        assert set(view.history_item_colors.keys()) == {u_cur, u_ref, u_dark}
+
+        # Setting ref uses ref_line_spec.color
+        gui.apply_app_settings(AppSettings(ref_line_color='#00aa55'))
+        gui.action_reference_change([u_ref], mode='set')
+        assert isinstance(view.history_item_colors, dict)
+        assert view.history_item_colors[u_ref] == '#00aa55'
+
+        # Setting dark with subtract_dark=True omits dark's swatch; turning it off restores it
+        gui.action_dark_change([u_dark], mode='set')
+        assert isinstance(view.history_item_colors, dict)
+        assert u_dark not in view.history_item_colors
+        gui._on_graph_option_change('display', {'raw_data': False, 'subtract_dark': False})
+        assert isinstance(view.history_item_colors, dict)
+        assert u_dark in view.history_item_colors
+
+        # Changing overlay palette updates swatches immediately
+        old_cur_color = view.history_item_colors[u_cur]
+        gui.apply_app_settings(AppSettings(ref_line_color='#00aa55', overlay_palette='dark2'))
+        assert isinstance(view.history_item_colors, dict)
+        assert view.history_item_colors[u_cur] != old_cur_color
+
+        # Switching back to Line clears color slot (None)
+        gui.action_set_graph_type(GraphType.LINE)
+        assert view.history_item_colors is None
+    finally:
+        gui.close()

@@ -152,3 +152,83 @@ def test_badge_image_cache_creates_and_reuses_photoimages():
         assert r1.height() == metrics.strip_height
     finally:
         root.destroy()
+
+
+def test_color_slot_metrics_and_slot_at_x():
+    from tobes_ui.history_badges import FLAG_SLOTS_WITH_COLOR  # pylint: disable=import-outside-toplevel
+
+    m4 = compute_badge_metrics(1.0)
+    m5 = compute_badge_metrics(1.0, include_color=True)
+    m5_hi = compute_badge_metrics(2.0, include_color=True)
+
+    assert m4.slots == FLAG_SLOTS
+    assert m5.slots == FLAG_SLOTS_WITH_COLOR
+    assert m5.strip_width == m4.strip_width + m5.slot_w + m5.slot_gap
+    assert m5.column_width == m4.column_width + m5.slot_w + m5.slot_gap
+    assert m5_hi.column_width > m5.column_width
+    assert m5.slot_at_x(m5.slot_center_x('color')) == 'color'
+    assert m5.slot_at_x(m5.column_width - 1) == 'color'
+    assert m5.slot_at_x(m5.column_width) is None
+
+
+def test_color_swatch_rendering_and_contrast():
+    m4 = compute_badge_metrics(1.0)
+    m5 = compute_badge_metrics(1.0, include_color=True)
+
+    # Color ignored when include_color=False so 4-slot PNGs remain identical
+    base = render_row_strip_png(BadgeState(color=None), m4)
+    assert render_row_strip_png(BadgeState(color='#1f77b4'), m4) == base
+
+    header5 = render_header_strip_png(m5)
+    with Image.open(io.BytesIO(header5)) as img:
+        assert img.size == (m5.strip_width, m5.strip_height)
+
+    # Distinct colors produce distinct PNGs; None and invalid hex stay transparent in 5th slot
+    png_none = render_row_strip_png(BadgeState(color=None), m5)
+    png_bad = render_row_strip_png(BadgeState(color='not-a-hex'), m5)
+    assert png_none == png_bad
+    png_blue = render_row_strip_png(BadgeState(color='#1f77b4'), m5)
+    png_short = render_row_strip_png(BadgeState(color='#f00'), m5)
+    assert png_blue != png_none
+    assert png_short != png_blue
+
+    x0, x1 = m5.slot_x_range(4)
+    with Image.open(io.BytesIO(png_none)) as img_none:
+        raw_none = img_none.crop((x0, 0, x1, m5.strip_height)).tobytes()
+        assert all(a == 0 for a in raw_none[3::4])
+
+    # Contrast checks: pale yellow on white (unselected) and near-black on selection blue
+    def _color_slot_dist(state: BadgeState, bg: tuple[int, int, int]) -> float:
+        with Image.open(io.BytesIO(render_row_strip_png(state, m5))) as img:
+            raw = img.crop((x0, 0, x1, m5.strip_height)).tobytes()
+        best = 0.0
+        for idx in range(0, len(raw), 4):
+            if raw[idx + 3] < 10:
+                continue
+            alpha = raw[idx + 3] / 255.0
+            comp = tuple(ch * alpha + bch * (1.0 - alpha) for ch, bch in zip(raw[idx:idx + 3], bg))
+            best = max(best, sum((c - bch) ** 2 for c, bch in zip(comp, bg)) ** 0.5)
+        return best
+
+    assert _color_slot_dist(BadgeState(color='#f0e442', selected=False), (255, 255, 255)) > 110.0
+    assert _color_slot_dist(BadgeState(color='#111111', selected=True), (74, 105, 132)) > 110.0
+
+
+def test_badge_image_cache_prune_keeps_active_states():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Cannot open Tk display: {exc}')
+        return
+    try:
+        root.withdraw()
+        cache = BadgeImageCache(root, compute_badge_metrics(1.0, include_color=True))
+        active = BadgeState(color='#1f77b4')
+        stale = BadgeState(color='#ff7f0e')
+        p_active = cache.row_photo(active)
+        cache.row_photo(stale)
+        cache.prune({active}, max_entries=1)
+        assert cache.row_photo(active) is p_active
+        assert stale not in cache._rows  # pylint: disable=protected-access
+    finally:
+        root.destroy()

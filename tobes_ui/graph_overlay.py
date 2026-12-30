@@ -4,6 +4,7 @@
 
 import math
 
+import matplotlib.colors as mcolors
 from matplotlib.font_manager import FontProperties
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
@@ -170,6 +171,16 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             self._sync_legend()
             changed = True
         return changed
+
+    def item_colors(self) -> dict[int, str]:
+        """Return rendered hex colors keyed by item UID for plotted overlay curves."""
+        return {
+            key: mcolors.to_hex(entry.artist.get_color())
+            for key, entry in self._line_pool.items()
+            if isinstance(key, int)
+            and (series := self._plotted_series.get(key)) is not None
+            and not series.empty
+        }
 
     def _style_token_for(self, is_current: bool, is_ref: bool) -> tuple:
         if is_ref:

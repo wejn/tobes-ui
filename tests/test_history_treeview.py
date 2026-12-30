@@ -1038,3 +1038,50 @@ def test_plot_gui_history_navigation_buttons_and_hotkeys_scroll_treeview(tk_root
         gui.close()
         if win.winfo_exists():
             win.destroy()
+
+
+def test_history_treeview_color_swatch_slot_lifecycle(tk_root):
+    tv, item_a, item_b, _ref_uids, _dark_uids, calls = _make_context_menu_fixture(tk_root)
+    iid_a = tv._uid_to_iid[item_a.uid]
+    iid_b = tv._uid_to_iid[item_b.uid]
+
+    base_metrics = compute_badge_metrics(float(tv._metrics.scale))
+    color_metrics = compute_badge_metrics(float(tv._metrics.scale), include_color=True)
+    assert int(tv.column('#0')['width']) == base_metrics.column_width
+
+    # Enabling color slot widens #0 and populates per-row BadgeState.color
+    assert tv.set_item_colors({item_a.uid: '#1f77b4'}) is True
+    assert int(tv.column('#0')['width']) == color_metrics.column_width
+    assert int(tv.column('#0')['minwidth']) == color_metrics.column_width
+    assert tv._iid_to_badge_state[iid_a].color == '#1f77b4'
+    assert tv._iid_to_badge_state[iid_b].color is None
+
+    # refresh_columns preserves the active 5-slot layout
+    tv.refresh_columns()
+    assert int(tv.column('#0')['width']) == color_metrics.column_width
+    assert tv._iid_to_badge_state[iid_a].color == '#1f77b4'
+
+    # Updating colors without changing slot visibility returns False and updates target row
+    img_a_before = str(tv.item(iid_a, 'image'))
+    assert tv.set_item_colors({item_a.uid: '#1f77b4'}) is False
+    assert tv.set_item_colors({item_a.uid: '#d62728', item_b.uid: '#2ca02c'}) is False
+    assert tv._iid_to_badge_state[iid_a].color == '#d62728'
+    assert tv._iid_to_badge_state[iid_b].color == '#2ca02c'
+    assert str(tv.item(iid_a, 'image')) != img_a_before
+
+    # Color slot tooltip and double-click selection
+    assert 'Color:' in tv.tooltip_text_for('heading', 'color', None)
+    assert 'Overlay curve color' in tv.tooltip_text_for('tree', 'color', iid_a)
+    color_x = tv._metrics.slot_center_x('color')
+    tv.identify_region = lambda _x, _y: 'tree'
+    tv.identify_row = lambda _y: iid_b
+    tv.identify_column = lambda _x: '#0'
+    tv.bbox = lambda _iid, _col='#0': (0, 20, tv._metrics.column_width, 20)
+    tv._on_double_click(SimpleNamespace(x=color_x, y=25, num=1, state=0))
+    assert calls == [('select', [item_b.uid])]
+
+    # Disabling color slot (non-Overlay graph) shrinks #0 back and clears colors
+    assert tv.set_item_colors(None) is True
+    assert int(tv.column('#0')['width']) == base_metrics.column_width
+    assert tv._iid_to_badge_state[iid_a].color is None
+    assert tv._iid_to_badge_state[iid_b].color is None

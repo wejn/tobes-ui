@@ -293,6 +293,10 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         """Apply relevant AppSettings changes; return True if graph needs redraw."""
         return False
 
+    def item_colors(self) -> dict[int, str] | None:
+        """Return rendered hex colors keyed by item UID, or None if not applicable."""
+        return None
+
     def redraw(self):
         """Invalidate cached cursor background and queue a full canvas redraw."""
         if self._cursor is not None:

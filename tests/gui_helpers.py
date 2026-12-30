@@ -227,6 +227,7 @@ class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-pub
         self.capture_options_visible = False
         self.graph_options_visible = False
         self.history_sash: int | None = None
+        self.history_item_colors: dict[int, str] | None = None
 
     def build(self, _config) -> None:
         """Accept config cleanly without creating Tk widgets."""
@@ -337,6 +338,14 @@ class FakePlotView:  # pylint: disable=too-many-instance-attributes,too-many-pub
         """Forward item update to optional HistoryTreeview stub."""
         if self.history.table is not None:
             self.history.table.update_item(item)
+
+    def set_history_item_colors(self, colors: dict[int, str] | None) -> None:
+        """Record overlay curve color swatches and forward to optional HistoryTreeview stub."""
+        self.history_item_colors = None if colors is None else dict(colors)
+        table = self.history.table
+        setter = getattr(table, 'set_item_colors', None)
+        if callable(setter):
+            setter(colors)
 
     def history_natural_width(self) -> int:
         """Compute natural history panel width from optional stubs."""
@@ -477,6 +486,7 @@ def attach_fake_view_widgets(view) -> None:
         update_item=lambda *_a, **_kw: None,
         select_item=lambda *_a, **_kw: None,
         see_current=lambda *_a, **_kw: None,
+        set_item_colors=lambda *_a, **_kw: False,
     )
     view.plot_area.plot_canvas = SimpleNamespace()
     view.plot_area.xaxis_zoom = SimpleNamespace(

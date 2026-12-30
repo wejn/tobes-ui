@@ -719,6 +719,16 @@ class PlotView:  # pylint: disable=too-many-public-methods
         """Update ``item`` row in HistoryTreeview."""
         self.history.table.update_item(item)
 
+    def set_history_item_colors(self, colors: dict[int, str] | None) -> None:
+        """Update optional overlay curve color swatches in HistoryTreeview."""
+        width_changed = self.history.table.set_item_colors(colors)
+        if (
+            width_changed
+            and self.plot_area.main_frame is not None
+            and self.history.frame is not None
+        ):
+            self.plot_area.main_frame.refresh_collapsible_bounds(self.history.frame)
+
     def history_natural_width(self) -> int:
         """Return width needed to show full history entry names without truncation."""
         base = self.history.frame.winfo_reqwidth()

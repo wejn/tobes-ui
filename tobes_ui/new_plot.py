@@ -168,6 +168,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 self._view.set_zoom_disabled(not self._graph.zoomable)
             self._update_bottom_labels()
             self._update_window_title()
+            self._sync_history_item_colors()
 
         self.action_set_refresh(
             self._acquisition.refresh_type
@@ -456,6 +457,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             self._view.reload_icons()
 
         if self._graph is not None and self._graph.apply_app_settings(settings):
+            self._sync_history_item_colors()
             self._graph.redraw()
 
         if persist:
@@ -750,10 +752,19 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
             self._state.dark,
         )
 
+    def _sync_history_item_colors(self) -> None:
+        colors = (
+            self._graph.item_colors()
+            if self._graph is not None and hasattr(self._graph, 'item_colors')
+            else None
+        )
+        self._view.set_history_item_colors(colors)
+
     def _finalize_graph_render(self, descriptor: str) -> None:
         """Sync labels, window title, zoom limits, and draw the populated graph."""
         self._update_bottom_labels()
         self._update_window_title()
+        self._sync_history_item_colors()
 
         if self._graph.zoomable:
             self._view.sync_zoom_limits(
@@ -799,6 +810,7 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 reset_zoom=result.reset_zoom or self._view.zoom_showing_all(),
             )
         if result.redraw:
+            self._sync_history_item_colors()
             self._graph.redraw()
 
     def _update_bottom_labels(self):
