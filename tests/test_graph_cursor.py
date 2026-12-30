@@ -228,8 +228,10 @@ def test_graph_overlay_cursor_diff_table_and_legend_toggle():
 
     # 2. Multi-curve without reference: current is (baseline ), others show % diff
     graph.update(cur.spectrum, [c2, c3], current_item=cur)
-    text = graph._cursor._annot.get_text()
-    assert graph._cursor._annot.get_fontfamily() == ['monospace']
+    assert graph._cursor._rich_box is not None
+    assert graph._cursor._rich_box.artist.get_visible() is True
+    assert graph._cursor._annot.get_visible() is False
+    text = graph._cursor.tooltip_text()
     lines = text.splitlines()
     assert lines[0] == 'λ: 550.0 nm'
     assert 'cur' in lines[1] and '(baseline )' in lines[1]
@@ -239,13 +241,13 @@ def test_graph_overlay_cursor_diff_table_and_legend_toggle():
     # 3. Visible reference switches baseline to reference and keeps table when legend hidden
     graph.apply_options('display', {'raw_data': False, 'show_legend': False})
     graph.update(cur.spectrum, [c2, c3], current_item=cur, reference=c2)
-    ref_lines = graph._cursor._annot.get_text().splitlines()
+    ref_lines = graph._cursor.tooltip_text().splitlines()
     assert 'cur' in ref_lines[1] and '(   -50.0%)' in ref_lines[1]
     assert 'double [ref]' in ref_lines[2] and '(   ref   )' in ref_lines[2]
 
     # 4. Raw mode uses :.2f nm precision for overlay cursor header
     graph.apply_options('display', {'raw_data': True, 'show_legend': False})
-    assert graph._cursor._annot.get_text().splitlines()[0] == 'λ: 550.00 nm'
+    assert graph._cursor.tooltip_text().splitlines()[0] == 'λ: 550.00 nm'
 
 
 def test_graph_overlay_cursor_scaling_gaps_and_row_cap():
@@ -270,7 +272,7 @@ def test_graph_overlay_cursor_scaling_gaps_and_row_cap():
     graph.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550})
     graph.update(cur.spectrum, [c2], current_item=cur, reference=hidden_ref)
     assert graph.on_motion(_motion(ax, 550.0)) is True
-    ratio_lines = graph._cursor._annot.get_text().splitlines()
+    ratio_lines = graph._cursor.tooltip_text().splitlines()
     assert 'cur' in ratio_lines[1] and '2.0000' in ratio_lines[1]
     assert '(  +100.0%)' in ratio_lines[1]
     assert 'double' in ratio_lines[2] and '4.0000' in ratio_lines[2]
@@ -290,7 +292,7 @@ def test_graph_overlay_cursor_scaling_gaps_and_row_cap():
     graph.apply_options('reference_scale', {'mode': 'none', 'wavelength': 550})
     graph.update(cur_partial.spectrum, [c2], current_item=cur_partial)
     assert graph.on_motion(_motion(ax, 400.0)) is True
-    gap_lines = graph._cursor._annot.get_text().splitlines()
+    gap_lines = graph._cursor.tooltip_text().splitlines()
     assert 'n/a' in gap_lines[1] and '(baseline )' in gap_lines[1]
     assert '100.0000' in gap_lines[2] and '(   n/a   )' in gap_lines[2]
     assert graph._cursor._dot.get_visible() is False
@@ -299,7 +301,7 @@ def test_graph_overlay_cursor_scaling_gaps_and_row_cap():
     graph.apply_options('reference_scale', {'mode': 'match', 'wavelength': 550})
     graph.update(cur.spectrum, [c2], current_item=cur, reference=hidden_ref)
     assert graph.on_motion(_motion(ax, 550.0)) is True
-    match_lines = graph._cursor._annot.get_text().splitlines()
+    match_lines = graph._cursor.tooltip_text().splitlines()
     assert '50.0000' in match_lines[1] and '(    +0.0%)' in match_lines[1]
 
     # 3. > MAX_LEGEND_ITEMS curves caps table and appends '+ N more'
@@ -312,7 +314,7 @@ def test_graph_overlay_cursor_scaling_gaps_and_row_cap():
     ]
     graph.apply_options('reference_scale', {'mode': 'none', 'wavelength': 550})
     graph.update(cur.spectrum, extra, current_item=cur)
-    capped_lines = graph._cursor._annot.get_text().splitlines()
+    capped_lines = graph._cursor.tooltip_text().splitlines()
     assert len(capped_lines) == 1 + GraphOverlay.MAX_LEGEND_ITEMS + 1
     assert capped_lines[-1] == '+ 2 more'
 
@@ -865,7 +867,7 @@ def test_graph_overlay_cursor_absorbance_and_difference_readouts():
         # Absorbance shows transmittance %T instead of dividing by OD(ref)=0
         graph.apply_options('reference_scale', {'mode': 'absorbance', 'wavelength': 550})
         assert graph.on_motion(_motion(ax, 500.0)) is True
-        od_text = graph._cursor._annot.get_text()
+        od_text = graph._cursor.tooltip_text()
         assert '10.0%T' in od_text
         assert '(   ref   )' in od_text
 
@@ -879,7 +881,7 @@ def test_graph_overlay_cursor_absorbance_and_difference_readouts():
 
         # Difference computes % diff from pre-transformed intensities (10 vs 100 -> -90.0%)
         graph.apply_options('reference_scale', {'mode': 'difference', 'wavelength': 550})
-        diff_text = graph._cursor._annot.get_text()
+        diff_text = graph._cursor.tooltip_text()
         assert '-90.0000' in diff_text
         assert '(   -90.0%)' in diff_text
         assert '(   ref   )' in diff_text
@@ -917,10 +919,82 @@ def test_graph_overlay_cursor_inactive_absorbance_skips_transmittance_suffix():
     try:
         assert graph._scaling_active is False
         assert graph.on_motion(_motion(ax, 500.0)) is True
-        text = graph._cursor._annot.get_text()
+        text = graph._cursor.tooltip_text()
         assert '600.0000' in text
         assert '%T' not in text
         assert '(   n/a   )' in text
         assert '(   ref   )' in text
     finally:
         graph.destroy()
+
+
+def test_graph_overlay_rich_tooltip_swatches_palette_blit_resize_and_destroy():
+    import matplotlib.colors as mcolors  # pylint: disable=import-outside-toplevel
+    from tobes_ui.app_settings import AppSettings  # pylint: disable=import-outside-toplevel
+
+    fig = Figure(figsize=(5.5, 3.8), dpi=100)
+    ax = fig.add_subplot(111)
+    fig.set_layout_engine('compressed')
+    canvas = FigureCanvasAgg(fig)
+
+    cur = CapturedSpectrum(
+        spectrum=make_spectrum({400: 50.0, 550: 100.0, 700: 200.0}, name='cur'),
+        visible=True,
+    )
+    ref = CapturedSpectrum(
+        spectrum=make_spectrum({400: 80.0, 550: 150.0, 700: 90.0}, name='ref'),
+        visible=True,
+    )
+    graph = GraphOverlay(canvas, cur.spectrum, [ref], current_item=cur, reference=ref)
+    try:
+        canvas.draw()
+        clean_rgba = np.asarray(canvas.renderer.buffer_rgba()).copy()
+
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            assert graph.on_motion(_motion(ax, 550.0, 20.0)) is True
+            rich = graph._cursor._rich_box
+            assert rich is not None
+            assert rich.artist.get_visible() is True
+            assert rich.artist.get_animated() is True
+
+            # Swatch colors match plotted Line2D artist colors (including [ref])
+            cur_hex = mcolors.to_hex(graph._line_pool.get(cur.uid).artist.get_color())
+            ref_hex = mcolors.to_hex(graph._line_pool.get(ref.uid).artist.get_color())
+            readout = graph._cursor._last_readout
+            assert readout is not None
+            assert [r.color for r in readout.rows] == [cur_hex, ref_hex]
+            assert mcolors.to_hex(rich._row_pool[0][3].get_facecolor()) == cur_hex
+            assert mcolors.to_hex(rich._row_pool[1][3].get_facecolor()) == ref_hex
+
+            # Blit draw and pixel-exact restore on leave
+            assert graph._cursor.blit() is True
+            assert not np.array_equal(clean_rgba, np.asarray(canvas.renderer.buffer_rgba()))
+            assert graph.on_leave() is True
+            assert graph._cursor.blit() is True
+            assert np.array_equal(clean_rgba, np.asarray(canvas.renderer.buffer_rgba()))
+
+            # Palette + ref color changes update tooltip swatches cleanly
+            graph.apply_app_settings(
+                AppSettings(overlay_palette='dark2', ref_line_color='#00aa55')
+            )
+            canvas.draw()
+            assert graph.on_motion(_motion(ax, 700.0, 20.0)) is True
+            new_cur_hex = mcolors.to_hex(graph._line_pool.get(cur.uid).artist.get_color())
+            assert [r.color for r in graph._cursor._last_readout.rows] == [new_cur_hex, '#00aa55']
+
+            # Shrink resize while active re-clamps AnnotationBbox strictly inside axes
+            fig.set_size_inches(3.4, 2.3)
+            canvas.draw()
+            renderer = canvas.get_renderer()
+            ax_bb = ax.get_window_extent(renderer)
+            patch_bb = graph._cursor.tooltip_bbox(renderer)
+            assert patch_bb is not None
+            assert patch_bb.x0 >= ax_bb.x0 - 0.5 and patch_bb.x1 <= ax_bb.x1 + 0.5
+            assert patch_bb.y0 >= ax_bb.y0 - 0.5 and patch_bb.y1 <= ax_bb.y1 + 0.5
+    finally:
+        rich_artist = graph._cursor._rich_box.artist if graph._cursor._rich_box else None
+        graph.destroy()
+        assert graph._cursor._rich_box is None
+        if rich_artist is not None:
+            assert rich_artist not in ax.artists

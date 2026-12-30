@@ -422,7 +422,7 @@ def test_cursor_readout_matrix_inactive_absorbance_difference_and_omitted_curren
         ovl.apply_options('reference_scale', {'mode': 'difference', 'wavelength': 550, 'delta': 0})
         assert ovl.on_motion(_motion(canvas.axis, 500.0)) is True
         pct_sd = (_sample_signal(500) / _ref_signal(500) - 1.0) * 100.0
-        assert f'{pct_sd:+.1f}%' in ovl._cursor._annot.get_text()
+        assert f'{pct_sd:+.1f}%' in ovl._cursor.tooltip_text()
 
         ovl.apply_options(
             'display', {'raw_data': False, 'subtract_dark': False, 'show_legend': True}
@@ -432,7 +432,7 @@ def test_cursor_readout_matrix_inactive_absorbance_difference_and_omitted_curren
             / (_ref_signal(500) + _dark_baseline(500))
             - 1.0
         ) * 100.0
-        assert f'{pct_nosd:+.1f}%' in ovl._cursor._annot.get_text()
+        assert f'{pct_nosd:+.1f}%' in ovl._cursor.tooltip_text()
 
         # 2. Inactive absorbance (non-positive ref) must NOT show %T
         neg_ref = CapturedSpectrum(
@@ -449,7 +449,7 @@ def test_cursor_readout_matrix_inactive_absorbance_difference_and_omitted_curren
         ovl.update(pos_sig.spectrum, [neg_ref], current_item=pos_sig, reference=neg_ref)
         ovl.apply_options('reference_scale', {'mode': 'absorbance', 'wavelength': 550, 'delta': 0})
         ovl.on_motion(_motion(canvas.axis, 500.0))
-        assert '%T' not in ovl._cursor._annot.get_text()
+        assert '%T' not in ovl._cursor.tooltip_text()
 
         # 3. Single visible curve when current is omitted by peak/area shows its value & dot
         neg_cur = CapturedSpectrum(
@@ -463,10 +463,10 @@ def test_cursor_readout_matrix_inactive_absorbance_difference_and_omitted_curren
         ovl.update(neg_cur.spectrum, [pos_oth], current_item=neg_cur, reference=None)
         ovl.apply_options('reference_scale', {'mode': 'peak', 'wavelength': 550, 'delta': 0})
         ovl.on_motion(_motion(canvas.axis, 500.0))
-        assert 'Value: 1.0000' in ovl._cursor._annot.get_text()
+        assert 'Value: 1.0000' in ovl._cursor.tooltip_text()
         assert ovl._cursor._dot is not None and ovl._cursor._dot.get_visible() is True
 
-        # 4. NaN gap inside active ratio yields n/a without raising
+        # 4. NaN gap inside active ratio hides cursor cleanly without raising
         gapped_ref = CapturedSpectrum(
             spectrum=make_spectrum({400: 100.0, 500: 0.0, 600: 100.0}, name='GapRef'),
             visible=True,
@@ -474,7 +474,11 @@ def test_cursor_readout_matrix_inactive_absorbance_difference_and_omitted_curren
         ovl.update(pos_sig.spectrum, [gapped_ref], current_item=pos_sig, reference=gapped_ref)
         ovl.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550, 'delta': 0})
         ovl.on_motion(_motion(canvas.axis, 500.0))
-        assert 'n/a' in ovl._cursor._annot.get_text()
+        assert ovl._cursor.visible is False
+        assert ovl._cursor.tooltip_text() == ''
+        ovl.on_motion(_motion(canvas.axis, 400.0))
+        assert ovl._cursor.visible is True
+        assert '5.0000' in ovl._cursor.tooltip_text()
 
         # 5 & 6. Blocked negative-after-dark band and ref_equals_dark fallback
         _check_blocked_band_and_dark_ref_cursor(ovl, canvas, dark_i, ref_i)
@@ -499,7 +503,7 @@ def _check_blocked_band_and_dark_ref_cursor(ovl, canvas, dark_i, ref_i):
         ovl.on_motion(_motion(canvas.axis, 725.0))
         assert ovl._cursor.visible is ref_vis
         if ref_vis:
-            assert 'n/a' in ovl._cursor._annot.get_text()
+            assert 'n/a' in ovl._cursor.tooltip_text()
 
     # Difference reports > 100% drop on negative dark-subtracted sample vs positive ref
     ovl.update(blocked_i.spectrum, [ref_i], current_item=blocked_i, reference=ref_i, dark=dark_i)
@@ -507,7 +511,7 @@ def _check_blocked_band_and_dark_ref_cursor(ovl, canvas, dark_i, ref_i):
     ovl.on_motion(_motion(canvas.axis, 725.0))
     exp_pct = (-3.0 / _ref_signal(725.0) - 1.0) * 100.0
     assert exp_pct < -100.0
-    assert f'{exp_pct:+.1f}%' in ovl._cursor._annot.get_text()
+    assert f'{exp_pct:+.1f}%' in ovl._cursor.tooltip_text()
 
     # ref == dark (R - D == 0) keeps absorbance inactive and suppresses %T
     ref_eq_dark = CapturedSpectrum(
@@ -521,7 +525,7 @@ def _check_blocked_band_and_dark_ref_cursor(ovl, canvas, dark_i, ref_i):
     ovl.apply_options('reference_scale', {'mode': 'absorbance', 'wavelength': 550, 'delta': 0})
     assert ovl._scaling_active is False
     ovl.on_motion(_motion(canvas.axis, 550.0))
-    text = ovl._cursor._annot.get_text()
+    text = ovl._cursor.tooltip_text()
     assert '%T' not in text
     assert '(   n/a   )' in text
 
@@ -777,7 +781,7 @@ def test_cursor_ratio_baseline_negative_diff_and_inactive_ylabels():
     )
     try:
         assert ovl.on_motion(_motion(canvas.axis, 505.0)) is True
-        txt = ovl._cursor._annot.get_text()
+        txt = ovl._cursor.tooltip_text()
         assert '0.5000' in txt and '-50.0%' in txt
 
         # Negative baseline reports n/a instead of sign-flipped percentage
@@ -791,7 +795,7 @@ def test_cursor_ratio_baseline_negative_diff_and_inactive_ylabels():
         ovl.update(neg_sig.spectrum, [neg_ref], current_item=neg_sig, reference=neg_ref)
         ovl.on_motion(_motion(canvas.axis, 500.0))
         assert ovl._cursor.visible is True
-        assert '(   n/a   )' in ovl._cursor._annot.get_text()
+        assert '(   n/a   )' in ovl._cursor.tooltip_text()
 
         # Inactive Y-labels distinguish missing, out-of-range match, and invalid reference
         ovl.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550, 'delta': 0.0})
@@ -1043,7 +1047,7 @@ def test_implicit_current_baseline_lone_curve_and_mixed_unit_labels():
             assert leg_labels[1] == 'Sample'
             ovl.on_motion(_motion(canvas.axis, 550.0))
             assert ovl._cursor.visible is True
-            cursor_txt = ovl._cursor._annot.get_text()
+            cursor_txt = ovl._cursor.tooltip_text()
             assert '[baseline]' not in cursor_txt
             assert '(baseline )' in cursor_txt
 

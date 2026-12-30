@@ -26,6 +26,7 @@ from .controls.overlays import OverlaysControl
 from .cursor_layout import get_canvas_renderer
 from .graph_cursor import (
     CursorReadout,
+    CursorRow,
     GraphCursor,
     format_cursor_value,
     format_cursor_wavelength,
@@ -45,6 +46,7 @@ from .spectrometer import Spectrum
 
 __all__ = [
     'CursorReadout',
+    'CursorRow',
     'Graph',
     'GraphCursor',
     'OptionApplyResult',

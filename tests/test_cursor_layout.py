@@ -122,11 +122,12 @@ def test_narrow_overlay_with_legend_keeps_cursor_inside_axes_and_dodges_legend(f
         for wl in (350.0, 480.0, 680.0, 820.0, 1020.0):
             assert graph.on_motion(_motion(ax, wl)) is True
             graph.redraw_cursor()
-            annot = graph._cursor._annot
-            patch_bb = annot.get_bbox_patch().get_window_extent(renderer)
-            assert annot.get_clip_on() is True
-            assert annot.get_clip_box() is ax.bbox
-            assert annot._get_multialignment() == 'left'
+            artist = graph._cursor.active_tooltip_artist
+            assert artist is not None
+            patch_bb = graph._cursor.tooltip_bbox(renderer)
+            assert patch_bb is not None
+            assert artist.get_clip_on() is True
+            assert artist.get_clip_box() is ax.bbox
             assert patch_bb.x0 >= ax_bb.x0 - 0.5 and patch_bb.x1 <= ax_bb.x1 + 0.5
             assert patch_bb.y0 >= ax_bb.y0 - 0.5
             if patch_bb.height <= ax_bb.height + 0.5:

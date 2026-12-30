@@ -190,6 +190,60 @@ def _measure_bbox(annot, renderer, px: float, py: float) -> tuple[float, float, 
     )
 
 
+def _prepare_placement(
+    axis, anchor_data: tuple[float, float], *, canvas=None, renderer=None
+):
+    """Resolve active renderer, axes bbox, and display-pixel anchor, or None if unavailable."""
+    active_renderer = (
+        renderer if renderer is not None else get_canvas_renderer(axis, canvas=canvas)
+    )
+    if active_renderer is None:
+        return None
+    ax_bb = axis.get_window_extent(active_renderer)
+    if ax_bb.width <= 0.0 or ax_bb.height <= 0.0:
+        return None
+    px, py = axis.transData.transform(anchor_data)
+    if not (math.isfinite(px) and math.isfinite(py)):
+        return None
+    return active_renderer, ax_bb, float(px), float(py)
+
+
+def _solve_offset_box(  # pylint: disable=too-many-arguments,too-many-locals
+    axis,
+    active_renderer,
+    ax_bb,
+    anchor_px: tuple[float, float],
+    box_metrics: tuple[float, float, float, float],
+    *,
+    gap_pt: float,
+    margin_pt: float,
+    keepout_pt: float,
+    hysteresis_pt: float,
+    avoid_vline: bool,
+    avoid_hline: bool,
+    preferred_side: Side | None,
+) -> tuple[float, float, float, float, float, float, Side]:
+    px, py = anchor_px
+    box_w, box_h, left_pad, bottom_pad = box_metrics
+    pt_to_px = float(axis.figure.dpi) / 72.0
+    x0, y0, side = compute_annotation_box(
+        (float(ax_bb.x0), float(ax_bb.y0), float(ax_bb.x1), float(ax_bb.y1)),
+        (px, py),
+        (box_w, box_h),
+        gap_px=gap_pt * pt_to_px,
+        margin_px=margin_pt * pt_to_px,
+        keepout_px=keepout_pt * pt_to_px,
+        hysteresis_px=hysteresis_pt * pt_to_px,
+        avoid_vline=avoid_vline,
+        avoid_hline=avoid_hline,
+        obstacle_rects=visible_legend_rects(axis, active_renderer),
+        preferred_side=preferred_side,
+    )
+    ox_pt = (x0 + left_pad - px) / pt_to_px
+    oy_pt = (y0 + bottom_pad - py) / pt_to_px
+    return x0, y0, box_w, box_h, ox_pt, oy_pt, side
+
+
 def place_annotation_in_axes(  # pylint: disable=too-many-arguments,too-many-locals
     axis,
     annot,
@@ -207,19 +261,10 @@ def place_annotation_in_axes(  # pylint: disable=too-many-arguments,too-many-loc
     update_arrow_relpos: bool = False,
 ) -> Side | None:
     """Measure and position ``annot`` strictly inside ``axis``; return chosen side or ``None``."""
-    active_renderer = (
-        renderer if renderer is not None else get_canvas_renderer(axis, canvas=canvas)
-    )
-    if active_renderer is None:
+    prep = _prepare_placement(axis, anchor_data, canvas=canvas, renderer=renderer)
+    if prep is None:
         return None
-
-    ax_bb = axis.get_window_extent(active_renderer)
-    if ax_bb.width <= 0.0 or ax_bb.height <= 0.0:
-        return None
-
-    px, py = axis.transData.transform(anchor_data)
-    if not (math.isfinite(px) and math.isfinite(py)):
-        return None
+    active_renderer, ax_bb, px, py = prep
 
     annot.xy = anchor_data
     annot.set_ha('left')
@@ -227,33 +272,74 @@ def place_annotation_in_axes(  # pylint: disable=too-many-arguments,too-many-loc
     annot.set_multialignment('left')
     annot.set_position((0.0, 0.0))
 
-    box_w, box_h, left_pad, bottom_pad = _measure_bbox(
-        annot, active_renderer, float(px), float(py)
-    )
-    pt_to_px = float(axis.figure.dpi) / 72.0
-    x0, y0, side = compute_annotation_box(
-        (float(ax_bb.x0), float(ax_bb.y0), float(ax_bb.x1), float(ax_bb.y1)),
-        (float(px), float(py)),
-        (box_w, box_h),
-        gap_px=gap_pt * pt_to_px,
-        margin_px=margin_pt * pt_to_px,
-        keepout_px=keepout_pt * pt_to_px,
-        hysteresis_px=hysteresis_pt * pt_to_px,
+    metrics = _measure_bbox(annot, active_renderer, px, py)
+    x0, y0, box_w, box_h, ox_pt, oy_pt, side = _solve_offset_box(
+        axis,
+        active_renderer,
+        ax_bb,
+        (px, py),
+        metrics,
+        gap_pt=gap_pt,
+        margin_pt=margin_pt,
+        keepout_pt=keepout_pt,
+        hysteresis_pt=hysteresis_pt,
         avoid_vline=avoid_vline,
         avoid_hline=avoid_hline,
-        obstacle_rects=visible_legend_rects(axis, active_renderer),
         preferred_side=preferred_side,
     )
 
-    annot.set_position((
-        (x0 + left_pad - float(px)) / pt_to_px,
-        (y0 + bottom_pad - float(py)) / pt_to_px,
-    ))
+    annot.set_position((ox_pt, oy_pt))
     if update_arrow_relpos and hasattr(annot, '_arrow_relpos'):
-        rx = min(max((float(px) - x0) / box_w, 0.0), 1.0) if box_w > 0.0 else 0.5
-        ry = min(max((float(py) - y0) / box_h, 0.0), 1.0) if box_h > 0.0 else 0.5
+        rx = min(max((px - x0) / box_w, 0.0), 1.0) if box_w > 0.0 else 0.5
+        ry = min(max((py - y0) / box_h, 0.0), 1.0) if box_h > 0.0 else 0.5
         annot._arrow_relpos = (rx, ry)  # pylint: disable=protected-access
 
     annot.update_positions(active_renderer)
     annot.update_bbox_position_size(active_renderer)
+    return side
+
+
+def place_offsetbox_in_axes(  # pylint: disable=too-many-arguments,too-many-locals
+    axis,
+    annot_bbox,
+    anchor_data: tuple[float, float],
+    *,
+    canvas=None,
+    renderer=None,
+    gap_pt: float = 12.0,
+    margin_pt: float = 6.0,
+    keepout_pt: float = 6.0,
+    hysteresis_pt: float = 12.0,
+    avoid_vline: bool = False,
+    avoid_hline: bool = False,
+    preferred_side: Side | None = None,
+) -> Side | None:
+    """Measure and position an ``AnnotationBbox`` strictly inside ``axis``."""
+    prep = _prepare_placement(axis, anchor_data, canvas=canvas, renderer=renderer)
+    if prep is None:
+        return None
+    active_renderer, ax_bb, px, py = prep
+
+    annot_bbox.xy = anchor_data
+    annot_bbox.xybox = (0.0, 0.0)
+    annot_bbox.box_alignment = (0.0, 0.0)
+    annot_bbox.update_positions(active_renderer)
+    bbox = annot_bbox.patch.get_window_extent(active_renderer)
+    metrics = (float(bbox.width), float(bbox.height), px - float(bbox.x0), py - float(bbox.y0))
+    _x0, _y0, _w, _h, ox_pt, oy_pt, side = _solve_offset_box(
+        axis,
+        active_renderer,
+        ax_bb,
+        (px, py),
+        metrics,
+        gap_pt=gap_pt,
+        margin_pt=margin_pt,
+        keepout_pt=keepout_pt,
+        hysteresis_pt=hysteresis_pt,
+        avoid_vline=avoid_vline,
+        avoid_hline=avoid_hline,
+        preferred_side=preferred_side,
+    )
+    annot_bbox.xybox = (ox_pt, oy_pt)
+    annot_bbox.update_positions(active_renderer)
     return side

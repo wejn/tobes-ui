@@ -26,6 +26,7 @@ from .artist_pool import (
 from .controls.reference_scale import ReferenceScaleControl
 from .graph_base import (
     CursorReadout,
+    CursorRow,
     Graph,
     OptionApplyResult,
     XYGraph,
@@ -901,7 +902,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         fmt = f'{perc:>+8.1f}%' if -1000.0 < perc < 1000.0 else f'{perc:>+8.1e}%'
         return f'({fmt})'
 
-    def _format_diff_table(  # pylint: disable=too-many-arguments
+    def _format_diff_table(  # pylint: disable=too-many-arguments,too-many-locals
         self,
         snap_wl: float,
         prioritized,
@@ -911,16 +912,17 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         *,
         has_ref: bool = True,
         diff_source: tuple[dict[object, float | None], float | None] | None = None,
-    ) -> str:
+    ) -> tuple[str, str, tuple[CursorRow, ...], str | None]:
+        header = f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}'
         max_items = self._max_visible_rows(len(prioritized), extra_rows=1)
         if max_items == 0:
-            return (
-                f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}\n'
-                f'({len(prioritized)} spectra)'
-            )
+            footer = f'({len(prioritized)} spectra)'
+            return f'{header}\n{footer}', header, (), footer
         src = diff_source if diff_source is not None else (values_by_key, base_val)
-        rows = [
+        shown = prioritized[:max_items]
+        formatted = [
             (
+                entry,
                 self._format_legend_label(entry, max_len=self.MAX_CURSOR_LABEL_LEN),
                 'n/a'
                 if (val := values_by_key.get(entry.key)) is None
@@ -933,16 +935,24 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                     ref_mode=self._effective_ref_mode,
                 ),
             )
-            for entry in prioritized[:max_items]
+            for entry in shown
         ]
-        max_label = max(len(lbl) for lbl, _v, _s in rows)
-        max_val = max(len(vstr) for _l, vstr, _s in rows)
+        max_label = max(len(lbl) for _e, lbl, _v, _s in formatted)
+        max_val = max(len(vstr) for _e, _l, vstr, _s in formatted)
 
-        lines = [f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}']
-        lines.extend(f'{lbl:<{max_label}}  {vstr:>{max_val}} {sfx}' for lbl, vstr, sfx in rows)
-        if len(prioritized) > max_items:
-            lines.append(f'+ {len(prioritized) - max_items} more')
-        return '\n'.join(lines)
+        cursor_rows = tuple(
+            CursorRow(
+                text=f'{lbl:<{max_label}}  {vstr:>{max_val}} {sfx}',
+                color=mcolors.to_hex(entry.artist.get_color()),
+                linestyle=entry.artist.get_linestyle(),
+            )
+            for entry, lbl, vstr, sfx in formatted
+        )
+        footer = f'+ {len(prioritized) - max_items} more' if len(prioritized) > max_items else None
+        lines = [header, *(row.text for row in cursor_rows)]
+        if footer is not None:
+            lines.append(footer)
+        return '\n'.join(lines), header, cursor_rows, footer
 
     def _difference_diff_source(
         self, prioritized, snap_wl: float, base_key, has_ref: bool
@@ -989,26 +999,37 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 f'λ: {format_cursor_wavelength(snap_wl, raw=self._use_raw)}\n'
                 f"Value: {format_cursor_value(dot_y) if dot_y is not None else 'n/a'}"
             )
-            monospace = False
-        else:
-            diff_source = (
-                self._difference_diff_source(prioritized, snap_wl, base_key, has_ref)
-                if self._effective_ref_mode == 'difference'
-                else None
-            )
-            text = self._format_diff_table(
-                snap_wl,
-                prioritized,
-                values_by_key,
-                base_key,
-                base_val,
-                has_ref=has_ref,
-                diff_source=diff_source,
-            )
-            monospace = True
-            dot_y = values_by_key.get(current_entry.key) if current_entry is not None else None
+            return CursorReadout(x=snap_wl, y=dot_y, text=text, show_vline=True, monospace=False)
 
-        return CursorReadout(x=snap_wl, y=dot_y, text=text, show_vline=True, monospace=monospace)
+        diff_source = (
+            self._difference_diff_source(prioritized, snap_wl, base_key, has_ref)
+            if self._effective_ref_mode == 'difference'
+            else None
+        )
+        text, header, rows, footer = self._format_diff_table(
+            snap_wl,
+            prioritized,
+            values_by_key,
+            base_key,
+            base_val,
+            has_ref=has_ref,
+            diff_source=diff_source,
+        )
+        return CursorReadout(
+            x=snap_wl,
+            y=values_by_key.get(current_entry.key) if current_entry is not None else None,
+            text=text,
+            show_vline=True,
+            monospace=True,
+            dot_color=(
+                mcolors.to_hex(current_entry.artist.get_color())
+                if current_entry is not None
+                else 'black'
+            ),
+            rows=rows,
+            header=header,
+            footer=footer,
+        )
 
     def _sync_legend(self):
         prioritized, _ = self._prioritized_entries()
