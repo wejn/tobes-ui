@@ -23,7 +23,6 @@ from .artist_pool import (
     overlay_palette_colors,
 )
 from .controls.reference_scale import ReferenceScaleControl
-from .cursor_layout import get_canvas_renderer
 from .graph_base import (
     CursorReadout,
     Graph,
@@ -116,10 +115,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._using_current_ref: bool = False
         self._inspecting_dark: bool = False
         self._omitted_count: int = 0
-        self._title_candidates: tuple[str, ...] = ()
         self._legend = None
         self._legend_signature = None
-        self._resize_cid = None
         self._ratio_guide = self._axis.axhline(1.0, zorder=1, visible=False)
         self._match_guide = self._axis.axvline(550.0, zorder=1, visible=False)
         self._match_band = Rectangle(
@@ -128,8 +125,6 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         )
         self._axis.add_patch(self._match_band)
         self._apply_guide_style()
-        if callable(getattr(canvas, 'mpl_connect', None)):
-            self._resize_cid = canvas.mpl_connect('resize_event', self._on_resize)
         self.update(
             spectrum, additional_items, current_item=current_item, reference=reference, dark=dark
         )
@@ -233,6 +228,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._inspecting_dark = False
         self._omitted_count = 0
         self._title_candidates = ()
+        self._title_extra_lines = ()
         if self._legend is not None:
             self._legend.remove()
             self._legend = None
@@ -247,18 +243,13 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._reset_xy_state()
 
     def destroy(self):
-        """Release pool resources, disconnect resize handler, and destroy overlay graph."""
-        if self._resize_cid is not None and callable(
-            getattr(self._canvas, 'mpl_disconnect', None)
-        ):
-            self._canvas.mpl_disconnect(self._resize_cid)
-        self._resize_cid = None
+        """Release pool resources and destroy overlay graph."""
         self._reset_overlay_artists()
         super().destroy()
 
     def _on_resize(self, _event=None) -> None:
         self._sync_legend()
-        self._refresh_title()
+        super()._on_resize(_event)
         self._overlay_layer.refresh_band_labels()
 
     def _small_font_px(self) -> float:
@@ -501,9 +492,9 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         n_visible = len(visible_items)
         omitted = max(0, n_visible - n_plotted)
         if n_visible == 1 and any(is_cur for _k, _item, _spec, is_cur in visible_items):
-            base = visible_items[0][2].graph_title()
             if omitted == 0:
-                return (f'{base} (−dark)', base) if dark_active else (base,)
+                return self._spectrum_title_candidates(visible_items[0][2], dark_active=dark_active)
+            base = visible_items[0][2].graph_title()
             tag = '0/1, −dark' if dark_active else '0/1 plotted'
             return (f'{base} ({tag})', f'{self.DEFAULT_TITLE} ({tag})')
 
@@ -525,63 +516,6 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             f'{self.DEFAULT_TITLE} ({count_txt}{dark_tag}{disj[1]})',
             f'{self.DEFAULT_TITLE} ({count_short}{dark_tag}{disj[1]})',
         )))
-
-    def _available_title_width_px(self) -> float | None:
-        fig_bb = getattr(self._fig, 'bbox', None)
-        if fig_bb is None or not (math.isfinite(fig_bb.width) and fig_bb.width > 0.0):
-            return None
-        pad = 6.0
-        ax_bb = getattr(self._axis, 'bbox', None)
-        if ax_bb is not None and math.isfinite(ax_bb.width) and ax_bb.width > 0.0:
-            center_x = 0.5 * (float(ax_bb.x0) + float(ax_bb.x1))
-            half_room = min(center_x - float(fig_bb.x0) - pad, float(fig_bb.x1) - center_x - pad)
-            if half_room > 20.0:
-                return 2.0 * half_room
-        return max(40.0, float(fig_bb.width) - 2.0 * pad)
-
-    def _measure_title_px(self, text: str) -> float:
-        renderer = get_canvas_renderer(self._axis)
-        font_props = self._axis.title.get_fontproperties()
-        if renderer is not None:
-            width, _h, _d = renderer.get_text_width_height_descent(
-                text, font_props, ismath=False
-            )
-            return float(width)
-        dpi = float(getattr(self._fig, 'dpi', 0.0) or 100.0)
-        font_px = float(font_props.get_size_in_points()) * dpi / 72.0
-        return len(text) * font_px * 0.62
-
-    def _truncate_title_to_width(self, text: str, max_w: float) -> str:
-        suffix = '…)' if (text.endswith(')') and '(' in text) else '…'
-        lo, hi = 1, max(1, len(text) - 1)
-        best = text[:1] + suffix
-        while lo <= hi:
-            mid = (lo + hi) // 2
-            cand = text[:mid].rstrip(' ,;(') + suffix
-            if self._measure_title_px(cand) <= max_w:
-                best = cand
-                lo = mid + 1
-            else:
-                hi = mid - 1
-        return best
-
-    def _fit_title(self, candidates: tuple[str, ...]) -> str:
-        if not candidates:
-            return self.DEFAULT_TITLE
-        max_w = self._available_title_width_px()
-        if max_w is None:
-            return candidates[0]
-        for cand in candidates:
-            if self._measure_title_px(cand) <= max_w:
-                return cand
-        return self._truncate_title_to_width(min(candidates, key=len), max_w)
-
-    def _refresh_title(self) -> None:
-        if not self._title_candidates:
-            return
-        fitted = self._fit_title(self._title_candidates)
-        if self._axis.get_title() != fitted:
-            self._axis.set_title(fitted)
 
     def _update_guides(self, ref_mode: str, scaling_active: bool, match_wl: float, delta: float):
         if scaling_active and ref_mode in ('ratio', 'peak'):
@@ -638,11 +572,10 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             self._clear()
             if current_no_dark_overlap:
                 raw_spec = self._raw_last_data[0]
-                self._title_candidates = (
+                self._set_title_candidates((
                     f'{raw_spec.graph_title()} (no dark overlap)',
                     f'{self.DEFAULT_TITLE} (no dark overlap)',
-                )
-                self._refresh_title()
+                ))
                 self._axis.set_ylabel(f'{raw_spec.y_axis or self.DEFAULT_YLABEL} (no dark overlap)')
             return
 
@@ -751,12 +684,12 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         )
         self._omitted_count = max(0, len(visible_items) - n_plotted)
         dark_active = bool(self._subtract_dark and self._dark is not None and not inspecting_dark)
-        self._title_candidates = self._build_title_candidates(
+        self._set_title_candidates(self._build_title_candidates(
             visible_items,
             n_plotted=n_plotted,
             dark_active=dark_active,
             current_no_dark_overlap=current_no_dark_overlap,
-        )
+        ))
 
     @property
     def blackbody_available(self) -> bool:

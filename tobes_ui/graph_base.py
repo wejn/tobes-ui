@@ -23,6 +23,7 @@ from .app_settings import (
 from .controls.axis_control import AxisControl
 from .controls.display import DisplayControl
 from .controls.overlays import OverlaysControl
+from .cursor_layout import get_canvas_renderer
 from .graph_cursor import (
     CursorReadout,
     GraphCursor,
@@ -129,6 +130,11 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         self._dark_cache: dict[tuple[int, int], tuple[Spectrum, Spectrum]] = {}
         self._cursor: GraphCursor | None = None
         self._options = self._init_options(options)
+        self._title_candidates: tuple[str, ...] = ()
+        self._title_extra_lines: tuple[str, ...] = ()
+        self._resize_cid = None
+        if callable(getattr(canvas, 'mpl_connect', None)):
+            self._resize_cid = canvas.mpl_connect('resize_event', self._on_resize)
 
     @property
     def _subtract_dark(self) -> bool:
@@ -136,6 +142,17 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
             self._options.get('display', {}).get(
                 'subtract_dark', DisplayControl.INITIAL_SUBTRACT_DARK
             )
+        )
+
+    @property
+    def _dark_active(self) -> bool:
+        """Whether dark subtraction is actively applied to the current spectrum."""
+        raw_spec = self._raw_last_data[0]
+        return bool(
+            self._subtract_dark
+            and self._dark is not None
+            and raw_spec is not None
+            and not self._is_dark_entry(raw_spec, self._primary_key(raw_spec))
         )
 
     @classmethod
@@ -289,8 +306,133 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
             return
         self.redraw()
 
+    def _spectrum_title_candidates(
+        self, spectrum: Spectrum, *, dark_active: bool | None = None
+    ) -> tuple[str, ...]:
+        """Build ordered title candidates for a single spectrum, tagging (−dark) when active."""
+        is_dark = self._dark_active if dark_active is None else dark_active
+        base = spectrum.graph_title()
+        name = str(spectrum.name) if spectrum.name else ''
+        if is_dark:
+            cands = (f'{base} (−dark)', f'{name} (−dark)') if name else (f'{base} (−dark)',)
+        else:
+            cands = (base, name) if name else (base,)
+        return tuple(dict.fromkeys(cands))
+
+    def _available_title_width_px(self) -> float | None:
+        """Return symmetric pixel width available for a centered axes title inside the figure."""
+        fig_bb = getattr(self._fig, 'bbox', None)
+        if fig_bb is None or not (math.isfinite(fig_bb.width) and fig_bb.width > 0.0):
+            return None
+        pad = 6.0
+        ax_bb = getattr(self._axis, 'bbox', None)
+        if ax_bb is not None and math.isfinite(ax_bb.width) and ax_bb.width > 0.0:
+            center_x = 0.5 * (float(ax_bb.x0) + float(ax_bb.x1))
+            half_room = min(center_x - float(fig_bb.x0) - pad, float(fig_bb.x1) - center_x - pad)
+            if half_room > 20.0:
+                return 2.0 * half_room
+        return max(40.0, float(fig_bb.width) - 2.0 * pad)
+
+    def _measure_title_px(self, text: str) -> float:
+        """Measure rendered pixel width of a single title line."""
+        renderer = get_canvas_renderer(self._axis)
+        font_props = self._axis.title.get_fontproperties()
+        if renderer is not None:
+            width, _h, _d = renderer.get_text_width_height_descent(
+                text, font_props, ismath=False
+            )
+            return float(width)
+        dpi = float(getattr(self._fig, 'dpi', 0.0) or 100.0)
+        font_px = float(font_props.get_size_in_points()) * dpi / 72.0
+        return len(text) * font_px * 0.62
+
+    def _binary_truncate(self, core: str, suffix: str, max_w: float) -> str:
+        lo, hi = 1, max(1, len(core) - 1)
+        best = core[:1] + suffix
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            cand = core[:mid].rstrip(' ,;(') + suffix
+            if self._measure_title_px(cand) <= max_w:
+                best = cand
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return best
+
+    def _truncate_title_to_width(self, text: str, max_w: float) -> str:
+        """Truncate a title line to fit max_w, preserving the trailing (−dark) tag if it fits."""
+        dark_tag = ' (−dark)'
+        if text.endswith(dark_tag):
+            core = text[:-len(dark_tag)]
+            dark_suffix = f'…{dark_tag}'
+            if core and self._measure_title_px(core[:1] + dark_suffix) <= max_w:
+                return self._binary_truncate(core, dark_suffix, max_w)
+        suffix = '…)' if (text.endswith(')') and '(' in text) else '…'
+        return self._binary_truncate(text, suffix, max_w)
+
+    def _fit_single_line(self, candidates: tuple[str, ...], max_w: float | None) -> str:
+        if not candidates:
+            return str(getattr(self, 'DEFAULT_TITLE', ''))
+        if max_w is None:
+            return candidates[0]
+        for cand in candidates:
+            if self._measure_title_px(cand) <= max_w:
+                return cand
+        return self._truncate_title_to_width(min(candidates, key=len), max_w)
+
+    def _fit_title(
+        self, candidates: tuple[str, ...], *, extra_lines: tuple[str, ...] = ()
+    ) -> str:
+        """Choose the widest candidate title (plus any extra lines) that fits without clipping."""
+        max_w = self._available_title_width_px()
+        primary = self._fit_single_line(candidates, max_w)
+        if not extra_lines:
+            return primary
+        fitted_extras = [
+            self._truncate_title_to_width(line, max_w)
+            if (max_w is not None and self._measure_title_px(line) > max_w)
+            else line
+            for line in extra_lines
+        ]
+        return '\n'.join((primary, *fitted_extras))
+
+    def _set_title_candidates(
+        self,
+        candidates: tuple[str, ...],
+        *,
+        extra_lines: tuple[str, ...] = (),
+        pad: float | None = None,
+    ) -> str:
+        """Store title candidates for resize refitting and apply the best-fitting title."""
+        self._title_candidates = tuple(candidates)
+        self._title_extra_lines = tuple(extra_lines)
+        fitted = self._fit_title(self._title_candidates, extra_lines=self._title_extra_lines)
+        if pad is not None:
+            self._axis.set_title(fitted, pad=pad)
+        elif self._axis.get_title() != fitted:
+            self._axis.set_title(fitted)
+        return fitted
+
+    def _refresh_title(self) -> None:
+        """Refit the stored title candidates on resize without disturbing custom title pad."""
+        if not self._title_candidates:
+            return
+        fitted = self._fit_title(self._title_candidates, extra_lines=self._title_extra_lines)
+        if self._axis.get_title() != fitted:
+            self._axis.title.set_text(fitted)
+
+    def _on_resize(self, _event=None) -> None:
+        self._refresh_title()
+
     def destroy(self):
         """Clean-up on the way out."""
+        if self._resize_cid is not None and callable(
+            getattr(self._canvas, 'mpl_disconnect', None)
+        ):
+            self._canvas.mpl_disconnect(self._resize_cid)
+        self._resize_cid = None
+        self._title_candidates = ()
+        self._title_extra_lines = ()
         self._dark_cache.clear()
         self._dark_cache_spec = None
         for extra_ax in list(self._fig.axes[1:]):
@@ -427,7 +569,7 @@ class XYGraph(Graph, ABC):
         )
         self._sync_xlabel()
         self._axis.set_ylabel(self.DEFAULT_YLABEL)
-        self._axis.set_title(self.DEFAULT_TITLE)
+        self._set_title_candidates((self.DEFAULT_TITLE,))
         self._apply_grid_style()
         self._axis.set_aspect('auto')
         self._cursor = GraphCursor(self._axis, canvas=self._canvas)
@@ -539,7 +681,7 @@ class XYGraph(Graph, ABC):
         self._cursor.hide(clear_hover=True)
         self._sync_xlabel()
         self._axis.set_ylabel(self.DEFAULT_YLABEL)
-        self._axis.set_title(self.DEFAULT_TITLE)
+        self._set_title_candidates((self.DEFAULT_TITLE,))
         self._compute_axis_limits()
         self._apply_limits()
 

@@ -2069,3 +2069,241 @@ def test_overlay_transform_modes_guides_and_dark_absorbance():
         assert canvas.axis.get_ylabel() == 'Counts (matched @ 500 nm)'
     finally:
         ovl.destroy()
+
+
+def _make_daylight_like_spectrum(name: str, offset: float = 0.0) -> Spectrum:
+    import numpy as np  # pylint: disable=import-outside-toplevel
+
+    wls = range(380, 781)
+    # Smooth broadband spectrum around ~5500 K so CIE/TM-30/CES/CRI all succeed cleanly.
+    spd = {
+        wl: max(
+            1.0,
+            100.0 * math.exp(-0.5 * ((wl - 560.0) / 170.0) ** 2)
+            + 25.0 * (1.0 + 0.15 * math.sin((wl - 380.0) / 40.0))
+            + offset,
+        )
+        for wl in wls
+    }
+    arr_wl = np.array(list(wls), dtype=float)
+    arr_val = np.array([spd[wl] for wl in wls], dtype=float)
+    return Spectrum(
+        status=ExposureStatus.NORMAL,
+        exposure=ExposureMode.MANUAL,
+        time=10.0,
+        spd=spd,
+        wavelength_range=range(380, 781),
+        wavelengths_raw=arr_wl.tolist(),
+        spd_raw=arr_val.tolist(),
+        ts=datetime(2026, 1, 1, 12, 0, 0),
+        name=name,
+        y_axis='Counts',
+        device='fake',
+        meta={},
+    )
+
+
+def _make_real_agg_canvas(figsize=(8.0, 5.0), dpi=100.0):
+    from matplotlib.figure import Figure  # pylint: disable=import-outside-toplevel
+
+    fig = Figure(figsize=figsize, dpi=dpi)
+    fig.add_subplot(111)
+    canvas = FigureCanvasAgg(fig)
+    canvas.axis = fig.axes[0]
+    return canvas
+
+
+@pytest.mark.parametrize('graph_type', list(GraphType))
+def test_all_graphs_show_dark_cue_and_reset_cleanly_on_clear(graph_type):
+    graph_cls = graph_class_for_type(graph_type)
+    canvas = _make_real_agg_canvas(figsize=(8.0, 5.0))
+    dark_vals = {wl: 10.0 for wl in range(380, 781)}
+    dark_spec = Spectrum(
+        status=ExposureStatus.NORMAL,
+        exposure=ExposureMode.MANUAL,
+        time=10.0,
+        spd=dark_vals,
+        wavelength_range=range(380, 781),
+        wavelengths_raw=list(dark_vals.keys()),
+        spd_raw=list(dark_vals.values()),
+        ts=datetime(2026, 1, 1, 12, 0, 0),
+        name='Dark Frame',
+        y_axis='Counts',
+        device='fake',
+        meta={},
+    )
+    sample = CapturedSpectrum(
+        spectrum=_make_daylight_like_spectrum('Broadband Lamp', offset=10.0),
+        visible=True,
+    )
+    dark_item = CapturedSpectrum(spectrum=dark_spec, visible=True)
+
+    graph = graph_cls(
+        canvas,
+        sample.spectrum,
+        additional_items=[sample, dark_item],
+        current_item=sample,
+        dark=dark_item,
+    )
+    try:
+        title_dark = canvas.axis.get_title()
+        assert '(−dark)' in title_dark
+
+        # Disabling subtract_dark removes (−dark)
+        graph.apply_options('display', {**graph._options.get('display', {}), 'subtract_dark': False})
+        assert '−dark' not in canvas.axis.get_title()
+
+        # Re-enabling subtract_dark restores (−dark)
+        graph.apply_options('display', {**graph._options.get('display', {}), 'subtract_dark': True})
+        assert '(−dark)' in canvas.axis.get_title()
+
+        # Clearing dark removes (−dark)
+        graph.update(
+            sample.spectrum, [sample], current_item=sample, dark=None
+        )
+        assert '−dark' not in canvas.axis.get_title()
+
+        # Viewing Dark itself never shows (−dark)
+        graph.update(
+            dark_item.spectrum, [sample, dark_item], current_item=dark_item, dark=dark_item
+        )
+        assert '−dark' not in canvas.axis.get_title()
+
+        # _clear() resets to DEFAULT_TITLE and resize does not resurrect stale title
+        graph.update(
+            sample.spectrum, [sample, dark_item], current_item=sample, dark=dark_item
+        )
+        assert '(−dark)' in canvas.axis.get_title()
+        graph._clear()
+        expected_default = graph_cls.DEFAULT_TITLE
+        assert canvas.axis.get_title() == expected_default
+        graph._on_resize(None)
+        assert canvas.axis.get_title() == expected_default
+    finally:
+        graph.destroy()
+
+
+@pytest.mark.parametrize(
+    'graph_type',
+    [
+        GraphType.LINE,
+        GraphType.SPECTRUM,
+        GraphType.CIE1931,
+        GraphType.CIE1960UCS,
+        GraphType.CIE1976UCS,
+        GraphType.TM30,
+        GraphType.CES,
+        GraphType.CRI,
+        GraphType.OVERLAY,
+    ],
+)
+def test_all_graphs_fit_long_dark_title_without_clipping_on_narrow_figure(graph_type):
+    graph_cls = graph_class_for_type(graph_type)
+    canvas = _make_real_agg_canvas(figsize=(3.2, 2.5), dpi=100.0)
+    canvas.draw()
+    dark_vals = {wl: 10.0 for wl in range(380, 781)}
+    dark_spec = Spectrum(
+        status=ExposureStatus.NORMAL,
+        exposure=ExposureMode.MANUAL,
+        time=10.0,
+        spd=dark_vals,
+        wavelength_range=range(380, 781),
+        wavelengths_raw=list(dark_vals.keys()),
+        spd_raw=list(dark_vals.values()),
+        ts=datetime(2026, 1, 1, 12, 0, 0),
+        name='Dark Frame',
+        y_axis='Counts',
+        device='fake',
+        meta={},
+    )
+    long_name = 'Extremely Long Laboratory Reference Light Source Measurement Calibration Run'
+    sample = CapturedSpectrum(
+        spectrum=_make_daylight_like_spectrum(long_name, offset=10.0),
+        visible=True,
+    )
+    dark_item = CapturedSpectrum(spectrum=dark_spec, visible=True)
+
+    graph = graph_cls(
+        canvas,
+        sample.spectrum,
+        additional_items=[sample, dark_item],
+        current_item=sample,
+        dark=dark_item,
+    )
+    try:
+        modes = ('swatches', 'bars') if graph_type is GraphType.CES else (None,)
+        for ces_mode in modes:
+            if ces_mode is not None:
+                graph.apply_options('ces', {'mode': ces_mode})
+            canvas.draw()
+            graph._on_resize(None)
+            canvas.draw()
+            renderer = canvas.get_renderer()
+            title_bb = canvas.axis.title.get_window_extent(renderer)
+            fig_bb = canvas.figure.bbox
+            assert title_bb.x0 >= fig_bb.x0 - 1.0, (graph_type, ces_mode, title_bb, fig_bb)
+            assert title_bb.x1 <= fig_bb.x1 + 1.0, (graph_type, ces_mode, title_bb, fig_bb)
+            assert '(−dark)' in canvas.axis.get_title(), (graph_type, ces_mode, canvas.axis.get_title())
+            if graph_type is GraphType.CES:
+                sub_bb = graph._artists.subtitle_text.get_window_extent(renderer)
+                assert title_bb.y0 >= sub_bb.y1 - 1.0, (ces_mode, title_bb, sub_bb)
+    finally:
+        graph.destroy()
+
+
+def test_tm30_incremental_update_preserves_dark_cue_and_resize_fit():
+    canvas = _make_real_agg_canvas(figsize=(3.5, 2.8), dpi=100.0)
+    canvas.draw()
+    dark_vals = {wl: 10.0 for wl in range(380, 781)}
+    dark_spec = Spectrum(
+        status=ExposureStatus.NORMAL,
+        exposure=ExposureMode.MANUAL,
+        time=10.0,
+        spd=dark_vals,
+        wavelength_range=range(380, 781),
+        wavelengths_raw=list(dark_vals.keys()),
+        spd_raw=list(dark_vals.values()),
+        ts=datetime(2026, 1, 1, 12, 0, 0),
+        name='Dark',
+        y_axis='Counts',
+        device='fake',
+        meta={},
+    )
+    first = CapturedSpectrum(
+        spectrum=_make_daylight_like_spectrum('First Lamp', offset=10.0),
+        visible=True,
+    )
+    second = CapturedSpectrum(
+        spectrum=_make_daylight_like_spectrum(
+            'Second Extremely Long Broadband Daylight Simulator Lamp', offset=20.0
+        ),
+        visible=True,
+    )
+    dark_item = CapturedSpectrum(spectrum=dark_spec, visible=True)
+
+    graph = graph_class_for_type(GraphType.TM30)(
+        canvas,
+        first.spectrum,
+        additional_items=[first, dark_item],
+        current_item=first,
+        dark=dark_item,
+    )
+    try:
+        canvas.draw()
+        # Triggers incremental CVG update path
+        graph.update(
+            second.spectrum, [second, dark_item], current_item=second, dark=dark_item
+        )
+        assert '(−dark)' in canvas.axis.get_title()
+        canvas.draw()
+        graph._on_resize(None)
+        canvas.draw()
+        renderer = canvas.get_renderer()
+        title_bb = canvas.axis.title.get_window_extent(renderer)
+        fig_bb = canvas.figure.bbox
+        assert title_bb.x0 >= fig_bb.x0 - 1.0
+        assert title_bb.x1 <= fig_bb.x1 + 1.0
+        assert '(−dark)' in canvas.axis.get_title()
+    finally:
+        graph.destroy()
+

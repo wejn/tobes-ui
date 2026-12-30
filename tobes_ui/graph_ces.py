@@ -278,7 +278,7 @@ class GraphCES(Graph):
         self._artists: _CESArtists | None = None
         self._ces_cache: tuple[tuple, CESEval] | None = None
         self._last_metrics: CESMetrics | None = None
-        self._last_title: str = self.DEFAULT_TITLE
+        self._last_title_candidates: tuple[str, ...] = (self.DEFAULT_TITLE,)
 
         self._ensure_artists()
         self.update(
@@ -527,15 +527,21 @@ class GraphCES(Graph):
             f'Rf: {metrics.rf:.1f}  |  Rg: {metrics.rg:.1f}'
         )
 
-    def _set_caption(self, title: str, subtitle: str | None = None) -> None:
+    def _set_caption(
+        self, title_candidates: tuple[str, ...], subtitle: str | None = None
+    ) -> None:
         artists = self._ensure_artists()
         artists.subtitle_text.set_text(subtitle or '')
-        self._axis.set_title(
-            title, pad=artists.subtitle_text.initial_title_pad(bool(subtitle))
+        self._set_title_candidates(
+            title_candidates,
+            pad=artists.subtitle_text.initial_title_pad(bool(subtitle)),
         )
 
     def _render_swatches(
-        self, metrics: CESMetrics, title: str, ref_label: str | None
+        self,
+        metrics: CESMetrics,
+        title_candidates: tuple[str, ...],
+        ref_label: str | None,
     ) -> None:
         artists = self._ensure_artists()
         artists.placeholder_text.set_visible(False)
@@ -564,10 +570,13 @@ class GraphCES(Graph):
         self._ylim = self._SWATCH_YLIM
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
-        self._set_caption(title, self._format_subtitle(metrics, ref_label))
+        self._set_caption(title_candidates, self._format_subtitle(metrics, ref_label))
 
     def _render_bars(
-        self, metrics: CESMetrics, title: str, ref_label: str | None
+        self,
+        metrics: CESMetrics,
+        title_candidates: tuple[str, ...],
+        ref_label: str | None,
     ) -> None:
         artists = self._ensure_artists()
         artists.placeholder_text.set_visible(False)
@@ -596,18 +605,23 @@ class GraphCES(Graph):
         self._ylim = (y_min, y_max)
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
-        self._set_caption(title, self._format_subtitle(metrics, ref_label))
+        self._set_caption(title_candidates, self._format_subtitle(metrics, ref_label))
 
     def _render_active_view(
-        self, metrics: CESMetrics, title: str, ref_label: str | None = None
+        self,
+        metrics: CESMetrics,
+        title_candidates: tuple[str, ...],
+        ref_label: str | None = None,
     ) -> None:
         self._cursor.hide()
         if self._view_mode == 'bars':
-            self._render_bars(metrics, title, ref_label)
+            self._render_bars(metrics, title_candidates, ref_label)
         else:
-            self._render_swatches(metrics, title, ref_label)
+            self._render_swatches(metrics, title_candidates, ref_label)
 
-    def _show_placeholder(self, text: str, *, color: str, title: str) -> None:
+    def _show_placeholder(
+        self, text: str, *, color: str, title: str | tuple[str, ...]
+    ) -> None:
         self._cursor.hide()
         artists = self._ensure_artists()
         artists.swatches.set_visible(False)
@@ -615,15 +629,16 @@ class GraphCES(Graph):
         artists.placeholder_text.set_text(text)
         artists.placeholder_text.set_color(color)
         artists.placeholder_text.set_visible(True)
+        title_candidates = (title,) if isinstance(title, str) else tuple(title)
         self._last_metrics = None
-        self._last_title = title
+        self._last_title_candidates = title_candidates
         self._axis.set_axis_off()
         self._axis.set_aspect('auto')
         self._xlim = self._SWATCH_XLIM if self._view_mode == 'swatches' else self._BAR_XLIM
         self._ylim = self._SWATCH_YLIM if self._view_mode == 'swatches' else self._BAR_DEFAULT_YLIM
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
-        self._set_caption(title)
+        self._set_caption(title_candidates)
 
     def _clear(self):
         """Hide CES chart artists and show empty-state placeholder."""
@@ -668,14 +683,14 @@ class GraphCES(Graph):
             self._clear()
             return
 
-        title = spectrum.graph_title()
+        title_candidates = self._spectrum_title_candidates(spectrum)
         if self._ref_mode == 'history':
             ref_spec = self._reference_spectrum()
             if ref_spec is None or ref_spec.series().empty:
                 self._show_placeholder(
                     'No reference spectrum selected in History',
                     color='gray',
-                    title=title,
+                    title=title_candidates,
                 )
                 return
 
@@ -684,14 +699,14 @@ class GraphCES(Graph):
             self._show_placeholder(
                 eval_res.error or 'CES unavailable for this spectrum',
                 color='red',
-                title=title,
+                title=title_candidates,
             )
             return
 
         self._last_metrics = eval_res.metrics
-        self._last_title = title
+        self._last_title_candidates = title_candidates
         self._render_active_view(
-            eval_res.metrics, title, self._active_reference_label()
+            eval_res.metrics, title_candidates, self._active_reference_label()
         )
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
@@ -706,7 +721,7 @@ class GraphCES(Graph):
             if self._last_metrics is not None:
                 self._render_active_view(
                     self._last_metrics,
-                    self._last_title,
+                    self._last_title_candidates,
                     self._active_reference_label(),
                 )
             return OptionApplyResult(redraw=True)

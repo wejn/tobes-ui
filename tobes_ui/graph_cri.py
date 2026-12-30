@@ -147,7 +147,7 @@ class GraphCRI(Graph):
         )
         return self._artists
 
-    def _show_placeholder(self, text: str, *, color: str, title: str) -> None:
+    def _show_placeholder(self, text: str, *, color: str, title: str | tuple[str, ...]) -> None:
         self._cursor.hide()
         artists = self._ensure_artists()
         artists.set_chart_visible(False)
@@ -159,7 +159,7 @@ class GraphCRI(Graph):
         self._ylim = self._DEFAULT_YLIM
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
-        self._axis.set_title(title)
+        self._set_title_candidates((title,) if isinstance(title, str) else title)
 
     def _clear(self):
         """Hide CRI bars and show empty-state placeholder."""
@@ -174,7 +174,7 @@ class GraphCRI(Graph):
         self._cri_cache = (sig, result)
         return result
 
-    def _render_metrics(self, metrics: CRIMetrics, title: str) -> None:
+    def _render_metrics(self, metrics: CRIMetrics, title_candidates: tuple[str, ...]) -> None:
         self._cursor.hide()
         artists = self._ensure_artists()
         artists.placeholder_text.set_visible(False)
@@ -203,8 +203,11 @@ class GraphCRI(Graph):
         self._ylim = (y_min, y_max)
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
-        self._axis.set_title(
-            f'{title}\nCCT: {metrics.cct:.0f} K  |  Ra: {metrics.ra:.1f}  |  Re: {metrics.re:.1f}'
+        self._set_title_candidates(
+            title_candidates,
+            extra_lines=(
+                f'CCT: {metrics.cct:.0f} K  |  Ra: {metrics.ra:.1f}  |  Re: {metrics.re:.1f}',
+            ),
         )
 
     def _update(self, spectrum, additional_items):
@@ -214,18 +217,18 @@ class GraphCRI(Graph):
             self._clear()
             return
 
-        title = spectrum.graph_title()
+        title_candidates = self._spectrum_title_candidates(spectrum)
         eval_res = self._compute_cri(spectrum)
         if eval_res.error is not None or eval_res.metrics is None:
             self._show_placeholder(
                 eval_res.error or 'CRI unavailable for this spectrum',
                 color='red',
-                title=title,
+                title=title_candidates,
             )
             return
 
         self._last_metrics = eval_res.metrics
-        self._render_metrics(eval_res.metrics, title)
+        self._render_metrics(eval_res.metrics, title_candidates)
 
     def on_motion(self, event) -> bool:
         """Display hovered R1-R15 sample value and description."""

@@ -229,7 +229,7 @@ class GraphLine(XYGraph):
         self._line.set_data(series.wavelengths, series.values)
         self._sync_shadows(spectrum, additional_items)
         self._axis.set_ylabel(spectrum.y_axis)
-        self._axis.set_title(spectrum.graph_title())
+        self._set_title_candidates(self._spectrum_title_candidates(spectrum))
 
         self._compute_axis_limits()
         self._apply_limits()
@@ -391,7 +391,7 @@ class GraphSpectrum(XYGraph):
         self._im.set_visible(True)
 
         self._axis.set_ylabel(spectrum.y_axis)
-        self._axis.set_title(spectrum.graph_title())
+        self._set_title_candidates(self._spectrum_title_candidates(spectrum))
 
         self._compute_axis_limits()
         self._apply_limits()
@@ -779,7 +779,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._sync_gamut_overlay(None, [])
         self._sync_illuminants_overlay()
         self._sync_legend()
-        self._axis.set_title(self.DEFAULT_TITLE)  # pylint: disable=no-member
+        self._set_title_candidates((self.DEFAULT_TITLE,))  # pylint: disable=no-member
 
     def on_motion(self, event) -> bool:
         """Show cross-style X/Y cursor, coordinates, and hovered point/shadow labels."""
@@ -853,7 +853,7 @@ class LocusGraph(Graph):  # pylint: disable=too-many-instance-attributes
         self._sync_illuminants_overlay()
         self._sync_legend()
 
-        self._axis.set_title(spectrum.graph_title())
+        self._set_title_candidates(self._spectrum_title_candidates(spectrum))
 
         self._xlim = self._axis.get_xlim()
         self._ylim = self._axis.get_ylim()
@@ -1038,7 +1038,9 @@ class GraphTM3018(Graph):
             zorder=100,
         )
 
-    def _show_placeholder(self, text: str, *, color: str, title: str) -> None:
+    def _show_placeholder(
+        self, text: str, *, color: str, title: str | tuple[str, ...]
+    ) -> None:
         if handles_attached(self._axis, self._cvg_handles):
             for artist in self._cvg_handles.all_artists:
                 artist.set_visible(False)
@@ -1055,7 +1057,7 @@ class GraphTM3018(Graph):
         self._ensure_placeholder_text(text, color)
         self._axis.axis('off')
         self._axis.set_aspect('auto')
-        self._axis.set_title(title)
+        self._set_title_candidates((title,) if isinstance(title, str) else title)
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
 
@@ -1215,14 +1217,14 @@ class GraphTM3018(Graph):
             self._clear()
             return
 
-        title = spectrum.graph_title()
+        title_candidates = self._spectrum_title_candidates(spectrum)
         if self._ref_mode == 'history':
             ref_spec = self._reference_spectrum()
             if ref_spec is None or ref_spec.series().empty:
                 self._show_placeholder(
                     'No reference spectrum selected in History',
                     color='gray',
-                    title=title,
+                    title=title_candidates,
                 )
                 return
 
@@ -1231,12 +1233,12 @@ class GraphTM3018(Graph):
             self._show_placeholder(
                 result.error or self._format_tm30_threshold_error(None, None),
                 color='red',
-                title=title,
+                title=title_candidates,
             )
             return
 
         ref_label = self._active_reference_label()
-        display_title = f'{title}\nRef: {ref_label}' if ref_label else title
+        extra_lines = (f'Ref: {ref_label}',) if ref_label else ()
         spec_full = result.spec_full
         cvg_data = extract_tm30_cvg_data(spec_full)
         if cvg_data is not None and handles_attached(self._axis, self._cvg_handles):
@@ -1245,24 +1247,26 @@ class GraphTM3018(Graph):
                 and self._placeholder_text.axes is self._axis
             ):
                 self._placeholder_text.set_visible(False)
+            fitted = self._fit_title(title_candidates, extra_lines=extra_lines)
             if update_tm30_cvg_handles(
                 self._axis,
                 self._cvg_handles,
                 cvg_data,
-                title=display_title,
+                title=fitted,
                 xlim=self._xlim,
                 ylim=self._ylim,
             ):
+                self._set_title_candidates(title_candidates, extra_lines=extra_lines)
                 return
 
         self._axis.clear()
         self._cvg_handles = None
         self._placeholder_text = None
-        self._axis.set_title(display_title)
         with ColourBug1426Workaround():
             plot_colour_vector_graphic(spec_full, **self._kwargs)
         self._axis.set_xlim(*self._xlim)
         self._axis.set_ylim(*self._ylim)
+        self._set_title_candidates(title_candidates, extra_lines=extra_lines)
 
         self._cvg_handles = (
             discover_tm30_cvg_handles(self._axis, cvg_data)
