@@ -53,7 +53,7 @@ from tobes_ui.window_state import WindowStateStore
 
 DEFAULT_WIDTH = 1280
 DEFAULT_HEIGHT = 960
-DEFAULT_DPI = 96
+DEFAULT_DPI = 120
 DEFAULT_HISTORY_SASH = 280
 DEFAULT_DURATION_MS = 2200
 CAPTURE_DURATION_MS = 2000
@@ -441,6 +441,7 @@ def _isolated_settings() -> AppSettings:
         save_graph_options=False,
         confirm_unsaved=False,
         auto_capture=False,
+        icon_size='small',
     )
 
 

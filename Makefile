@@ -19,7 +19,7 @@ examples:
 	python3 -m tobes_ui.main -d examples/*.json
 
 screenshots:
-	xvfb-run -a -s "-screen 0 1600x1200x24 -dpi 96" python3 helpers/gen_screenshots.py $(ARGS)
+	xvfb-run -a -s "-screen 0 1600x1200x24 -dpi 120" python3 helpers/gen_screenshots.py $(ARGS)
 
 lint:
 	pylint *.py helpers/*.py tobes_ui/*.py tobes_ui/*/*.py

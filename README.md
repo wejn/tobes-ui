@@ -125,7 +125,7 @@ Other loci, e.g. CIE1931 (with shadows enabled):
 
 ![CIE1931 locus with shadows](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/cie1931-shadows.png)
 
-Plus gamut / references:
+Plus gamut / references (animated APNG cycling gamuts, blackbody locus/isotherms, and illuminants):
 
 ![CIE1931 locus with analytical bench](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/cie1931-analytical.png)
 
@@ -137,7 +137,7 @@ TM30-18:
 
 ![TM30-18](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/tm30.png)
 
-CES Color chart (fidelity bars) and swatches:
+CES Color chart (animated swatches comparing Blackbody 2026 K vs. Auto TM-30 reference, and fidelity bars):
 
 ![CES color swatches](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/ces-swatch.png)
 
@@ -149,14 +149,15 @@ Plus analytical "overlay" graph:
 
 ![Simple overlay of three spectra](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/overlay-noref-log.png)
 
-With a slightly more advanced case: referenced against one spectrum and all rescaled
-relative to the reference at 550nm:
+With a slightly more advanced case: referenced against one spectrum, cycling through the
+Transform modes (`Match @ 550 nm`, `Ratio`, `Peak`, and `Difference`):
 
-![Slightly more advanced overlay showcase](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/overlay.png)
+![Overlay transform showcase](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/overlay.png)
 
 ### Acquisition parameters
 
-The acquisition parameters can also now be changed at runtime:
+The acquisition parameters can also now be changed at runtime (animated APNG cycling
+`Avg (1)`, `Avg (20)`, and `Max (20)` sampling):
 
 ![Capture tools (acquisition parameters)](https://raw.githubusercontent.com/wejn/tobes-ui/master/screenshots/capture-tools.png)
 

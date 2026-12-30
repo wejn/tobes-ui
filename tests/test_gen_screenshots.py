@@ -120,3 +120,10 @@ def test_generate_single_shot_smoke(tmp_path: Path) -> None:
         assert loaded.size == (900, 680)
         arr = np.asarray(loaded)
     assert arr.std() > 10.0
+
+
+def test_isolated_settings_uses_small_icons() -> None:
+    """Screenshot settings default to small icons and 120 DPI."""
+    settings = gen_screenshots._isolated_settings()  # pylint: disable=protected-access
+    assert settings.icon_size == 'small'
+    assert gen_screenshots.DEFAULT_DPI == 120
