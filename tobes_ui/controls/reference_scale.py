@@ -165,6 +165,6 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
         """Read current widget values into a state dict."""
         return {
             'mode': self._mode.get(),
-            'wavelength': float(self._wavelength_spinbox.get()),
-            'delta': float(self._delta_spinbox.get()),
+            'wavelength': self._coerce_wavelength(self._wavelength_spinbox.get()),
+            'delta': self._coerce_delta(self._delta_spinbox.get()),
         }

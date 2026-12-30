@@ -1208,3 +1208,76 @@ def test_live_plot_gui_subtract_dark_checkbox_tracks_dark_role(tk_root):
         assert str(cri_disp._subtract_dark_cbox.cget('state')) == 'disabled'
     finally:
         gui.close()
+
+
+def test_clamped_spinbox_get_clamps_falls_back_and_commits_on_disable(tk_root):
+    from tobes_ui.controls.common import ClampedSpinbox  # pylint: disable=import-outside-toplevel
+
+    events = []
+    sb = ClampedSpinbox(
+        tk_root,
+        min_val=100.0,
+        max_val=10000.0,
+        initial=550.0,
+        allow_float=True,
+        width=6,
+        on_change=events.append,
+    )
+    try:
+        for raw_text, expected in (
+            ('50', 100.0),
+            ('99999', 10000.0),
+            ('', 550.0),
+            ('-', 550.0),
+            ('nan', 550.0),
+            ('inf', 550.0),
+            ('-inf', 550.0),
+        ):
+            sb._value_var.set(raw_text)
+            assert sb.get() == pytest.approx(expected)
+            assert sb._last_valid == '550'
+
+        sb._value_var.set('99999')
+        sb.disabled = True
+        assert sb.get() == pytest.approx(10000.0)
+        assert sb._value_var.get() == '10000'
+        assert sb._last_valid == '10000'
+        assert not events
+
+        sb.disabled = False
+        sb._value_var.set('')
+        sb.disabled = True
+        assert sb.get() == pytest.approx(10000.0)
+        assert sb._value_var.get() == '10000'
+        assert not events
+    finally:
+        sb.destroy()
+
+
+def test_axis_control_mutual_bounds_no_recursion_on_uncommitted_input(tk_root):
+    ctrl = AxisControl(
+        tk_root,
+        data={'mode': 'fixed', 'min': 10.0, 'max': 100.0},
+        absolute_limits=(-1000.0, 1000.0),
+        allow_float=True,
+    )
+    try:
+        min_sb = ctrl._fixed_min_spinbox
+        max_sb = ctrl._fixed_max_spinbox
+
+        min_sb._value_var.set('500')
+        got_min = min_sb.get()
+        assert got_min < 100.0
+        assert max_sb.get() == pytest.approx(100.0)
+
+        min_sb._value_var.set('')
+        assert min_sb.get() == pytest.approx(10.0)
+
+        max_sb._value_var.set('-500')
+        got_max = max_sb.get()
+        assert got_max > 10.0
+
+        max_sb._value_var.set('-')
+        assert max_sb.get() == pytest.approx(100.0)
+    finally:
+        ctrl.destroy()

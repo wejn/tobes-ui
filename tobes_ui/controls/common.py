@@ -355,6 +355,7 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
         self._value_var = tk.StringVar(value=self._format_value(init_val))
         self._last_valid = self._value_var.get()
         self._last_emitted = None
+        self._in_get = False
         self._disabled = False
         self._focused = False
 
@@ -638,7 +639,10 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
 
     @disabled.setter
     def disabled(self, val):
-        self._disabled = bool(val)
+        new_disabled = bool(val)
+        if new_disabled and not self._disabled:
+            self._commit_text()
+        self._disabled = new_disabled
         self._spinbox.config(state="disabled" if self._disabled else "normal")
         self._refresh_strip()
 
@@ -660,29 +664,38 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
             return bool(_FLOAT_PARTIAL_RE.match(new_value))
         return new_value.lstrip("-").isdigit()
 
-    def _apply_value(self, lose_focus=False):
-        """Apply and clamp value, trigger on_change."""
-        if lose_focus:
-            self.focus()
-        self.sync_config()
+    def _parse_text(self, text: str) -> float | int:
+        if self._allow_float:
+            val = float(text)
+            if not math.isfinite(val):
+                raise ValueError(f"Non-finite float: {text!r}")
+            return val
+        return int(text)
 
-        try:
-            if self._allow_float:
-                value = float(self._value_var.get())
-            else:
-                value = int(self._value_var.get())
-            value = max(self.min_val, min(self.max_val, value))
-            value_str = self._format_value(value)
-        except (ValueError, TypeError):
-            value_str = self._last_valid
-            if value_str is None or value_str == '':
-                value_str = '0'
+    def _last_valid_value(self) -> float | int:
+        last_valid = getattr(self, '_last_valid', None)
+        if last_valid is not None and last_valid != '':
+            try:
+                return self._parse_text(last_valid)
+            except (ValueError, TypeError):
+                pass
+        return float(self.min_val) if self._allow_float else int(self.min_val)
 
+    def _commit_text(self) -> None:
+        """Clamp/restore entry text to a valid formatted value without emitting on_change."""
+        value = self.get()
+        value_str = self._format_value(value)
         self._value_var.set(value_str)
         self._last_valid = value_str
         self._spinbox.selection_clear()
         self._spinbox.icursor(tk.END)
 
+    def _apply_value(self, lose_focus=False):
+        """Apply and clamp value, trigger on_change."""
+        if lose_focus:
+            self.focus()
+        self.sync_config()
+        self._commit_text()
         self._change_cb()
         self.sync_config()
 
@@ -695,13 +708,21 @@ class ClampedSpinbox(ttk.Frame):  # pylint: disable=too-many-ancestors,too-many-
                 self._on_change(value)
 
     def get(self):
-        """Return current numeric value."""
+        """Return current numeric value, clamped to [min_val, max_val]."""
+        if getattr(self, '_in_get', False):
+            return self._last_valid_value()
+        self._in_get = True
         try:
-            if self._allow_float:
-                return float(self._value_var.get())
-            return int(self._value_var.get())
-        except ValueError:
-            return float(self.min_val) if self._allow_float else self.min_val
+            try:
+                val = self._parse_text(self._value_var.get())
+            except (ValueError, TypeError):
+                val = self._last_valid_value()
+            lo, hi = self.min_val, self.max_val
+            hi = max(hi, lo)
+            clamped = max(lo, min(hi, val))
+            return float(clamped) if self._allow_float else int(round(clamped))
+        finally:
+            self._in_get = False
 
     def set(self, value):
         """Set value programmatically (clamped)."""

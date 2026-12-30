@@ -860,3 +860,42 @@ def test_overlay_xlim_modes_invariant_under_transform_masking():
             assert canvas.axis.get_xlim() == pytest.approx(expected)
     finally:
         ovl.destroy()
+
+
+def test_reference_scale_control_clamps_uncommitted_edits_on_mode_switch():
+    root = _make_tk_root()
+    ctrl = None
+    try:
+        events = []
+        ctrl = ReferenceScaleControl(
+            root,
+            data={'mode': 'match', 'wavelength': 550.0, 'delta': 5.0},
+            on_change=events.append,
+        )
+        wl_sb = ctrl._wavelength_spinbox
+        dl_sb = ctrl._delta_spinbox
+
+        cases = (
+            ('50', 'absorbance', 'wavelength', 100.0, '100'),
+            ('99999', 'ratio', 'wavelength', 10000.0, '10000'),
+            ('', 'absorbance', 'wavelength', 10000.0, '10000'),
+            ('-', 'ratio', 'wavelength', 10000.0, '10000'),
+        )
+        for typed, next_mode, field, expected_val, expected_str in cases:
+            ctrl._mode.set('match')
+            wl_sb._value_var.set(typed)
+            ctrl._mode.set(next_mode)
+            assert ctrl.controls_state[field] == pytest.approx(expected_val)
+            assert events[-1][field] == pytest.approx(expected_val)
+            assert wl_sb._value_var.get() == expected_str
+
+        ctrl._mode.set('match')
+        dl_sb._value_var.set('999')
+        ctrl._mode.set('ratio')
+        assert ctrl.controls_state['delta'] == pytest.approx(100.0)
+        assert events[-1]['delta'] == pytest.approx(100.0)
+        assert dl_sb._value_var.get() == '100'
+    finally:
+        if ctrl is not None:
+            ctrl.destroy()
+        root.destroy()
