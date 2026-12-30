@@ -42,4 +42,4 @@ push:
 	twine upload dist/*
 
 test:
-	pytest tests
+	xvfb-run -a pytest tests
