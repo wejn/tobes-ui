@@ -23,6 +23,7 @@ from .artist_pool import (
     overlay_palette_colors,
 )
 from .controls.reference_scale import ReferenceScaleControl
+from .cursor_layout import get_canvas_renderer
 from .graph_base import (
     CursorReadout,
     Graph,
@@ -114,6 +115,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._scaling_active: bool = False
         self._using_current_ref: bool = False
         self._inspecting_dark: bool = False
+        self._omitted_count: int = 0
+        self._title_candidates: tuple[str, ...] = ()
         self._legend = None
         self._legend_signature = None
         self._resize_cid = None
@@ -228,6 +231,8 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         self._scaling_active = False
         self._using_current_ref = False
         self._inspecting_dark = False
+        self._omitted_count = 0
+        self._title_candidates = ()
         if self._legend is not None:
             self._legend.remove()
             self._legend = None
@@ -253,6 +258,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
 
     def _on_resize(self, _event=None) -> None:
         self._sync_legend()
+        self._refresh_title()
         self._overlay_layer.refresh_band_labels()
 
     def _small_font_px(self) -> float:
@@ -471,27 +477,111 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             and spectrum.series(raw=use_raw).empty
         )
 
-    def _resolve_title(
-        self, visible_items, *, current_no_dark_overlap: bool = False
-    ) -> str:
-        n_curves = len(visible_items)
-        has_current = any(is_cur for _k, _item, _spec, is_cur in visible_items)
-        if n_curves == 1 and has_current:
-            return visible_items[0][2].graph_title()
-        noun = 'spectrum' if n_curves == 1 else 'spectra'
+    @classmethod
+    def _title_exposure_parts(cls, visible_items) -> tuple[str, str]:
         raw_times = [spec.time for _k, _item, spec, _cur in visible_items]
         if all(t is None for t in raw_times):
-            exp_part = ''
-        elif any(t is None for t in raw_times):
-            exp_part = ', mixed exposures'
-        else:
-            times = [float(t) for t in raw_times]
-            if any(not math.isfinite(t) for t in times) or (max(times) - min(times)) > 1e-4:
-                exp_part = ', mixed exposures'
+            return '', ''
+        if any(t is None for t in raw_times):
+            return ', mixed exposures', ', mixed exp.'
+        times = [float(t) for t in raw_times]
+        if any(not math.isfinite(t) for t in times) or (max(times) - min(times)) > 1e-4:
+            return ', mixed exposures', ', mixed exp.'
+        exp_str = f', {cls._format_exposure_ms(times[0])}'
+        return exp_str, exp_str
+
+    def _build_title_candidates(
+        self,
+        visible_items,
+        *,
+        n_plotted: int,
+        dark_active: bool,
+        current_no_dark_overlap: bool = False,
+    ) -> tuple[str, ...]:
+        n_visible = len(visible_items)
+        omitted = max(0, n_visible - n_plotted)
+        if n_visible == 1 and any(is_cur for _k, _item, _spec, is_cur in visible_items):
+            base = visible_items[0][2].graph_title()
+            if omitted == 0:
+                return (f'{base} (−dark)', base) if dark_active else (base,)
+            tag = '0/1, −dark' if dark_active else '0/1 plotted'
+            return (f'{base} ({tag})', f'{self.DEFAULT_TITLE} ({tag})')
+
+        count_txt = (
+            f'{n_plotted}/{n_visible} spectra'
+            if omitted > 0
+            else f"{n_visible} {'spectrum' if n_visible == 1 else 'spectra'}"
+        )
+        count_short = f'{n_plotted}/{n_visible}' if omitted > 0 else str(n_visible)
+        exp_full, exp_short = self._title_exposure_parts(visible_items)
+        dark_tag = ', −dark' if dark_active else ''
+        disj = (
+            ('; current has no dark overlap', '; no dark overlap')
+            if current_no_dark_overlap else ('', '')
+        )
+        return tuple(dict.fromkeys((
+            f'{self.DEFAULT_TITLE} ({count_txt}{exp_full}{dark_tag}{disj[0]})',
+            f'{self.DEFAULT_TITLE} ({count_txt}{exp_short}{dark_tag}{disj[1]})',
+            f'{self.DEFAULT_TITLE} ({count_txt}{dark_tag}{disj[1]})',
+            f'{self.DEFAULT_TITLE} ({count_short}{dark_tag}{disj[1]})',
+        )))
+
+    def _available_title_width_px(self) -> float | None:
+        fig_bb = getattr(self._fig, 'bbox', None)
+        if fig_bb is None or not (math.isfinite(fig_bb.width) and fig_bb.width > 0.0):
+            return None
+        pad = 6.0
+        ax_bb = getattr(self._axis, 'bbox', None)
+        if ax_bb is not None and math.isfinite(ax_bb.width) and ax_bb.width > 0.0:
+            center_x = 0.5 * (float(ax_bb.x0) + float(ax_bb.x1))
+            half_room = min(center_x - float(fig_bb.x0) - pad, float(fig_bb.x1) - center_x - pad)
+            if half_room > 20.0:
+                return 2.0 * half_room
+        return max(40.0, float(fig_bb.width) - 2.0 * pad)
+
+    def _measure_title_px(self, text: str) -> float:
+        renderer = get_canvas_renderer(self._axis)
+        font_props = self._axis.title.get_fontproperties()
+        if renderer is not None:
+            width, _h, _d = renderer.get_text_width_height_descent(
+                text, font_props, ismath=False
+            )
+            return float(width)
+        dpi = float(getattr(self._fig, 'dpi', 0.0) or 100.0)
+        font_px = float(font_props.get_size_in_points()) * dpi / 72.0
+        return len(text) * font_px * 0.62
+
+    def _truncate_title_to_width(self, text: str, max_w: float) -> str:
+        suffix = '…)' if (text.endswith(')') and '(' in text) else '…'
+        lo, hi = 1, max(1, len(text) - 1)
+        best = text[:1] + suffix
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            cand = text[:mid].rstrip(' ,;(') + suffix
+            if self._measure_title_px(cand) <= max_w:
+                best = cand
+                lo = mid + 1
             else:
-                exp_part = f', {self._format_exposure_ms(times[0])}'
-        suffix = '; current has no dark overlap' if current_no_dark_overlap else ''
-        return f'{self.DEFAULT_TITLE} ({n_curves} {noun}{exp_part}{suffix})'
+                hi = mid - 1
+        return best
+
+    def _fit_title(self, candidates: tuple[str, ...]) -> str:
+        if not candidates:
+            return self.DEFAULT_TITLE
+        max_w = self._available_title_width_px()
+        if max_w is None:
+            return candidates[0]
+        for cand in candidates:
+            if self._measure_title_px(cand) <= max_w:
+                return cand
+        return self._truncate_title_to_width(min(candidates, key=len), max_w)
+
+    def _refresh_title(self) -> None:
+        if not self._title_candidates:
+            return
+        fitted = self._fit_title(self._title_candidates)
+        if self._axis.get_title() != fitted:
+            self._axis.set_title(fitted)
 
     def _update_guides(self, ref_mode: str, scaling_active: bool, match_wl: float, delta: float):
         if scaling_active and ref_mode in ('ratio', 'peak'):
@@ -548,7 +638,11 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             self._clear()
             if current_no_dark_overlap:
                 raw_spec = self._raw_last_data[0]
-                self._axis.set_title(f'{raw_spec.graph_title()} (no dark overlap)')
+                self._title_candidates = (
+                    f'{raw_spec.graph_title()} (no dark overlap)',
+                    f'{self.DEFAULT_TITLE} (no dark overlap)',
+                )
+                self._refresh_title()
                 self._axis.set_ylabel(f'{raw_spec.y_axis or self.DEFAULT_YLABEL} (no dark overlap)')
             return
 
@@ -632,20 +726,37 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 ref_base_empty=(scale_ref_base is None or scale_ref_base.empty),
             )
         )
-        self._axis.set_title(self._resolve_title(
-            visible_items, current_no_dark_overlap=current_no_dark_overlap
-        ))
+        self._sync_title_and_omitted(visible_items, inspecting_dark, current_no_dark_overlap)
+        self._apply_updated_limits(update_x_limit)
+        self._sync_legend()
+        self._refresh_title()
 
+    def _apply_updated_limits(self, update_x_limit: bool) -> None:
         if update_x_limit:
             self._compute_axis_limits()
             self._apply_limits()
-        else:
-            eff_spec, eff_items = self._last_data
-            self._ylim = self._resolve_limit(
-                self._options.get('y_axis', {}), 'y', eff_spec, eff_items
-            )
-            self._apply_y_limit()
-        self._sync_legend()
+            return
+        eff_spec, eff_items = self._last_data
+        self._ylim = self._resolve_limit(
+            self._options.get('y_axis', {}), 'y', eff_spec, eff_items
+        )
+        self._apply_y_limit()
+
+    def _sync_title_and_omitted(
+        self, visible_items, inspecting_dark: bool, current_no_dark_overlap: bool
+    ) -> None:
+        n_plotted = sum(
+            1 for e in self._line_pool.values()
+            if (s := self._plotted_series.get(e.key)) is not None and not s.empty
+        )
+        self._omitted_count = max(0, len(visible_items) - n_plotted)
+        dark_active = bool(self._subtract_dark and self._dark is not None and not inspecting_dark)
+        self._title_candidates = self._build_title_candidates(
+            visible_items,
+            n_plotted=n_plotted,
+            dark_active=dark_active,
+            current_no_dark_overlap=current_no_dark_overlap,
+        )
 
     @property
     def blackbody_available(self) -> bool:
@@ -957,14 +1068,17 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
 
     def _sync_legend(self):
         prioritized, _ = self._prioritized_entries()
+        omitted_count = self._omitted_count
 
-        max_items = self._max_visible_rows(len(prioritized))
+        max_items = self._max_visible_rows(
+            len(prioritized), extra_rows=1 if omitted_count > 0 else 0
+        )
         shown = prioritized[:max_items]
         hidden_count = max(0, len(prioritized) - max_items) if shown else 0
 
         show_baseline = bool(self._using_current_ref and self._scaling_active)
         if not self._show_legend or not shown:
-            legend_sig = (False, (), 0)
+            legend_sig = (False, (), 0, omitted_count)
         else:
             legend_sig = (
                 True,
@@ -983,6 +1097,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                     for e in shown
                 ),
                 hidden_count,
+                omitted_count,
             )
 
         if legend_sig == self._legend_signature:
@@ -998,9 +1113,16 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
 
         handles = [e.artist for e in shown]
         labels = [self._format_legend_label(e, show_baseline=show_baseline) for e in shown]
-        if hidden_count > 0:
+        footer = None
+        if hidden_count > 0 and omitted_count > 0:
+            footer = f'+ {hidden_count} more, {omitted_count} omitted'
+        elif hidden_count > 0:
+            footer = f'+ {hidden_count} more'
+        elif omitted_count > 0:
+            footer = f'({omitted_count} omitted)'
+        if footer is not None:
             handles.append(Line2D([], [], linestyle='none'))
-            labels.append(f'+ {hidden_count} more')
+            labels.append(footer)
 
         self._legend = self._axis.legend(
             handles,
@@ -1017,7 +1139,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         for idx, entry in enumerate(shown):
             if entry.meta.get('is_current'):
                 texts[idx].set_fontweight('bold')
-        if hidden_count > 0:
+        if footer is not None:
             texts[-1].set_fontstyle('italic')
         self._overlay_layer.refresh_band_labels()
 

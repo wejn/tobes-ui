@@ -969,8 +969,8 @@ def test_disjoint_current_dark_overlap_and_empty_current_title():
         ovl.update(disjoint_i.spectrum, [ref_i], current_item=disjoint_i,
                    reference=ref_i, dark=dark_i)
         title = canvas.axis.get_title()
-        assert title.startswith('Overlay (1 spectrum') and '; current has no dark overlap)' in title
-        assert ref_i.spectrum.graph_title() not in title
+        assert title.startswith('Overlay (1 spectrum') and '−dark' in title
+        assert 'no dark overlap' in title and ref_i.spectrum.graph_title() not in title
 
         # Toggling subtract_dark off restores both curves cleanly
         sd_off = {'raw_data': False, 'subtract_dark': False, 'show_legend': True}
@@ -1099,4 +1099,88 @@ def test_overlay_auto_ylim_expands_when_current_is_scaling_ref():
         assert ovl.ylim == pytest.approx((0.0, 0.5))
     finally:
         ovl.destroy()
+
+
+def test_overlay_dark_cue_omitted_footer_and_title_width_clamping():
+    _wls, dark_i, ref_i, sig_i = _make_optical_trio()
+    partial = CapturedSpectrum(
+        spectrum=make_spectrum({w: 200.0 for w in range(420, 481, 10)}, name='Partial'),
+        visible=True,
+    )
+    neg = CapturedSpectrum(
+        spectrum=make_spectrum({w: -50.0 for w in range(400, 701, 10)}, name='NegOnly'),
+        visible=True,
+    )
+    disjoint = CapturedSpectrum(
+        spectrum=make_spectrum({w: 500.0 for w in range(860, 951, 10)}, name='Disjoint'),
+        visible=True,
+    )
+    canvas = make_canvas()
+    ovl = GraphOverlay(canvas)
+    try:
+        # Single-curve −dark cue present with SD on, absent with SD off or inspecting dark
+        ovl.update(sig_i.spectrum, [], current_item=sig_i, dark=dark_i)
+        assert '−dark' in canvas.axis.get_title()
+        ovl.apply_options('display', {'raw_data': False, 'subtract_dark': False, 'show_legend': True})
+        assert '−dark' not in canvas.axis.get_title()
+        ovl.apply_options('display', {'raw_data': False, 'subtract_dark': True, 'show_legend': True})
+        ovl.update(dark_i.spectrum, [sig_i], current_item=dark_i, dark=dark_i)
+        assert '−dark' not in canvas.axis.get_title()
+
+        # Transform-omitted count in title and italic footer in legend
+        ovl.apply_options('reference_scale', {'mode': 'match', 'wavelength': 600, 'delta': 5.0})
+        ovl.update(sig_i.spectrum, [ref_i, partial, neg],
+                   current_item=sig_i, reference=ref_i, dark=dark_i)
+        title = canvas.axis.get_title()
+        assert '2/4' in title and '−dark' in title
+        texts = ovl._legend.get_texts()
+        assert texts[-1].get_text() == '(2 omitted)'
+        assert texts[-1].get_fontstyle() == 'italic'
+
+        # Single omitted curve shows 0/1 cue
+        ovl.apply_options('reference_scale', {'mode': 'peak', 'wavelength': 550, 'delta': 0.0})
+        ovl.update(neg.spectrum, [], current_item=neg, dark=None)
+        assert '0/1 plotted' in canvas.axis.get_title()
+    finally:
+        ovl.destroy()
+
+    # Narrow figure with long title (omitted + mixed exposures + −dark + disjoint) never clips
+    from matplotlib.figure import Figure  # pylint: disable=import-outside-toplevel
+    fig = Figure(figsize=(3.5, 2.5), dpi=100)
+    fig.add_subplot(111)
+    fig.set_layout_engine('compressed')
+    agg = FigureCanvasAgg(fig)
+    long_exp = CapturedSpectrum(
+        spectrum=replace(ref_i.spectrum, time=100.0, name='LongExp'),
+        visible=True,
+    )
+    ovl_narrow = GraphOverlay(
+        agg,
+        options={'reference_scale': {'mode': 'match', 'wavelength': 600, 'delta': 5.0}},
+    )
+    try:
+        ovl_narrow.update(disjoint.spectrum, [ref_i, long_exp, partial, neg],
+                          current_item=disjoint, reference=ref_i, dark=dark_i)
+        agg.draw()
+        ovl_narrow._on_resize()
+        agg.draw()
+        renderer = agg.get_renderer()
+        tbb = fig.axes[0].title.get_window_extent(renderer)
+        fbb = fig.bbox
+        assert tbb.x0 >= fbb.x0 - 0.5 and tbb.x1 <= fbb.x1 + 0.5
+
+        # Shrinking even narrower re-fits cleanly without clipping
+        fig.set_size_inches(2.2, 2.2)
+        agg.draw()
+        ovl_narrow._on_resize()
+        agg.draw()
+        tbb2 = fig.axes[0].title.get_window_extent(agg.get_renderer())
+        fbb2 = fig.bbox
+        assert tbb2.x0 >= fbb2.x0 - 0.5 and tbb2.x1 <= fbb2.x1 + 0.5
+        assert len(fig.axes[0].get_title()) < len(
+            'Overlay (2/5 spectra, mixed exposures, −dark; current has no dark overlap)'
+        )
+    finally:
+        ovl_narrow.destroy()
+
 
