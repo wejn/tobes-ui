@@ -94,12 +94,18 @@ description: >-
    visible+no-SD where Dark is tagged `[dark]`, and `current == dark` where
    transforms are suspended), ref states (unset, visible, hidden,
    `current == ref`), `raw_data`, and `y_axis.scale` (`linear`/`log` →
-   `symlog`) with real `FigureCanvasAgg.draw()` calls.
-3. Include adversarial variants: `ref_equals_dark` (`R - D == 0`),
-   `ref_zero_trough`, `sample_all_neg`, `dark_spd_only` (1 nm-only dark in raw
-   mode), `dark_partial` (partial wavelength overlap), offset non-uniform raw
-   grids (allow ~`5e-3` tolerance for linear interpolation across narrow
-   features), and a single-point spike to verify `Match @ λ±Δλ` suppression.
+   `symlog`), and `Blackbody` overlay gating (`BLACKBODY_MODES` active with
+   `blackbody_area_scale()` in `area` mode; disabled/hidden in `ratio`,
+   `absorbance`, `difference`) with real `FigureCanvasAgg.draw()` calls.
+3. Include adversarial variants: `ref_equals_dark` (`R - D == 0` — must use a
+   **separate `Spectrum` object** with identical values, since `reference=dark`
+   skips dark subtraction via identity check), `ref_zero_trough`,
+   `sample_all_neg`, `dark_spd_only` (1 nm-only dark in raw mode),
+   `dark_partial` (partial wavelength overlap), offset non-uniform raw grids
+   (allow ~`5e-3` tolerance for linear interpolation across narrow features),
+   and a single-point spike to verify `Match @ λ±Δλ` suppression. Note that
+   `CapturedSpectrum.visible` defaults to `False`, so overlay/legend tests
+   constructing `CapturedSpectrum(...)` directly must pass `visible=True`.
 4. When asserting cursor readouts:
    - Check `graph._cursor.visible` before reading `_annot.get_text()` (hiding
      the cursor over a single-curve `NaN` gap preserves stale text on the
@@ -110,4 +116,5 @@ description: >-
 5. In `GraphOptionsStore` persistence round-trip tests, instantiate the
    reloaded store, call `reloaded.load()` explicitly (the constructor does not
    auto-load), and pass the `OptionSpec` instance (not its string key) to
-   `reloaded.get(graph_type, spec)`.
+   `reloaded.get(graph_type, spec)`; verify `GraphOverlay` `y_axis` persists
+   under `per_graph['OVERLAY']['y_axis']` without affecting shared `y_axis`.
