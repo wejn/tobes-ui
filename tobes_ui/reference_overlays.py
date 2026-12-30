@@ -12,6 +12,7 @@ from matplotlib.text import Text
 import numpy as np
 
 from .artist_pool import ArtistPool
+from .cursor_layout import get_canvas_renderer, visible_legend_rects
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,7 @@ _PLANCK_C2 = 0.014388  # ITS-90 radiation constant c2 (m * K), matching colour.p
 BAND_ALPHA = 0.1
 BAND_LABEL_ALPHA = 0.75
 BAND_LABEL_Y = 0.985
+BAND_LABEL_BOTTOM_Y = 0.015
 MIN_LABEL_AXIS_FRAC = 0.035
 CURVE_ALPHA = 0.25
 CURVE_TOP_FRAC = 0.98
@@ -338,34 +340,83 @@ class ReferenceOverlayLayer:
     def _on_xlim_changed(self, _axis=None) -> None:
         self._refresh_band_labels()
 
+    def _top_legend_x_span(self, lo: float, hi: float) -> tuple[float, float] | None:
+        renderer = get_canvas_renderer(self._axis)
+        if renderer is None:
+            return None
+        rects = visible_legend_rects(self._axis, renderer)
+        if not rects:
+            return None
+        ax_bb = self._axis.get_window_extent(renderer)
+        if ax_bb.width <= 0.0 or ax_bb.height <= 0.0:
+            return None
+        lx0, _ly0, lx1, ly1 = rects[0]
+        if ly1 < ax_bb.y0 + 0.85 * ax_bb.height:
+            return None
+        span = hi - lo
+        f0 = (lx0 - 4.0 - ax_bb.x0) / ax_bb.width
+        f1 = (lx1 + 4.0 - ax_bb.x0) / ax_bb.width
+        return (lo + f0 * span, lo + f1 * span)
+
+    @staticmethod
+    def _band_label_target(
+        vis_lo: float, vis_hi: float, span: float, leg_span: tuple[float, float] | None
+    ) -> tuple[float, float, str]:
+        new_x = 0.5 * (vis_lo + vis_hi)
+        if leg_span is not None and leg_span[0] <= new_x <= leg_span[1]:
+            left_hi = min(vis_hi, leg_span[0])
+            if (left_hi - vis_lo) >= MIN_LABEL_AXIS_FRAC * span:
+                return (0.5 * (vis_lo + left_hi), BAND_LABEL_Y, 'top')
+            return (new_x, BAND_LABEL_BOTTOM_Y, 'bottom')
+        return (new_x, BAND_LABEL_Y, 'top')
+
+    def _sync_single_band_label(
+        self, band: SpectralGuideBand, x_bounds: tuple[float, float, float],
+        leg_span: tuple[float, float] | None,
+    ) -> bool:
+        entry = self._pool.get(('band_label', band.key))
+        if entry is None:
+            return False
+        text = entry.artist
+        lo, hi, span = x_bounds
+        vis_lo, vis_hi = max(lo, band.start), min(hi, band.stop)
+        if (
+            span <= 0.0
+            or vis_hi <= vis_lo
+            or ((vis_hi - vis_lo) / span) < MIN_LABEL_AXIS_FRAC
+        ):
+            if text.get_visible():
+                text.set_visible(False)
+                return True
+            return False
+        new_x, new_y, new_va = self._band_label_target(vis_lo, vis_hi, span, leg_span)
+        old_pos = text.get_position()
+        if (
+            not text.get_visible()
+            or abs(float(old_pos[0]) - new_x) > 1e-6
+            or abs(float(old_pos[1]) - new_y) > 1e-6
+            or text.get_va() != new_va
+        ):
+            text.set_position((new_x, new_y))
+            text.set_va(new_va)
+            text.set_visible(True)
+            return True
+        return False
+
     def _refresh_band_labels(self) -> bool:
         x0, x1 = self._axis.get_xlim()
         lo, hi = min(float(x0), float(x1)), max(float(x0), float(x1))
         span = hi - lo
+        leg_span = self._top_legend_x_span(lo, hi) if span > 0.0 else None
         changed = False
         for band in SPECTRUM_NON_VISIBLE_BANDS:
-            entry = self._pool.get(('band_label', band.key))
-            if entry is None:
-                continue
-            text = entry.artist
-            vis_lo = max(lo, band.start)
-            vis_hi = min(hi, band.stop)
-            show = (
-                span > 0.0
-                and vis_hi > vis_lo
-                and ((vis_hi - vis_lo) / span) >= MIN_LABEL_AXIS_FRAC
-            )
-            if show:
-                new_x = 0.5 * (vis_lo + vis_hi)
-                old_x = float(text.get_position()[0])
-                if not text.get_visible() or abs(old_x - new_x) > 1e-6:
-                    text.set_position((new_x, BAND_LABEL_Y))
-                    text.set_visible(True)
-                    changed = True
-            elif text.get_visible():
-                text.set_visible(False)
+            if self._sync_single_band_label(band, (lo, hi, span), leg_span):
                 changed = True
         return changed
+
+    def refresh_band_labels(self) -> bool:
+        """Reposition non-visible spectral band labels to match xlim and legend."""
+        return self._refresh_band_labels()
 
     @staticmethod
     def _band_sync_entries(include_visible_bands: bool) -> list[tuple]:

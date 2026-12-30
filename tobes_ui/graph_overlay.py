@@ -247,6 +247,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
 
     def _on_resize(self, _event=None) -> None:
         self._sync_legend()
+        self._overlay_layer.refresh_band_labels()
 
     def _small_font_px(self) -> float:
         dpi = float(getattr(self._fig, 'dpi', 0.0) or 0.0)
@@ -940,6 +941,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             self._legend = None
         self._legend_signature = legend_sig
         if not self._show_legend or not shown:
+            self._overlay_layer.refresh_band_labels()
             return
 
         handles = [e.artist for e in shown]
@@ -965,6 +967,7 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 texts[idx].set_fontweight('bold')
         if hidden_count > 0:
             texts[-1].set_fontstyle('italic')
+        self._overlay_layer.refresh_band_labels()
 
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
         """Apply display, reference scaling, or axis options."""

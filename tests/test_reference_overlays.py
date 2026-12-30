@@ -11,6 +11,8 @@ from tobes_ui.captured_spectrum import CapturedSpectrum
 from tobes_ui.graph_options import GraphOptionsStore
 from tobes_ui.graphs import GraphLine, GraphOverlay, GraphSpectrum, OptionApplyResult, XYGraph
 from tobes_ui.reference_overlays import (
+    BAND_LABEL_BOTTOM_Y,
+    BAND_LABEL_Y,
     DEFAULT_BLACKBODY_TEMP,
     PHOTOSENSITIVITY_STYLES,
     ReferenceOverlayLayer,
@@ -232,14 +234,9 @@ def test_graph_spectrum_shows_uv_ir_bands_only_and_shares_band_setting():
 
 def test_graph_overlay_legend_excludes_overlays_and_destroy_cleans_up():
     canvas = make_canvas()
-    c1 = CapturedSpectrum(
-        spectrum=make_spectrum({400: 10.0, 550: 100.0, 700: 40.0}, name='one'),
-        visible=True,
-    )
-    c2 = CapturedSpectrum(
-        spectrum=make_spectrum({400: 20.0, 550: 200.0, 700: 60.0}, name='two'),
-        visible=True,
-    )
+    s1 = make_spectrum({400: 10.0, 550: 100.0, 700: 40.0}, name='one')
+    s2 = make_spectrum({400: 20.0, 550: 200.0, 700: 60.0}, name='two')
+    c1, c2 = CapturedSpectrum(s1, visible=True), CapturedSpectrum(s2, visible=True)
     graph = GraphOverlay(
         canvas,
         options={
@@ -701,5 +698,56 @@ def test_blackbody_gated_in_non_intensity_modes_and_area_scaled():
         ovl.update(dark.spectrum, [ref], current_item=dark, reference=ref, dark=dark)
         assert ovl.blackbody_available is True
         assert ('curve', 'blackbody') in ovl._overlay_layer.keys()
+    finally:
+        ovl.destroy()
+
+
+def test_band_labels_avoid_upper_right_legend():
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    c1 = CapturedSpectrum(
+        spectrum=make_spectrum({350: 10.0, 550: 100.0, 850: 40.0}, name='Sample Spectrum'),
+        visible=True,
+    )
+    c2 = CapturedSpectrum(
+        spectrum=make_spectrum({350: 20.0, 550: 200.0, 850: 60.0}, name='Reference Lamp'),
+        visible=True,
+    )
+    ovl = GraphOverlay(
+        canvas,
+        c1.spectrum,
+        [c2],
+        options={'overlays': {'spectrum_bands': True}, 'display': {'show_legend': True}},
+        current_item=c1,
+    )
+    try:
+        agg.draw()
+        # Re-sync once renderer/layout bbox is finalized
+        ovl._overlay_layer.refresh_band_labels()
+        agg.draw()
+        renderer = agg.get_renderer()
+        leg_bb = ovl._legend.get_window_extent(renderer)
+        nir_lbl = ovl._overlay_layer.get(('band_label', 'nir')).artist
+        uva_lbl = ovl._overlay_layer.get(('band_label', 'uva')).artist
+        assert nir_lbl.get_visible() is True
+        assert uva_lbl.get_visible() is True
+        assert uva_lbl.get_va() == 'top'
+        assert uva_lbl.get_position()[1] == pytest.approx(BAND_LABEL_Y)
+
+        nir_bb = nir_lbl.get_window_extent(renderer)
+        overlaps = (
+            nir_bb.x0 < leg_bb.x1 and nir_bb.x1 > leg_bb.x0
+            and nir_bb.y0 < leg_bb.y1 and nir_bb.y1 > leg_bb.y0
+        )
+        assert not overlaps
+        assert nir_lbl.get_va() == 'bottom' or nir_bb.x1 <= leg_bb.x0 + 1.0
+        if nir_lbl.get_va() == 'bottom':
+            assert nir_lbl.get_position()[1] == pytest.approx(BAND_LABEL_BOTTOM_Y)
+
+        # Hiding legend restores NIR label back to top edge
+        ovl.apply_options('display', {'show_legend': False})
+        agg.draw()
+        assert nir_lbl.get_va() == 'top'
+        assert nir_lbl.get_position()[1] == pytest.approx(BAND_LABEL_Y)
     finally:
         ovl.destroy()
