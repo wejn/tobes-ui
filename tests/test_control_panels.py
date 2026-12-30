@@ -1281,3 +1281,44 @@ def test_axis_control_mutual_bounds_no_recursion_on_uncommitted_input(tk_root):
         assert max_sb.get() == pytest.approx(100.0)
     finally:
         ctrl.destroy()
+
+
+def test_step_strip_uses_tk_default_font_family(tk_root):
+    from tkinter import font as tkfont  # pylint: disable=import-outside-toplevel
+
+    from tobes_ui.controls.common import ClampedSpinbox  # pylint: disable=import-outside-toplevel
+
+    default_font = tkfont.nametofont('TkDefaultFont', root=tk_root)
+    orig_family = default_font.cget('family')
+    fallback_family = tkfont.Font(root=tk_root, font=('TkDefaultFont', 7, 'normal')).actual(
+        'family'
+    )
+    installed = list(dict.fromkeys(tkfont.families(tk_root)))
+    if 'DejaVu Serif' in installed:
+        target_family = 'DejaVu Serif'
+    else:
+        target_family = next(
+            (fam for fam in installed if fam not in (orig_family, fallback_family)),
+            orig_family,
+        )
+
+    spin = None
+    try:
+        default_font.configure(family=target_family)
+        spin = ClampedSpinbox(tk_root, min_val=0, max_val=100, initial=10)
+        assert spin._strip is not None
+        spin._strip.redraw()
+        text_items = [
+            item_id
+            for item_id in spin._strip.find_all()
+            if spin._strip.type(item_id) == 'text'
+        ]
+        assert text_items
+        font_spec = spin._strip.itemcget(text_items[0], 'font')
+        resolved = tkfont.Font(root=tk_root, font=font_spec)
+        assert resolved.actual('family') == default_font.actual('family')
+        assert 'TkDefaultFont' not in font_spec
+    finally:
+        if spin is not None:
+            spin.destroy()
+        default_font.configure(family=orig_family)

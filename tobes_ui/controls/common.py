@@ -7,7 +7,7 @@ import inspect
 import math
 import re
 import tkinter as tk
-from tkinter import ttk
+from tkinter import font as tkfont, ttk
 
 from tobes_ui.tooltip import ToolTip
 
@@ -249,6 +249,17 @@ def step_symlog(  # pylint: disable=too-many-arguments
     return 0.0 if res == 0.0 else res
 
 
+def _default_font_family(widget: tk.Misc) -> str:
+    """Return the active family name of ``TkDefaultFont`` for tuple font specs."""
+    try:
+        family = tkfont.nametofont('TkDefaultFont', root=widget).actual('family')
+        if family:
+            return str(family)
+    except (tk.TclError, RuntimeError):
+        pass
+    return 'TkDefaultFont'
+
+
 class _StepStrip(tk.Canvas):  # pylint: disable=too-many-ancestors
     """Compact step-order indicator strip positioned directly above a spinbox."""
 
@@ -322,7 +333,7 @@ class _StepStrip(tk.Canvas):  # pylint: disable=too-many-ancestors
             height / 2,
             text=self._text_fn(),
             fill=fg,
-            font=('TkDefaultFont', font_size, weight),
+            font=(_default_font_family(self), font_size, weight),
         )
 
 
