@@ -282,6 +282,9 @@ def test_transform_control_sync(tk_root):
     assert ref_ctrl.controls_state == {'mode': 'match', 'wavelength': 632.8, 'delta': 2.5}
     ref_ctrl._wavelength_spinbox.set(2500.0)
     assert ref_ctrl.controls_state == {'mode': 'match', 'wavelength': 2500.0, 'delta': 2.5}
+    tips = {val: tip for val, _lbl, _r, _c, tip in ref_ctrl._MODE_SPECS}
+    assert 'over its full range' in tips['peak']
+    assert 'over its full range' in tips['area']
 
 
 def test_calibration_and_strong_lines_controls_sync(tk_root):

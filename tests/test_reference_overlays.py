@@ -448,6 +448,7 @@ def test_non_visible_spectral_bands_grey_shades_colored_labels():
         assert patch.get_zorder() < 0
         label = layer.get(('band_label', band.key)).artist
         assert label.get_color() == band.color
+        assert label.get_fontweight() == 'bold'
     uva = layer.get(('band', 'uva')).artist
     assert uva.get_x() == pytest.approx(315.0)
     assert uva.get_width() == pytest.approx(65.0)

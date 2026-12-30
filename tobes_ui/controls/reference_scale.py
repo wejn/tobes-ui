@@ -31,14 +31,15 @@ class ReferenceScaleControl(ControlPanel):  # pylint: disable=too-many-ancestors
             'Peak (max=1)',
             1,
             0,
-            "Normalize each spectrum so its maximum value equals 1 (reference-free)",
+            "Normalize each spectrum over its full range so its maximum value equals 1 "
+            "(reference-free)",
         ),
         (
             'area',
             'Area (∫=1)',
             2,
             0,
-            "Normalize each spectrum so its trapezoidal area over wavelength equals 1 "
+            "Normalize each spectrum over its full range so its trapezoidal area equals 1 "
             "(reference-free)",
         ),
         (

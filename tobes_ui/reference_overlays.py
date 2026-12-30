@@ -227,7 +227,7 @@ class ReferenceOverlayLayer:
             ha='center',
             va='top',
             fontsize=8,
-            fontweight='semibold',
+            fontweight='bold',
             color=band.color,
             alpha=BAND_LABEL_ALPHA,
             zorder=1.4,
