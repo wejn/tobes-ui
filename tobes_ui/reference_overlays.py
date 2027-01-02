@@ -163,18 +163,57 @@ def blackbody_normalized_at(
     return ratio if (math.isfinite(ratio) and ratio > 0.0) else None
 
 
-def blackbody_area_scale(temperature: float, x_min: float, x_max: float) -> float | None:
-    """Return scale factor so blackbody_curve(temperature, x_min, x_max) integrates to 1.0."""
-    wls, vals = blackbody_curve(temperature, x_min, x_max)
-    if wls.size < 2:
+def _blackbody_peak_ratio(
+    temperature: float,
+    plot_wls: np.ndarray,
+    plot_vals: np.ndarray,
+    norm_wls: np.ndarray,
+    norm_vals: np.ndarray,
+) -> float | None:
+    """Return Planck(plot_peak) / Planck(norm_peak), or None if non-positive."""
+    plot_peak_wl = float(plot_wls[int(np.argmax(plot_vals))])
+    norm_peak_wl = float(norm_wls[int(np.argmax(norm_vals))])
+    if abs(plot_peak_wl - norm_peak_wl) <= 1e-9:
+        return 1.0
+    pair = _planck_safe(
+        np.array([plot_peak_wl, norm_peak_wl], dtype=np.float64),
+        float(temperature),
+    )
+    if pair[0] <= 0.0 or pair[1] <= 0.0:
         return None
-    if hasattr(np, 'trapezoid'):
-        area = float(np.trapezoid(vals, wls))
+    return float(pair[0] / pair[1])
+
+
+def blackbody_area_scale(
+    temperature: float,
+    x_min: float,
+    x_max: float,
+    *,
+    norm_xlim: tuple[float, float] | None = None,
+) -> float | None:
+    """Return scale factor so blackbody_curve on [x_min, x_max] has unit area on norm_xlim."""
+    plot_wls, plot_vals = blackbody_curve(temperature, x_min, x_max)
+    if plot_wls.size < 2 or float(np.max(plot_vals)) <= 0.0:
+        return None
+    if norm_xlim is None:
+        norm_wls, norm_vals = plot_wls, plot_vals
+        peak_ratio = 1.0
     else:
-        area = float(np.trapz(vals, wls))  # type: ignore[attr-defined]  # pylint: disable=no-member
+        norm_wls, norm_vals = blackbody_curve(temperature, norm_xlim[0], norm_xlim[1])
+        if norm_wls.size < 2 or float(np.max(norm_vals)) <= 0.0:
+            return None
+        peak_ratio = _blackbody_peak_ratio(
+            temperature, plot_wls, plot_vals, norm_wls, norm_vals
+        )
+        if peak_ratio is None:
+            return None
+    if hasattr(np, 'trapezoid'):
+        area = float(np.trapezoid(norm_vals, norm_wls))
+    else:
+        area = float(np.trapz(norm_vals, norm_wls))  # type: ignore[attr-defined]  # pylint: disable=no-member
     if not math.isfinite(area) or area <= 1e-300:
         return None
-    scale = 1.0 / area
+    scale = peak_ratio / area
     return scale if (math.isfinite(scale) and scale > 0.0) else None
 
 

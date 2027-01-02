@@ -752,3 +752,59 @@ def test_band_labels_avoid_upper_right_legend():
         assert nir_lbl.get_position()[1] == pytest.approx(BAND_LABEL_Y)
     finally:
         ovl.destroy()
+
+
+def test_blackbody_area_scale_norm_xlim_and_overlay_vis_crop():
+    import numpy as np  # pylint: disable=import-outside-toplevel
+
+    full_wls, full_vals = blackbody_curve(3200, 200.0, 2000.0)
+    full_area = float(np.trapezoid(full_vals, full_wls))
+    full_density = full_vals / full_area
+
+    vis_wls, vis_vals = blackbody_curve(3200, 380.0, 780.0)
+    scale = blackbody_area_scale(3200, 380.0, 780.0, norm_xlim=(200.0, 2000.0))
+    assert scale is not None and scale > 0.0
+    for target_wl in (550.0, 780.0):
+        got = float(np.interp(target_wl, vis_wls, vis_vals * scale))
+        expected = float(np.interp(target_wl, full_wls, full_density))
+        assert got == pytest.approx(expected, rel=1e-3)
+    assert blackbody_area_scale(3200, 380.0, 780.0, norm_xlim=(500.0, 500.0)) is None
+
+    # Build a synthetic 3200 K Planck spectrum across 200..2000 nm (1 nm grid)
+    spec_wls = np.arange(200.0, 2001.0, 1.0)
+    spec_vals = np.interp(spec_wls, full_wls, full_vals) * 1000.0
+    spd = {int(wl): float(val) for wl, val in zip(spec_wls, spec_vals)}
+    bb_item = CapturedSpectrum(
+        spectrum=make_spectrum(spd, name='3200K lamp', wl_range=range(200, 2001)),
+        visible=True,
+    )
+    canvas = make_canvas()
+    ovl = GraphOverlay(
+        canvas,
+        bb_item.spectrum,
+        options={
+            'reference_scale': {'mode': 'area', 'wavelength': 550, 'delta': 0.0},
+            'overlays': {'blackbody': True, 'blackbody_temp': 3200},
+            'x_axis': {'mode': 'auto'},
+        },
+        current_item=bb_item,
+    )
+    try:
+        bb_artist = ovl._overlay_layer.get(('curve', 'blackbody')).artist
+        spec_series = ovl._plotted_series[bb_item.uid]
+
+        # Full range (200..2000): matches area-normalized spectrum
+        for target_wl in (550.0, 700.0):
+            bb_y = float(np.interp(target_wl, bb_artist.get_xdata(), bb_artist.get_ydata()))
+            sp_y = float(np.interp(target_wl, spec_series.wavelengths, spec_series.values))
+            assert bb_y == pytest.approx(sp_y, rel=1e-2)
+
+        # Cropping X-axis to Vis (380..780) keeps blackbody aligned instead of jumping ~2.5x
+        ovl.apply_options('x_axis', {'mode': 'vis'})
+        assert ovl.xlim == pytest.approx((380.0, 780.0))
+        for target_wl in (550.0, 700.0):
+            bb_y = float(np.interp(target_wl, bb_artist.get_xdata(), bb_artist.get_ydata()))
+            sp_y = float(np.interp(target_wl, spec_series.wavelengths, spec_series.values))
+            assert bb_y == pytest.approx(sp_y, rel=1e-2)
+    finally:
+        ovl.destroy()

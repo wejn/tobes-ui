@@ -714,7 +714,21 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         if not self.blackbody_available:
             return 0.0
         if self._effective_ref_mode == 'area':
-            scale = blackbody_area_scale(blackbody_temp, self._xlim[0], self._xlim[1])
+            norm_xlim = self._xlim
+            spectrum = self._last_data[0]
+            if spectrum is not None:
+                cur = self._plotted_series.get(self._primary_key(spectrum))
+                if (
+                    cur is not None
+                    and cur.bounds is not None
+                    and math.isfinite(cur.bounds.x_min)
+                    and math.isfinite(cur.bounds.x_max)
+                    and cur.bounds.x_max > cur.bounds.x_min
+                ):
+                    norm_xlim = (float(cur.bounds.x_min), float(cur.bounds.x_max))
+            scale = blackbody_area_scale(
+                blackbody_temp, self._xlim[0], self._xlim[1], norm_xlim=norm_xlim
+            )
             return scale if (scale is not None and math.isfinite(scale) and scale > 0.0) else 0.0
         ref_series = getattr(self, '_scale_ref_series', None) or getattr(
             self, '_ref_series', None
