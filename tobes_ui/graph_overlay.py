@@ -868,19 +868,45 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
             return None
         return float(val)
 
-    def _snap_overlay_wavelength(self, entries, current_entry, x_pos: float) -> float | None:
+    @staticmethod
+    def _snap_entries_wavelength(entries, current_entry, x_pos: float, series_fn) -> float | None:
         if current_entry is not None:
-            pt = nearest_series_point(self._plotted_series.get(current_entry.key), x_pos)
+            pt = nearest_series_point(series_fn(current_entry), x_pos)
             if pt is not None:
                 return pt[0]
         candidates = []
         for entry in entries:
-            pt = nearest_series_point(self._plotted_series.get(entry.key), x_pos)
+            pt = nearest_series_point(series_fn(entry), x_pos)
             if pt is not None:
                 candidates.append((abs(pt[0] - x_pos), pt[0]))
         if not candidates:
             return None
         return min(candidates)[1]
+
+    def _snap_overlay_wavelength(self, entries, current_entry, x_pos: float) -> float | None:
+        return self._snap_entries_wavelength(
+            entries, current_entry, x_pos, lambda e: self._plotted_series.get(e.key)
+        )
+
+    def _masked_cursor_readout(self, x_pos: float) -> CursorReadout | None:
+        if not self._scaling_active or not self._line_pool:
+            return None
+        all_entries = list(self._line_pool.values())
+        cur_entry = next((e for e in all_entries if e.meta.get('is_current')), None)
+        use_raw = self._use_raw
+        masked_wl = self._snap_entries_wavelength(
+            all_entries, cur_entry, x_pos, lambda e: e.meta['spec'].series(raw=use_raw)
+        )
+        if masked_wl is None:
+            return None
+        return CursorReadout(
+            x=masked_wl,
+            y=None,
+            text=f'λ: {format_cursor_wavelength(masked_wl, raw=use_raw)}\n(masked)',
+            show_dot=False,
+            show_vline=True,
+            monospace=False,
+        )
 
     @staticmethod
     def _format_transmittance_suffix(od_val: float) -> str:
@@ -1096,10 +1122,10 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
         """Build multi-curve CursorReadout snapped to visible wavelength."""
         prioritized, current_entry = self._prioritized_entries()
         if not prioritized:
-            return None
+            return self._masked_cursor_readout(x_pos)
         snap_wl = self._snap_overlay_wavelength(prioritized, current_entry, x_pos)
         if snap_wl is None:
-            return None
+            return self._masked_cursor_readout(x_pos)
 
         values_by_key = {
             entry.key: self._eval_series_finite(self._plotted_series.get(entry.key), snap_wl)

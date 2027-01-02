@@ -466,7 +466,7 @@ def test_cursor_readout_matrix_inactive_absorbance_difference_and_omitted_curren
         assert 'Value: 1.0000' in ovl._cursor.tooltip_text()
         assert ovl._cursor._dot is not None and ovl._cursor._dot.get_visible() is True
 
-        # 4. NaN gap inside active ratio hides cursor cleanly without raising
+        # 4. NaN gap inside active ratio shows compact (masked) readout; outside hides cleanly
         gapped_ref = CapturedSpectrum(
             spectrum=make_spectrum({400: 100.0, 500: 0.0, 600: 100.0}, name='GapRef'),
             visible=True,
@@ -474,8 +474,13 @@ def test_cursor_readout_matrix_inactive_absorbance_difference_and_omitted_curren
         ovl.update(pos_sig.spectrum, [gapped_ref], current_item=pos_sig, reference=gapped_ref)
         ovl.apply_options('reference_scale', {'mode': 'ratio', 'wavelength': 550, 'delta': 0})
         ovl.on_motion(_motion(canvas.axis, 500.0))
+        assert ovl._cursor.visible is True
+        assert '500.0 nm' in ovl._cursor.tooltip_text()
+        assert '(masked)' in ovl._cursor.tooltip_text()
+        assert ovl._cursor._dot.get_visible() is False
+        assert ovl._cursor._vline.get_visible() is True
+        ovl.on_motion(_motion(canvas.axis, 200.0))
         assert ovl._cursor.visible is False
-        assert ovl._cursor.tooltip_text() == ''
         ovl.on_motion(_motion(canvas.axis, 400.0))
         assert ovl._cursor.visible is True
         assert '5.0000' in ovl._cursor.tooltip_text()
@@ -493,7 +498,7 @@ def _check_blocked_band_and_dark_ref_cursor(ovl, canvas, dark_i, ref_i):
     }
     blocked_i = CapturedSpectrum(spectrum=make_spectrum(blocked_spd, name='Blocked'), visible=True)
 
-    # Absorbance hides cursor on single-curve NaN gap; shows n/a when ref is visible
+    # Absorbance shows compact (masked) readout on single-curve NaN gap; n/a when ref is visible
     for ref_vis in (False, True):
         extras = [ref_i] if ref_vis else []
         ovl.update(blocked_i.spectrum, extras, current_item=blocked_i, reference=ref_i, dark=dark_i)
@@ -501,9 +506,14 @@ def _check_blocked_band_and_dark_ref_cursor(ovl, canvas, dark_i, ref_i):
         ys = np.asarray(ovl._line_pool.get(blocked_i.uid).artist.get_ydata())
         assert math.isnan(ys[725 - 380])
         ovl.on_motion(_motion(canvas.axis, 725.0))
-        assert ovl._cursor.visible is ref_vis
+        assert ovl._cursor.visible is True
         if ref_vis:
             assert 'n/a' in ovl._cursor.tooltip_text()
+        else:
+            assert '(masked)' in ovl._cursor.tooltip_text()
+            assert '%T' not in ovl._cursor.tooltip_text()
+            assert ovl._cursor._dot.get_visible() is False
+            assert ovl._cursor._vline.get_visible() is True
 
     # Difference reports > 100% drop on negative dark-subtracted sample vs positive ref
     ovl.update(blocked_i.spectrum, [ref_i], current_item=blocked_i, reference=ref_i, dark=dark_i)
@@ -1188,3 +1198,60 @@ def test_overlay_dark_cue_omitted_footer_and_title_width_clamping():
         ovl_narrow.destroy()
 
 
+def test_masked_cursor_readout_raw_and_all_omitted():
+    _wls, dark_i, ref_i, _sig_i = _make_optical_trio()
+    raw_wls = [399.25, 499.75, 600.5]
+    raw_ref_spec = replace(
+        ref_i.spectrum,
+        spd={400: 110.0, 500: 100.0, 600: 110.0},
+        wavelengths_raw=raw_wls,
+        spd_raw=[110.0, 100.0, 110.0],
+        name='RawRef',
+    )
+    raw_dark_spec = replace(
+        dark_i.spectrum,
+        spd={400: 100.0, 500: 100.0, 600: 100.0},
+        wavelengths_raw=raw_wls,
+        spd_raw=[100.0, 100.0, 100.0],
+        name='RawDark',
+    )
+    below_spec = replace(
+        dark_i.spectrum,
+        spd={400: 80.0, 500: 80.0, 600: 80.0},
+        wavelengths_raw=raw_wls,
+        spd_raw=[80.0, 80.0, 80.0],
+        name='BelowDark',
+    )
+    raw_ref = CapturedSpectrum(spectrum=raw_ref_spec, visible=False)
+    raw_dark = CapturedSpectrum(spectrum=raw_dark_spec, visible=False)
+    below = CapturedSpectrum(spectrum=below_spec, visible=True)
+
+    canvas = make_canvas()
+    agg = FigureCanvasAgg(canvas.figure)
+    ovl = GraphOverlay(
+        canvas,
+        below.spectrum,
+        options={
+            'reference_scale': {'mode': 'absorbance', 'wavelength': 550, 'delta': 0.0},
+            'display': {'raw_data': True, 'subtract_dark': True, 'show_legend': True},
+        },
+        current_item=below,
+        reference=raw_ref,
+        dark=raw_dark,
+    )
+    try:
+        agg.draw()
+        # All-omitted current curve (below dark alone in absorbance) inside raw range
+        ovl.on_motion(_motion(canvas.axis, 500.0))
+        agg.draw()
+        assert ovl._cursor.visible is True
+        assert ovl._cursor.tooltip_text() == 'λ: 499.75 nm\n(masked)'
+        assert ovl._cursor._dot is None or ovl._cursor._dot.get_visible() is False
+        assert ovl._cursor._vline.get_visible() is True
+
+        # Outside raw range -> hidden cleanly
+        ovl.on_motion(_motion(canvas.axis, 200.0))
+        agg.draw()
+        assert ovl._cursor.visible is False
+    finally:
+        ovl.destroy()

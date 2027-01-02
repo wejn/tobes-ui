@@ -280,8 +280,15 @@ def test_graph_overlay_cursor_scaling_gaps_and_row_cap():
     assert 'double' in ratio_lines[2] and '4.0000' in ratio_lines[2]
     assert '(  +300.0%)' in ratio_lines[2]
 
-    # At 400.0 nm href == 0.0 -> all scaled series have NaN -> cursor hides cleanly
+    # At 400.0 nm href == 0.0 -> all scaled series have NaN -> compact (masked) readout
     assert graph.on_motion(_motion(ax, 400.0)) is True
+    assert graph._cursor.visible is True
+    assert graph._cursor._dot.get_visible() is False
+    assert graph._cursor._vline.get_visible() is True
+    assert graph._cursor.tooltip_text() == 'λ: 400.0 nm\n(masked)'
+
+    # Outside all spectra's wavelength bounds -> cursor hides cleanly
+    assert graph.on_motion(_motion(ax, 200.0)) is True
     assert graph._cursor.visible is False
     assert graph._cursor._dot.get_visible() is False
 
