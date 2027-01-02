@@ -1475,3 +1475,186 @@ def test_plot_gui_syncs_overlay_item_colors_to_history():
         assert view.history_item_colors is None
     finally:
         gui.close()
+
+
+class _RecordingHistoryTable:
+    def __init__(self):
+        self.selected_uid = None
+        self.see_current_calls = 0
+
+    def add_item(self, *_a, **_kw):
+        pass
+
+    def delete_item(self, *_a, **_kw):
+        pass
+
+    def update_item(self, *_a, **_kw):
+        pass
+
+    def select_item(self, item):
+        self.selected_uid = item.uid if item is not None else None
+
+    def see_current(self):
+        self.see_current_calls += 1
+
+
+def _make_overlay_dblclick_gui():
+    from matplotlib.backends.backend_agg import FigureCanvasAgg  # pylint: disable=import-outside-toplevel
+    from matplotlib.figure import Figure  # pylint: disable=import-outside-toplevel
+    from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import RefreshType  # pylint: disable=import-outside-toplevel
+    from tests.gui_helpers import FakePlotView, HeadlessRoot  # pylint: disable=import-outside-toplevel
+
+    fig = Figure(figsize=(6.0, 4.0), dpi=100)
+    ax = fig.add_subplot(111)
+    canvas = FigureCanvasAgg(fig)
+    root = HeadlessRoot()
+    table = _RecordingHistoryTable()
+    view = FakePlotView(
+        root,
+        history=HistoryWidgets(table=table),
+        plot_area=PlotAreaWidgets(plot_canvas=canvas),
+        initial_title=PlotGUI.APP_TITLE,
+    )
+    gui = PlotGUI(
+        root,
+        spectrometer=None,
+        initial_data={},
+        graph_type=GraphType.OVERLAY,
+        refresh_type=RefreshType.DISABLED,
+        graph_options_store=GraphOptionsStore(),
+        view=view,
+    )
+    return gui, root, table, canvas, ax
+
+
+def test_plot_gui_overlay_double_click_activates_curve_in_history():
+    gui, root, table, canvas, ax = _make_overlay_dblclick_gui()
+    try:
+        gui.action_auto_capture_into_history(False)
+        for name, level in (('CurveA', 100.0), ('CurveRef', 300.0)):
+            spec = make_spectrum({400: level, 550: level, 700: level}, name=name)
+            gui._apply_state_change(gui._state.add_loaded(None, spec, dirty=False), name)
+        spec_live = make_spectrum({400: 500.0, 550: 500.0, 700: 500.0}, name='Live')
+        gui._apply_state_change(gui._state.record_live(spec_live), 'live')
+        u_a, u_ref = (e.uid for e in gui._state.history.entries())
+        u_live = gui._state.live_item.uid
+        gui.action_visibility_change([u_a, u_ref, u_live], mode='set')
+        gui.action_reference_change([u_ref], mode='set')
+        gui._on_graph_option_change('y_axis', {'mode': 'global', 'scale': 'linear'})
+        gui.action_select([u_a])
+        canvas.draw()
+
+        def _click(y_val, *, button=1, dblclick=True):
+            return SimpleNamespace(
+                inaxes=ax, button=button, dblclick=dblclick, xdata=550.0, ydata=y_val
+            )
+
+        for bad_ev in (
+            _click(300.0, button=1, dblclick=False),
+            _click(300.0, button=2, dblclick=True),
+            _click(300.0, button=3, dblclick=True),
+            _click(200.0, button=1, dblclick=True),
+        ):
+            gui._on_plot_button_press(bad_ev)
+            assert gui._state.current.uid == u_a
+            assert table.see_current_calls == 0
+
+        gui._on_plot_motion(_click(300.0, dblclick=False))
+        pending_id = gui._motion_after_id
+        assert pending_id is not None
+        gui._on_plot_button_press(_click(300.0))
+        assert pending_id in root.cancelled_after_ids
+        assert gui._state.current.uid == u_ref
+        assert table.selected_uid == u_ref
+        assert table.see_current_calls == 1
+        assert 'CurveRef' in (root.title_value or '')
+
+        canvas.draw()
+        gui._on_plot_button_press(_click(300.0))
+        assert gui._state.current.uid == u_ref
+        assert table.see_current_calls == 2
+
+        gui._on_plot_button_press(_click(500.0))
+        assert gui._state.current.uid == u_live
+        assert table.selected_uid == u_live
+        assert table.see_current_calls == 3
+
+        gui.action_set_graph_type(GraphType.LINE)
+        canvas.draw()
+        gui._on_plot_button_press(_click(100.0))
+        assert gui._state.current.uid == u_live
+        assert table.see_current_calls == 3
+
+        gui.action_set_graph_type(GraphType.OVERLAY)
+        gui.close()
+        gui._on_plot_button_press(_click(100.0))
+        assert gui._state.current.uid == u_live
+        assert table.see_current_calls == 3
+    finally:
+        if not gui._acquisition.closed:
+            gui.close()
+
+
+def _populate_scrollable_overlay(gui, root):
+    gui.action_show_history_panel(True)
+    for idx in range(30):
+        y_level = 200.0 if idx == 0 else 50.0
+        spec = make_spectrum({400: y_level, 550: y_level, 700: y_level}, name=f'Hist{idx:02d}')
+        gui._apply_state_change(gui._state.add_loaded(None, spec, dirty=False), f'h{idx}')
+    entries = list(gui._state.history.entries())
+    target, last = entries[0], entries[-1]
+    gui.action_visibility_change([e.uid for e in entries], mode='unset')
+    gui.action_visibility_change([target.uid, last.uid], mode='set')
+    gui._on_graph_option_change('y_axis', {'mode': 'global', 'scale': 'linear'})
+    gui.action_select([last.uid])
+    root.update()
+    return target
+
+
+def test_live_tk_overlay_double_click_selects_and_scrolls_history():
+    import tkinter as tk  # pylint: disable=import-outside-toplevel
+    from matplotlib.backend_bases import MouseEvent  # pylint: disable=import-outside-toplevel
+    from tobes_ui.new_plot import PlotGUI  # pylint: disable=import-outside-toplevel
+    from tobes_ui.types import RefreshType  # pylint: disable=import-outside-toplevel
+    from tests.test_wrap_frame import _scaled_geometry  # pylint: disable=import-outside-toplevel
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f'Cannot open Tk display: {exc}')
+        return
+    gui = None
+    try:
+        root.overrideredirect(True)
+        root.geometry(_scaled_geometry(root, 960, 480))
+        gui = PlotGUI(
+            root,
+            spectrometer=None,
+            initial_data={},
+            graph_type=GraphType.OVERLAY,
+            refresh_type=RefreshType.DISABLED,
+            graph_options_store=GraphOptionsStore(),
+        )
+        target = _populate_scrollable_overlay(gui, root)
+        canvas = gui._view.plot_area.plot_canvas
+        canvas.draw()
+        table = gui._view.history.table
+        table.yview_moveto(1.0)
+        root.update()
+
+        px, py = canvas.figure.axes[0].transData.transform((550.0, 200.0))
+        ev = MouseEvent('button_press_event', canvas, px, py, button=1, dblclick=True)
+        canvas.callbacks.process('button_press_event', ev)
+        root.update()
+
+        assert gui._state.current.uid == target.uid
+        target_iid = table._uid_to_iid[target.uid]
+        assert table._current_iid == target_iid
+        assert table.CURRENT_TAG in table.item(target_iid, 'tags')
+        assert table.bbox(target_iid)
+    finally:
+        if gui is not None:
+            gui.close()
+        else:
+            root.destroy()

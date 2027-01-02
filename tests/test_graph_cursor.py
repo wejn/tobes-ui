@@ -1118,3 +1118,72 @@ def test_graph_overlay_empty_state_motion_is_safe():
         assert graph._cursor.visible is False
     finally:
         graph.destroy()
+
+
+def test_graph_overlay_pick_item_uid():
+    fig = Figure(figsize=(6.0, 4.0), dpi=100)
+    ax = fig.add_subplot(111)
+    canvas = FigureCanvasAgg(fig)
+    cur = CapturedSpectrum(
+        spectrum=make_spectrum({400: 100.0, 550: 100.0, 700: 100.0}, name='cur'),
+        visible=True,
+    )
+    ref = CapturedSpectrum(
+        spectrum=make_spectrum({400: 500.0, 550: 500.0, 700: 500.0}, name='ref'),
+        visible=True,
+    )
+    spike = CapturedSpectrum(
+        spectrum=make_spectrum({400: 0.0, 599: 0.0, 600: 800.0, 601: 0.0, 700: 0.0}, name='spike'),
+        visible=True,
+    )
+    line_graph = GraphLine(canvas, spectrum=cur.spectrum)
+    try:
+        assert line_graph.pick_item_uid(_motion(ax, 550.0, ydata=100.0)) is None
+    finally:
+        line_graph.destroy()
+
+    raw_graph = GraphOverlay(canvas, cur.spectrum)
+    try:
+        canvas.draw()
+        assert raw_graph.pick_item_uid(_motion(ax, 550.0, ydata=100.0)) is None
+    finally:
+        raw_graph.destroy()
+
+    empty_graph = GraphOverlay(canvas)
+    try:
+        assert empty_graph.pick_item_uid(_motion(ax, 550.0, ydata=100.0)) is None
+    finally:
+        empty_graph.destroy()
+
+    graph = GraphOverlay(canvas, cur.spectrum, [ref, spike], current_item=cur, reference=ref)
+    try:
+        canvas.draw()
+        assert graph.pick_item_uid(_motion(ax, 550.0, ydata=500.0)) == ref.uid
+        assert graph.pick_item_uid(_motion(ax, 550.0, ydata=100.0)) == cur.uid
+
+        # Steep narrow peak edge matches hover hit testing
+        px_edge, py_edge = ax.transData.transform((600.0, 400.0))
+        x_near, y_near = ax.transData.inverted().transform((px_edge + 3.0, py_edge))
+        assert graph.pick_item_uid(_motion(ax, x_near, ydata=y_near)) == spike.uid
+
+        # Invalid/empty targets return None
+        assert graph.pick_item_uid(None) is None
+        assert graph.pick_item_uid(_motion(None, 550.0, ydata=500.0)) is None
+        assert graph.pick_item_uid(_motion(ax, None, ydata=500.0)) is None
+        assert graph.pick_item_uid(_motion(ax, 550.0, ydata=None)) is None
+        assert graph.pick_item_uid(_motion(ax, float('nan'), ydata=500.0)) is None
+        assert graph.pick_item_uid(_motion(ax, 550.0, ydata=float('inf'))) is None
+        assert graph.pick_item_uid(_motion(ax, 550.0, ydata=300.0)) is None
+
+        # Symlog Y scale and transform mode (peak)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            graph.apply_options('y_axis', {'mode': 'auto', 'scale': 'log'})
+            canvas.draw()
+            assert graph.pick_item_uid(_motion(ax, 550.0, ydata=500.0)) == ref.uid
+            graph.apply_options('reference_scale', {'mode': 'peak'})
+            canvas.draw()
+            assert graph.pick_item_uid(_motion(ax, 550.0, ydata=1.0)) in (cur.uid, ref.uid)
+            assert graph.pick_item_uid(_motion(ax, 550.0, ydata=0.05)) is None
+    finally:
+        graph.destroy()

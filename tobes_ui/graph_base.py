@@ -281,6 +281,10 @@ class Graph(ABC):  # pylint: disable=too-many-instance-attributes
         del event
         return False
 
+    def pick_item_uid(self, event) -> int | None:  # pylint: disable=unused-argument
+        """Return the History item UID under a canvas mouse event, or None."""
+        return None
+
     def apply_options(self, key: str, options: dict) -> OptionApplyResult:
         """Store updated option values for key and describe required UI updates."""
         prev_sd = self._subtract_dark

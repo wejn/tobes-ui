@@ -981,6 +981,25 @@ class GraphOverlay(XYGraph):  # pylint: disable=too-many-instance-attributes
                 best_entry = entry
         return best_entry
 
+    def pick_item_uid(self, event) -> int | None:
+        """Return the History item UID of the nearest plotted curve under event, or None."""
+        if (
+            event is None
+            or getattr(event, 'inaxes', None) is not self._axis
+            or getattr(event, 'xdata', None) is None
+            or getattr(event, 'ydata', None) is None
+        ):
+            return None
+        x_pos = float(event.xdata)
+        y_pos = float(event.ydata)
+        if not (math.isfinite(x_pos) and math.isfinite(y_pos)):
+            return None
+        prioritized, _ = self._prioritized_entries()
+        entry = self._nearest_hovered_entry(prioritized, x_pos, y_pos)
+        if entry is None or not isinstance(entry.key, int) or isinstance(entry.key, bool):
+            return None
+        return entry.key
+
     def _format_diff_table(  # pylint: disable=too-many-arguments,too-many-locals
         self,
         snap_wl: float,

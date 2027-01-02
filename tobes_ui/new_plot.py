@@ -674,6 +674,22 @@ class PlotGUI:  # pylint: disable=too-many-instance-attributes,too-many-public-m
                 and self._graph.on_leave(event)
             ):
                 self._graph.redraw_cursor()
+            return
+        if (
+            self._graph is None
+            or self._acquisition.closed
+            or getattr(event, 'button', None) != 1
+            or not getattr(event, 'dblclick', False)
+        ):
+            return
+        pick = getattr(self._graph, 'pick_item_uid', None)
+        uid = pick(event) if callable(pick) else None
+        if uid is None:
+            return
+        self._cancel_pending_motion()
+        self.action_select([uid])
+        if self._state.current is not None and self._state.current.uid == uid:
+            self._view.see_current_history_item()
 
     def _on_plot_button_release(self, event):
         if (
