@@ -292,8 +292,6 @@ def _draw_color_header(draw: ImageDraw.ImageDraw) -> None:
         draw.ellipse(
             (cx - radius, cy - radius, cx + radius, cy + radius),
             fill=fill,
-            outline=_INK,
-            width=3,
         )
 
 
@@ -303,9 +301,10 @@ def _draw_color_swatch(
     rgba = _parse_hex_rgba(color)
     if rgba is None:
         return
-    outline = _WHITE if selected else _INK
-    width = 6 if selected else 5
-    _draw_dot(draw, rgba, radius=17.5, outline=outline, width=width)
+    if selected:
+        _draw_dot(draw, rgba, radius=23.0, outline=_WHITE, width=4)
+    else:
+        _draw_dot(draw, rgba, radius=23.0)
 
 
 def _downsample(img: Image.Image, slot_w: int, slot_h: int) -> Image.Image:

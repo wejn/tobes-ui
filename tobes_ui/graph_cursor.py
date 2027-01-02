@@ -146,10 +146,10 @@ class _RichTooltipBox:  # pylint: disable=too-many-instance-attributes
             )
             circ = Circle(
                 (8.0, 4.0),
-                radius=2.9,
+                radius=3.1,
                 facecolor='#000000',
-                edgecolor=_SWATCH_EDGE,
-                linewidth=0.8,
+                edgecolor='none',
+                linewidth=0.0,
             )
             da.add_artist(tri)
             da.add_artist(circ)
@@ -176,7 +176,6 @@ class _RichTooltipBox:  # pylint: disable=too-many-instance-attributes
             tri.set_visible(bool(row_data.highlighted))
             if row_data.color is not None:
                 circ.set_facecolor(row_data.color)
-                circ.set_linewidth(1.2 if row_data.highlighted else 0.8)
                 circ.set_visible(True)
             else:
                 circ.set_visible(False)

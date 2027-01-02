@@ -214,6 +214,24 @@ def test_color_swatch_rendering_and_contrast():
     assert _color_slot_dist(BadgeState(color='#111111', selected=True), (74, 105, 132)) > 110.0
 
 
+def test_color_swatch_borderless_and_enlarged():
+    m5 = compute_badge_metrics(1.0, include_color=True)
+    x0, x1 = m5.slot_x_range(4)
+
+    png_orange = render_row_strip_png(BadgeState(color='#ff7f0e', selected=False), m5)
+    png_orange_sel = render_row_strip_png(BadgeState(color='#ff7f0e', selected=True), m5)
+    assert png_orange != png_orange_sel
+    with Image.open(io.BytesIO(png_orange)) as img_orange:
+        raw_orange = img_orange.crop((x0, 0, x1, m5.strip_height)).tobytes()
+    opaque_orange = [
+        raw_orange[idx:idx + 3]
+        for idx in range(0, len(raw_orange), 4)
+        if raw_orange[idx + 3] >= 200
+    ]
+    assert len(opaque_orange) >= 55
+    assert all(px[0] >= 200 for px in opaque_orange)
+
+
 def test_badge_image_cache_prune_keeps_active_states():
     try:
         root = tk.Tk()

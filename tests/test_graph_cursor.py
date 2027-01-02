@@ -977,6 +977,10 @@ def test_graph_overlay_rich_tooltip_swatches_palette_blit_resize_and_destroy():
             assert readout is not None and [r.color for r in readout.rows] == [cur_hex, ref_hex]
             assert mcolors.to_hex(rich._row_pool[0][3].get_facecolor()) == cur_hex
             assert mcolors.to_hex(rich._row_pool[1][3].get_facecolor()) == ref_hex
+            for idx in (0, 1):
+                circ = rich._row_pool[idx][3]
+                assert circ.get_linewidth() == 0.0
+                assert circ.get_edgecolor()[3] == 0.0
             _assert_rich_vbox_children(rich, fig, canvas.get_renderer(), graph, readout)
 
             assert graph._cursor.blit() is True
@@ -1039,6 +1043,8 @@ def test_graph_overlay_nearest_curve_highlight():
         rich_check = graph._cursor._rich_box
         assert [r.highlighted for r in rows] == [False, True, False]
         assert rich_check._row_pool[1][2].get_visible() is True
+        assert rich_check._row_pool[1][3].get_linewidth() == 0.0
+        assert rich_check._row_pool[1][3].get_edgecolor()[3] == 0.0
         assert rich_check._row_pool[1][4]._text.get_fontweight() == 'bold'
         assert rich_check._row_pool[0][2].get_visible() is False
         assert list(graph._cursor._dot.get_ydata()) == pytest.approx([500.0])
